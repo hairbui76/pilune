@@ -14,6 +14,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+use pilune_core::desks::{KEYS, Tile};
 use pilune_core::msg::Hot;
 use pilune_core::snap::Shortcut;
 use windows::Win32::{
@@ -130,9 +131,17 @@ pub struct Want {
     pub workspaces: bool,
     /// Ctrl+Alt instead of Alt.
     pub workspaces_ctrl: bool,
+    /// The keys of [`pilune_core::desks::KEYS`], with the same modifier.
+    pub tiles: bool,
 }
 
 impl Want {
+    fn tile(self, vk: VIRTUAL_KEY, mods: Mods) -> Option<Hot> {
+        let held = Mods { shift: false, ..mods } == Mods { alt: true, ctrl: self.workspaces_ctrl, ..Mods::default() };
+        let key = KEYS.iter().find(|k| (k.0, k.1) == (vk.0, mods.shift));
+        key.filter(|_| self.tiles && held).map(|k| Hot::Tile(k.2))
+    }
+
     pub fn any(self) -> bool {
         self.terminal != 0
             || self.win
@@ -273,7 +282,7 @@ fn return_on_failure(hot: Hot) -> bool {
         hot,
         Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Clips | Hot::Notices | Hot::Search
             | Hot::Quick | Hot::TaskManager | Hot::Tray | Hot::Control | Hot::Number(_) | Hot::NewWindow(_)
-            | Hot::Terminal | Hot::Snap | Hot::Chat | Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace
+            | Hot::Terminal | Hot::Snap | Hot::Chat | Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace | Hot::Tile(_)
     )
 }
 
@@ -379,6 +388,10 @@ impl Machine {
             let walks = matches!(vk, VK_TAB | VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN | VK_BACK);
             let vol_repeat = !self.choosing && matches!(vk, VK_VOLUME_UP | VK_VOLUME_DOWN);
             if self.eaten.has(vk) {
+                // Held down, a tile goes on growing.
+                if !self.choosing && let Some(hot @ Hot::Tile(Tile::Resize(..))) = self.want.tile(vk, mods) {
+                    return block(hot);
+                }
                 if vol_repeat {
                     if !audio() {
                         self.give_back(vk);
@@ -471,7 +484,8 @@ impl Machine {
             let hot = match digit(vk) {
                 Some(n) if mods.shift => Some(Hot::ToWorkspace(n)),
                 Some(n) => Some(Hot::Workspace(n)),
-                None => (vk == VK_D && !mods.shift).then_some(Hot::LastWorkspace),
+                None if vk == VK_D && !mods.shift => Some(Hot::LastWorkspace),
+                None => self.want.tile(vk, mods),
             };
             if let Some(hot) = hot {
                 return Out { mask: Mask::Key, ..block(hot) };
@@ -759,7 +773,14 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
             || if health.is_some_and(|h| h.foreground.is_some()) { None } else { letter(k) },
         );
         // These keys belong to the app, or to GlazeWM, while Pilune's own workspaces are off.
-        if matches!(out.hot, Some(Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace)) && !crate::desks::active() {
+        let ours = match out.hot {
+            Some(Hot::Tile(Tile::Pause)) => crate::desks::active(),
+            Some(Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace | Hot::Tile(_)) => {
+                crate::desks::active() && !crate::desks::paused()
+            }
+            _ => true,
+        };
+        if !ours {
             s.machine.give_back(vk);
             return Out { commit: out.commit, ..PASS };
         }
@@ -1120,6 +1141,7 @@ mod tests {
         chat: None,
         workspaces: true,
         workspaces_ctrl: false,
+        tiles: true,
     };
     #[test]
     fn watchdog_waits_for_eaten_keys() {
@@ -1814,6 +1836,25 @@ mod tests {
         assert_eq!(press(ctrl, &[VK_LMENU], three), None);
         assert_eq!(press(Want { workspaces: false, ..ALL }, &[VK_LMENU], three), None);
         assert!(Want { workspaces: true, ..Want::default() }.any());
+    }
+
+    #[test]
+    fn tile_keys_only_work_with_tiling_and_only_sizes_repeat() {
+        use pilune_core::tiling::{Axis, Dir};
+        let mut b = Board::new(ALL);
+        b.down(VK_LMENU);
+        assert_eq!(b.down(VK_H).hot, Some(Hot::Tile(Tile::Focus(Dir::Left))));
+        assert_eq!(b.down(VK_H), BLOCK, "held down it counts once");
+        assert_eq!(b.down(VK_LEFT), PASS, "browsers go back with it");
+        assert_eq!(b.down(VK_P).hot, Some(Hot::Tile(Tile::Resize(Axis::Row, 20))));
+        assert_eq!(b.down(VK_P), block(Hot::Tile(Tile::Resize(Axis::Row, 20))));
+        assert_eq!(b.up(VK_P), BLOCK);
+        b.down(VK_LSHIFT);
+        assert_eq!(b.down(VK_P).hot, Some(Hot::Tile(Tile::Pause)));
+        assert_eq!(b.down(VK_LEFT).hot, Some(Hot::Tile(Tile::Move(Dir::Left))));
+        let mut off = Board::new(Want { tiles: false, ..ALL });
+        off.down(VK_LMENU);
+        assert_eq!(off.down(VK_H), PASS);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub struct Config {
     pub color: ColorConfig,
     pub pill: PillConfig,
     pub dock: DockConfig,
+    pub tiling: TilingConfig,
     pub music: MusicConfig,
     pub weather: WeatherConfig,
     pub calendar: CalendarConfig,
@@ -426,6 +427,75 @@ pub struct DockConfig {
     pub workspaces: bool,
     pub workspace_source: WorkspaceSource,
     pub workspace_keys: WorkspaceKeys,
+    /// Only the primary display has workspaces. Windows on the others are left alone.
+    pub workspace_primary_only: bool,
+    /// Picking the workspace in use goes back to the one before.
+    pub workspace_toggle: bool,
+}
+
+/// How Pilune's own workspaces share the screen between their windows. Lengths are in pixels at 100%.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TilingConfig {
+    pub enabled: bool,
+    pub gap: u16,
+    pub edge: u16,
+    /// Next to the bar when it is on top.
+    pub edge_top: u16,
+    /// A single window goes up to the edges.
+    pub smart_edges: bool,
+    pub new_windows: NewWindows,
+    pub center_floating: bool,
+    pub full_screen: FullScreen,
+}
+
+impl Default for TilingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gap: 5,
+            edge: 5,
+            edge_top: 5,
+            smart_edges: false,
+            new_windows: NewWindows::Tile,
+            center_floating: true,
+            full_screen: FullScreen::Maximize,
+        }
+    }
+}
+
+impl TilingConfig {
+    pub fn rules(&self) -> Option<crate::desks::Rules> {
+        // More than this leaves no room for windows.
+        let px = |n: u16| i32::from(n.min(200));
+        self.enabled.then(|| crate::desks::Rules {
+            gap: px(self.gap),
+            edge: px(self.edge),
+            edge_top: px(self.edge_top),
+            smart_edges: self.smart_edges,
+            float_new: self.new_windows == NewWindows::Float,
+            center: self.center_floating,
+            cover: self.full_screen == FullScreen::Cover,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewWindows {
+    #[default]
+    Tile,
+    Float,
+}
+
+/// What the key for full screen does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullScreen {
+    #[default]
+    Maximize,
+    /// Over the bar too.
+    Cover,
 }
 
 /// Who manages the workspaces.
@@ -451,7 +521,7 @@ pub enum WorkspaceKeys {
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt, workspace_primary_only: false, workspace_toggle: false }
     }
 }
 
@@ -1519,6 +1589,26 @@ workspace_source = \"auto\"
 # Hold this with 1-9 to switch Pilune's own workspaces, with D to go back, and add Shift to take the window along:
 # \"alt\", \"ctrl_alt\" or \"off\".
 workspace_keys = \"alt\"
+# Only the primary display has workspaces. Windows on the others are left alone.
+workspace_primary_only = false
+# Picking the workspace in use goes back to the one before.
+workspace_toggle = false
+
+[tiling]
+# The windows of a workspace share the screen instead of covering each other. Only for Pilune's own workspaces.
+enabled = false
+# Pixels between windows, at the edges, and at the top edge.
+gap = 5
+edge = 5
+edge_top = 5
+# A single window goes up to the edges.
+smart_edges = false
+# New windows: \"tile\" or \"float\".
+new_windows = \"tile\"
+# A window that starts to float goes to the middle of the screen.
+center_floating = true
+# The key for full screen: \"maximize\" or \"cover\" (over the bar too).
+full_screen = \"maximize\"
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.

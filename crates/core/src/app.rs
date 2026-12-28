@@ -2789,6 +2789,10 @@ impl App {
                 self.set_open(None, fx);
                 fx.push(Effect::LastWorkspace);
             }
+            Action::Hot(Hot::Tile(what)) => {
+                self.set_open(None, fx);
+                fx.push(Effect::Tile(what));
+            }
             Action::Hot(Hot::Control) => {
                 let open = matches!(self.open, Some(Open { place: Place::Card(Card::Control(_)), .. }));
                 let next = (!open).then_some(Open {
@@ -4960,6 +4964,7 @@ mod tests {
         assert!(press(Hot::Workspace(2)).contains(&Effect::FocusWorkspace("3".into())));
         assert!(press(Hot::ToWorkspace(2)).contains(&Effect::SendToWorkspace(2)));
         assert!(press(Hot::LastWorkspace).contains(&Effect::LastWorkspace));
+        assert!(press(Hot::Tile(crate::desks::Tile::Turn)).contains(&Effect::Tile(crate::desks::Tile::Turn)));
     }
 
     fn mk_app() -> App {

@@ -16,6 +16,7 @@ use pilune_core::msg::{Action, Card, Effect, Emit, Event, Hot, Menu, Msg, Place,
 use pilune_core::update::{Update, ready_notice};
 use pilune_core::{layout, procs, settings, snap as core_snap, taskmgr, widget};
 use pilune_platform::agents::T3;
+use pilune_core::desks::Tile;
 use pilune_platform::spaces::Spaces;
 use pilune_platform::apps::{self, Apps};
 use pilune_platform::arrange::Arrange;
@@ -845,12 +846,17 @@ fn first_run(files: &Files, config: &mut Config, write: bool) {
     }
 }
 
+fn space_options(c: &Config) -> pilune_platform::desks::Options {
+    pilune_platform::desks::Options { primary_only: c.dock.workspace_primary_only, toggle: c.dock.workspace_toggle, rules: c.tiling.rules() }
+}
+
 /// Pilune hides windows itself only when a guard would show them again after a crash.
 fn spaces(config: &Config, files: &Files, opt: &Options, emit: &Emit) -> Option<Spaces> {
     let safe = opt.take_over && !opt.check && pilune_platform::taskbar::has_guard();
     let journal = safe.then(|| pilune_platform::desks::journal_path(files.local()));
     let log = files.logger();
-    config.dock.workspaces.then(|| Spaces::start(config.dock.workspace_source, journal, move |e| log("workspaces", e), emit))
+    let options = space_options(config);
+    config.dock.workspaces.then(|| Spaces::start(config.dock.workspace_source, journal, options, move |e| log("workspaces", e), emit))
 }
 
 fn keys_want(config: &Config, hidden: bool) -> Want {
@@ -882,6 +888,7 @@ fn keys_want(config: &Config, hidden: bool) -> Want {
             && config.dock.workspace_source != WorkspaceSource::Glazewm
             && config.dock.workspace_keys != WorkspaceKeys::Off,
         workspaces_ctrl: config.dock.workspace_keys == WorkspaceKeys::CtrlAlt,
+        tiles: config.tiling.enabled,
     }
 }
 
@@ -896,7 +903,7 @@ static ADMIN_KEY: Mutex<Option<(Hot, Instant)>> = Mutex::new(None);
 /// Giữ Win+V trong game: lần đầu tới từ trợ thủ, bảng Pilune lên trước, rồi những lần lặp tới hook thường. Đó không phải
 /// lần bấm mới, nhận thì bảng vừa mở lại đóng.
 fn repeats(last: &mut Option<(Hot, Instant)>, key: Hot, now: Instant) -> bool {
-    if matches!(key, Hot::Switch { .. } | Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Commit | Hot::Cancel) {
+    if matches!(key, Hot::Switch { .. } | Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Commit | Hot::Cancel | Hot::Tile(Tile::Resize(..))) {
         return false;
     }
     let same = last.is_some_and(|(k, at)| k == key && now.saturating_duration_since(at) < Duration::from_millis(600));
@@ -1533,6 +1540,8 @@ impl Shell {
             (self.emit)(Event::Workspaces(None));
             (self.emit)(Event::WorkspaceRest(None));
             self.src.spaces = spaces(c, &self.files, &self.opt, &self.emit);
+        } else if let Some(s) = self.src.spaces.as_ref().filter(|_| space_options(c) != space_options(old)) {
+            s.options(space_options(c));
         }
         if c.apps.icons != old.apps.icons {
             let icon_dir = self.files.local().join("icon");
@@ -3031,6 +3040,11 @@ impl Shell {
             Effect::LastWorkspace => {
                 if let Some(s) = &self.src.spaces {
                     s.back();
+                }
+            }
+            Effect::Tile(what) => {
+                if let Some(s) = &self.src.spaces {
+                    s.tile(what);
                 }
             }
             Effect::InspectAppMenu(app_id, windows) => {

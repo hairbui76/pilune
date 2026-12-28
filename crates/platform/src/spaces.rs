@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use pilune_core::config::WorkspaceSource;
 use pilune_core::data::{WindowId, Workspace};
+use pilune_core::desks::Tile;
 use pilune_core::msg::{Emit, Event};
 
-use crate::desks::Engine;
+use crate::desks::{Engine, Options};
 use crate::glaze::Glaze;
 
 #[derive(Default)]
@@ -33,7 +34,7 @@ pub struct Spaces {
 impl Spaces {
     /// `journal` is where Pilune's own workspaces are kept. `None` leaves them out, because nothing would bring the hidden
     /// windows back after a crash.
-    pub fn start(source: WorkspaceSource, journal: Option<PathBuf>, log: impl Fn(&str) + Send + 'static, emit: &Emit) -> Self {
+    pub fn start(source: WorkspaceSource, journal: Option<PathBuf>, options: Options, log: impl Fn(&str) + Send + 'static, emit: &Emit) -> Self {
         let lists = Arc::new(Mutex::new(Lists::default()));
         let glaze = (source != WorkspaceSource::Pilune).then(|| {
             let (lists, emit) = (lists.clone(), emit.clone());
@@ -44,7 +45,7 @@ impl Spaces {
         });
         let own = journal.filter(|_| source != WorkspaceSource::Glazewm).and_then(|path| {
             let (lists, emit) = (lists.clone(), emit.clone());
-            Engine::start(path, log, move |state| {
+            Engine::start(path, options, log, move |state| {
                 let (list, rest) = match state {
                     Ok(list) => (Some(list), None),
                     Err(rest) => (None, Some(rest)),
@@ -79,6 +80,18 @@ impl Spaces {
     pub fn back(&self) {
         if let Some(own) = &self.own {
             own.back();
+        }
+    }
+
+    pub fn tile(&self, what: Tile) {
+        if let Some(own) = &self.own {
+            own.tile(what);
+        }
+    }
+
+    pub fn options(&self, options: Options) {
+        if let Some(own) = &self.own {
+            own.options(options);
         }
     }
 

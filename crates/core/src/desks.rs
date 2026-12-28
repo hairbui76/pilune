@@ -86,6 +86,45 @@ pub enum Tile {
     Pause,
 }
 
+/// Keys for tiling, with Alt or Ctrl+Alt: the key, whether Shift is held too, and what it does. The same as in GlazeWM,
+/// but Alt with an arrow stays with the app, because browsers go back and forward with it.
+pub const KEYS: [(u16, bool, Tile); 28] = {
+    const STEP: i32 = 20;
+    const fn key(c: u8) -> u16 {
+        c as u16
+    }
+    [
+        (key(b'H'), false, Tile::Focus(Dir::Left)),
+        (key(b'L'), false, Tile::Focus(Dir::Right)),
+        (key(b'K'), false, Tile::Focus(Dir::Up)),
+        (key(b'J'), false, Tile::Focus(Dir::Down)),
+        (key(b'H'), true, Tile::Move(Dir::Left)),
+        (key(b'L'), true, Tile::Move(Dir::Right)),
+        (key(b'K'), true, Tile::Move(Dir::Up)),
+        (key(b'J'), true, Tile::Move(Dir::Down)),
+        (0x25, true, Tile::Move(Dir::Left)),
+        (0x27, true, Tile::Move(Dir::Right)),
+        (0x26, true, Tile::Move(Dir::Up)),
+        (0x28, true, Tile::Move(Dir::Down)),
+        (key(b'U'), false, Tile::Resize(Axis::Row, -STEP)),
+        (key(b'P'), false, Tile::Resize(Axis::Row, STEP)),
+        (key(b'I'), false, Tile::Resize(Axis::Column, -STEP)),
+        (key(b'O'), false, Tile::Resize(Axis::Column, STEP)),
+        (key(b'V'), false, Tile::Turn),
+        (key(b' '), true, Tile::Float),
+        (key(b'T'), false, Tile::Tile),
+        (key(b'F'), false, Tile::Full),
+        (key(b'M'), false, Tile::Minimize),
+        (key(b'Q'), true, Tile::Close),
+        (key(b' '), false, Tile::Cycle),
+        (key(b'S'), false, Tile::Next),
+        (key(b'A'), false, Tile::Previous),
+        (key(b'P'), true, Tile::Pause),
+        (key(b'W'), true, Tile::Redraw),
+        (key(b'N'), true, Tile::Manage),
+    ]
+};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Mode {

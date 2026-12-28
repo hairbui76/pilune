@@ -12,29 +12,33 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use pilune_core::data::{WindowId, Workspace, WorkspaceRest};
-use pilune_core::desks::{Desks, Seen, Then};
+use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
+use pilune_core::desks::{Area, Desks, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EnumWindows,
-    GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_TIMER,
+    CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GWL_STYLE,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
+    HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    PostThreadMessageW, SW_MAXIMIZE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
+    SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
 use crate::screens::Screen;
-use crate::{apps, arrange, cloak, raise, screens};
+use crate::{apps, arrange, cloak, ignore, raise, screens};
 
 /// Held while Pilune's workspaces are on. The keyboard hook asks for it, also from the helper with administrator rights.
 const ACTIVE: PCWSTR = w!("Local\\Pilune.Workspaces");
+/// Held while the user has paused tiling and its keys.
+const PAUSED: PCWSTR = w!("Local\\Pilune.Workspaces.Paused");
 /// GlazeWM holds this from its first moment, long before it answers on its socket.
 const GLAZE: PCWSTR = w!("Global\\325d0ed7-7f60-4925-8d1b-aa287b26b218");
 const TICK_MS: u32 = 500;
@@ -48,12 +52,32 @@ const CLOSED: Duration = Duration::from_millis(150);
 const QUICK: Duration = Duration::from_millis(500);
 /// A window that keeps coming back is left on screen.
 const STRIKES: u8 = 3;
+/// An app gets this long to take the place it was given.
+const SETTLED: Duration = Duration::from_millis(150);
+/// A window that will not take its place is asked this often, then left as it is for a while.
+const TRIES: u8 = 4;
+const REST: Duration = Duration::from_secs(10);
+/// The mouse has to pull a tile this far to take it out.
+const PULL: i32 = 10;
 const WM_WAKE: u32 = WM_APP + 1;
 
 /// The workspaces, or why Pilune's own are off.
 pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 
+/// What the user can change while the workspaces run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Only the primary display has workspaces.
+    pub primary_only: bool,
+    /// Picking the workspace in use goes back to the one before.
+    pub toggle: bool,
+    /// `None` leaves windows where they are.
+    pub rules: Option<Rules>,
+}
+
 enum Cmd {
+    Tile(Tile),
+    Options(Options),
     Focus(usize),
     Send(usize),
     Back,
@@ -117,6 +141,10 @@ pub fn active() -> bool {
     mutex_exists(ACTIVE)
 }
 
+pub fn paused() -> bool {
+    mutex_exists(PAUSED)
+}
+
 fn glaze_runs() -> bool {
     mutex_exists(GLAZE)
 }
@@ -124,9 +152,9 @@ fn glaze_runs() -> bool {
 struct Active(HANDLE);
 
 impl Active {
-    fn hold() -> Option<Self> {
+    fn hold(name: PCWSTR) -> Option<Self> {
         // SAFETY: The name is a constant that ends in NUL. `Drop` closes the handle.
-        unsafe { CreateMutexW(None, false, ACTIVE) }.ok().map(Self)
+        unsafe { CreateMutexW(None, false, name) }.ok().map(Self)
     }
 }
 
@@ -149,6 +177,7 @@ impl Engine {
     /// `emit` gets the workspaces, or why there are none.
     pub fn start(
         journal: PathBuf,
+        options: Options,
         log: impl Fn(&str) + Send + 'static,
         emit: impl Fn(Now) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -162,7 +191,7 @@ impl Engine {
                 let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
                 let _ = ready.send(GetCurrentThreadId());
             }
-            State::new(journal, Box::new(log), Box::new(emit)).run(&rx);
+            State::new(journal, options, Box::new(log), Box::new(emit)).run(&rx);
             cloak::disconnect();
         })?;
         let thread_id = id.recv().map_err(|_| std::io::ErrorKind::BrokenPipe)?;
@@ -195,6 +224,14 @@ impl Engine {
         self.tell(Cmd::Back);
     }
 
+    pub fn tile(&self, what: Tile) {
+        self.tell(Cmd::Tile(what));
+    }
+
+    pub fn options(&self, options: Options) {
+        self.tell(Cmd::Options(options));
+    }
+
     /// Go to the workspace of a hidden window and bring it up. `false` when Pilune does not hide this window.
     pub fn reveal(&self, id: WindowId) -> bool {
         let ours = cloak::is_ours(id);
@@ -224,6 +261,10 @@ thread_local! {
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, child: i32, _: u32, time: u32) {
     if object == OBJID_WINDOW.0 && child == CHILDID_SELF as i32 && !h.is_invalid() {
         let first = EVENTS.with_borrow_mut(|e| {
+            // A moving window sends many of these.
+            if event == EVENT_OBJECT_LOCATIONCHANGE && e.last().is_some_and(|l| (l.0, l.1) == (event, h.0 as WindowId)) {
+                return false;
+            }
             e.push((event, h.0 as WindowId, time));
             e.len() == 1
         });
@@ -243,11 +284,20 @@ impl Hooks {
     fn install() -> Self {
         let ranges = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED),
         ];
+        Self::on(&ranges)
+    }
+
+    /// Where windows are matters only for tiles, and there are many of these events.
+    fn places() -> Self {
+        Self::on(&[(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE)])
+    }
+
+    fn on(ranges: &[(u32, u32)]) -> Self {
         // SAFETY: The callback is static and runs in this thread's message loop, nothing is loaded into other apps.
         Self(ranges.iter().map(|&(a, b)| unsafe { SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT) }).collect())
     }
@@ -307,14 +357,60 @@ fn families() -> HashMap<WindowId, Vec<WindowId>> {
     all
 }
 
+/// The window to measure and move. Some apps own their main window with one nobody sees.
+fn face(id: WindowId, seen: HWND) -> HWND {
+    // SAFETY: Only reads.
+    if unsafe { IsWindowVisible(hwnd(id)) }.as_bool() { hwnd(id) } else { seen }
+}
+
+/// The mouse or the keyboard is moving this window now.
+fn in_hand(id: WindowId) -> bool {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // SAFETY: Only reads. `info` has the size it says.
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd(id), None);
+        thread != 0 && GetGUIThreadInfo(thread, &mut info).is_ok() && info.flags.contains(GUI_INMOVESIZE)
+    }
+}
+
+fn near(a: Rect, b: Rect) -> bool {
+    // Windows rounds the edge it draws.
+    [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 1)
+}
+
 type Emit = Box<dyn Fn(Now)>;
+
+/// A window was told to go somewhere.
+struct Told {
+    place: Place,
+    tries: u8,
+    at: Instant,
+}
+
+struct Drag {
+    id: WindowId,
+    from: Rect,
+    zoomed: bool,
+    /// Out of its tile.
+    lifted: bool,
+}
 
 struct State {
     path: PathBuf,
     log: Box<dyn Fn(&str)>,
     emit: Emit,
     desks: Desks,
+    options: Options,
     screens: Vec<Screen>,
+    /// The window to move for each main window, when that is another one.
+    faces: HashMap<WindowId, HWND>,
+    /// Looked up once for each window.
+    ignored: HashMap<(WindowId, u32), bool>,
+    told: HashMap<WindowId, Told>,
+    drag: Option<Drag>,
+    paused: Option<Active>,
+    /// While tiling is on.
+    places: Option<Hooks>,
     /// `None` while GlazeWM runs or hiding does not work.
     active: Option<Active>,
     broken: bool,
@@ -333,16 +429,24 @@ struct State {
 }
 
 impl State {
-    fn new(path: PathBuf, log: Box<dyn Fn(&str)>, emit: Emit) -> Self {
+    fn new(path: PathBuf, options: Options, log: Box<dyn Fn(&str)>, emit: Emit) -> Self {
         // Left over from a crash that nothing cleaned up.
         restore(&path);
-        let desks = Journal::read(&path).desks.checked();
+        let mut desks = Journal::read(&path).desks.checked();
+        desks.rules(options.rules);
         Self {
             path,
             log,
             emit,
             desks,
+            options,
             screens: vec![],
+            faces: HashMap::new(),
+            ignored: HashMap::new(),
+            told: HashMap::new(),
+            drag: None,
+            paused: None,
+            places: options.rules.map(|_| Hooks::places()),
             active: None,
             broken: false,
             glaze_seen: None,
@@ -427,10 +531,15 @@ impl State {
         if self.active.is_none() {
             return;
         }
+        if self.drag.as_ref().is_some_and(|d| !in_hand(d.id)) {
+            // Its end went unheard.
+            self.let_go();
+        }
         // Win+Shift+arrow moves a window without an event of its own.
         let id = root(foreground());
         let moved = self.desks.holds(id) && self.display_of(id).is_some_and(|d| self.desks.display_of(id) != Some(d));
-        if moved || !self.desks.astray().is_empty() || self.displays_changed() {
+        let entered = self.options.primary_only && !self.desks.holds(id) && self.display_of(id) == Some(0);
+        if moved || entered || !self.desks.astray().is_empty() || self.displays_changed() {
             self.later();
         }
     }
@@ -442,11 +551,12 @@ impl State {
         if glaze_runs() {
             self.glaze_seen = Some(Instant::now());
             if self.active.take().is_some() {
+                (self.drag, self.paused) = (None, None);
                 self.show_all();
             }
             self.tell(Err(WorkspaceRest::Glazewm));
         } else if self.active.is_none() && self.glaze_seen.is_none_or(|at| at.elapsed() >= GLAZE_GONE) {
-            self.active = Active::hold();
+            self.active = Active::hold(ACTIVE);
             self.strikes.clear();
             self.sync();
             // Put back after a restart, but the user may have gone on in a window from another workspace.
@@ -467,6 +577,12 @@ impl State {
 
     fn displays_changed(&self) -> bool {
         screens::handles().is_some_and(|now| now.len() != self.screens.len() || self.screens.iter().any(|s| !now.contains(&s.handle)))
+            || self.screens.iter().any(|s| screens::work_of(s.handle).is_some_and(|now| now != (s.info.rect, s.work)))
+    }
+
+    /// The displays that have workspaces. The primary one comes first.
+    fn used_screens(&self) -> &[Screen] {
+        if self.options.primary_only { &self.screens[..self.screens.len().min(1)] } else { &self.screens }
     }
 
     /// Look at the real windows and make them match.
@@ -481,7 +597,10 @@ impl State {
                 _ => return self.later(),
             }
         }
-        self.desks.displays(&self.screens.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
+        let keys: Vec<_> = self.used_screens().iter().map(|s| s.key.clone()).collect();
+        self.desks.displays(&keys);
+        let area = |s: &Screen| Area { full: s.info.rect, work: s.work, scale: s.info.scale };
+        self.desks.areas(self.used_screens().iter().map(area).collect());
         for id in cloak::ours() {
             if owner(id).is_none() {
                 cloak::forget(id);
@@ -494,9 +613,10 @@ impl State {
         // SAFETY: Only reads.
         let own = unsafe { GetCurrentProcessId() };
         let mut seen: Vec<Seen> = vec![];
+        self.faces.clear();
         for h in apps::enumerate_app_windows(&[]) {
             let id = root(h.0 as WindowId);
-            let Some(pid) = owner(id).filter(|&p| p != own) else { continue };
+            let Some(pid) = owner(id).filter(|&p| p != own || cfg!(test)) else { continue };
             if seen.iter().any(|s| s.id == id) {
                 continue;
             }
@@ -504,28 +624,46 @@ impl State {
             if !self.only.contains(&id) {
                 continue;
             }
+            if *self.ignored.entry((id, pid)).or_insert_with(|| ignore::is_ignored(id, pid)) {
+                continue;
+            }
             let Some(display) = self.display_of(h.0 as WindowId) else { continue };
+            // A display without workspaces has no number the desks know.
+            let display = if display < self.used_screens().len() { display } else { usize::MAX };
+            let face = face(id, h);
+            if face != hwnd(id) {
+                self.faces.insert(id, face);
+            }
             // SAFETY: Only reads.
-            let minimized = unsafe { IsIconic(h) }.as_bool();
-            seen.push(Seen { id, pid, display, minimized });
+            let (minimized, style) = unsafe { (IsIconic(face).as_bool(), GetWindowLongPtrW(face, GWL_STYLE) as u32) };
+            let rect = arrange::visible(face).unwrap_or_default();
+            seen.push(Seen { id, pid, display, minimized, zoomed: arrange::zoomed(face), fixed: style & WS_THICKFRAME.0 == 0, rect });
         }
         // The list runs from front to back, and what comes in last counts as last used.
         seen.reverse();
         let now = self.now();
         // SAFETY: Only reads.
-        self.desks.sync(now, &seen, |id, pid| unsafe { IsWindow(Some(hwnd(id))) }.as_bool() && owner(id) == Some(pid));
+        let alive = |id, pid| unsafe { IsWindow(Some(hwnd(id))) }.as_bool() && owner(id) == Some(pid);
+        self.ignored.retain(|&(id, pid), _| alive(id, pid));
+        let ignored = &self.ignored;
+        self.desks.sync(now, &seen, |id, pid| alive(id, pid) && ignored.get(&(id, pid)) != Some(&true));
         self.apply(Then::default());
     }
 
     fn command(&mut self, cmd: Cmd) {
         if self.active.is_none() {
+            if let Cmd::Options(options) = cmd {
+                self.set_options(options);
+            }
             return;
         }
         // A window opened a moment ago has to be known before the switch.
         self.sync();
         let now = self.now();
         let then = match cmd {
-            Cmd::Focus(n) => self.desks.focus(now, n),
+            Cmd::Tile(what) => return self.tile(what),
+            Cmd::Options(options) => return self.set_options(options),
+            Cmd::Focus(n) => self.desks.pick(now, n, self.options.toggle),
             Cmd::Send(n) => self.desks.send(now, root(foreground()), n),
             Cmd::Back => self.desks.back(now),
             Cmd::Reveal(id) => match self.desks.reveal(now, root(id)) {
@@ -534,6 +672,173 @@ impl State {
             },
         };
         self.switch(then);
+    }
+
+    fn set_options(&mut self, options: Options) {
+        self.places = options.rules.map(|_| self.places.take().unwrap_or_else(Hooks::places));
+        self.options = options;
+        (self.drag, self.paused) = (None, None);
+        self.told.clear();
+        self.desks.rules(options.rules);
+        self.sync();
+    }
+
+    fn tile(&mut self, what: Tile) {
+        let front = foreground();
+        let id = root(front);
+        // SAFETY: Only reads.
+        let own = owner(id) == Some(unsafe { GetCurrentProcessId() });
+        match what {
+            Tile::Pause => {
+                self.paused = if self.paused.is_some() { None } else { Active::hold(PAUSED) };
+                self.drag = None;
+                self.told.clear();
+                self.sync();
+            }
+            Tile::Close if self.desks.holds(id) && !own => {
+                // SAFETY: Only asks, as a click on the X does. A dialog in front closes by itself.
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd(front)), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            Tile::Minimize if self.desks.holds(id) => apps::minimize(self.face(id).0 as WindowId),
+            Tile::Close | Tile::Minimize => {}
+            Tile::Redraw => {
+                self.told.clear();
+                self.sync();
+            }
+            Tile::Manage => {
+                if let Some(pid) = owner(id).filter(|_| !own) {
+                    self.ignored.insert((id, pid), false);
+                }
+                self.sync();
+            }
+            _ => {
+                let now = self.now();
+                // A new wish counts, also for a window that did not follow the last one.
+                self.told.clear();
+                match self.desks.tile(now, id, what) {
+                    then if then == Then::default() => self.apply(then),
+                    then => self.switch(then),
+                }
+            }
+        }
+    }
+
+    fn face(&self, id: WindowId) -> HWND {
+        self.faces.get(&id).copied().unwrap_or(hwnd(id))
+    }
+
+    /// Bring every tile to its place, also in workspaces that are hidden, so a switch shows them in place.
+    fn place(&mut self) {
+        if self.paused.is_some() {
+            return;
+        }
+        let places = self.desks.places();
+        self.told.retain(|id, _| places.iter().any(|p| p.0 == *id));
+        for (id, place) in places {
+            let h = self.face(id);
+            if self.drag.as_ref().is_some_and(|d| d.id == id) || owner(id).is_none() {
+                continue;
+            }
+            let zoomed = arrange::zoomed(h);
+            let there = match place {
+                Place::At(r) => !zoomed && arrange::visible(h).is_some_and(|now| near(now, r)),
+                Place::Zoomed => zoomed,
+            };
+            if there {
+                continue;
+            }
+            let told = self.told.get(&id).filter(|t| t.place == place);
+            let tries = match told {
+                Some(t) if t.at.elapsed() < SETTLED => {
+                    self.later();
+                    continue;
+                }
+                Some(t) if t.tries >= TRIES && t.at.elapsed() < REST => continue,
+                Some(t) if t.tries >= TRIES => 0,
+                Some(t) => t.tries,
+                None => 0,
+            };
+            self.told.insert(id, Told { place, tries: tries + 1, at: Instant::now() });
+            self.later();
+            match place {
+                Place::Zoomed => arrange::show(h, SW_MAXIMIZE),
+                // Its edges differ while it is maximized, so it is measured again after this.
+                Place::At(_) if zoomed => arrange::show(h, SW_SHOWNOACTIVATE),
+                Place::At(r) => {
+                    let Some(to) = arrange::fit(h, r) else { continue };
+                    if !arrange::set(h, to) && windows::core::Error::from_thread().code() == E_ACCESSDENIED {
+                        // It runs with administrator rights.
+                        self.desks.refuses(id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Floating windows stay in front of the tiles.
+    fn lift_floating(&self) {
+        for id in self.desks.floating() {
+            // SAFETY: Only changes the order of windows. An app that hangs does not hold this up.
+            unsafe {
+                let _ = SetWindowPos(self.face(id), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    }
+
+    fn grab(&mut self, id: WindowId) {
+        if self.options.rules.is_none() || self.paused.is_some() {
+            return;
+        }
+        let main = root(id);
+        let h = self.face(main);
+        if h.0 as WindowId != id || !self.desks.holds(main) {
+            return;
+        }
+        if let Some(from) = arrange::visible(h) {
+            self.drag = Some(Drag { id: main, from, zoomed: arrange::zoomed(h), lifted: false });
+        }
+    }
+
+    /// The window in hand moved or changed size.
+    fn pull(&mut self) {
+        let Some(d) = &self.drag else { return };
+        let Some(now) = arrange::visible(self.face(d.id)).filter(|_| !d.lifted) else { return };
+        // Windows makes a maximized window small again when it is pulled off.
+        let moved = d.zoomed && !arrange::zoomed(self.face(d.id))
+            || (now.w, now.h) == (d.from.w, d.from.h) && (now.x - d.from.x).abs().max((now.y - d.from.y).abs()) >= PULL;
+        if !moved {
+            return;
+        }
+        let id = d.id;
+        let lifted = self.desks.lift(id);
+        if let Some(d) = &mut self.drag {
+            d.lifted = lifted;
+        }
+        if lifted {
+            self.apply(Then::default());
+        }
+    }
+
+    fn let_go(&mut self) {
+        let Some(d) = self.drag.take() else { return };
+        let h = self.face(d.id);
+        self.told.remove(&d.id);
+        if d.lifted {
+            let mut at = POINT::default();
+            // SAFETY: Only writes the point. On a locked screen it stays where the window is.
+            if unsafe { GetCursorPos(&mut at) }.is_err()
+                && let Some(r) = arrange::visible(h)
+            {
+                at = POINT { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+            }
+            let now = self.now();
+            self.desks.drop_at(now, d.id, (at.x, at.y), arrange::zoomed(h));
+        } else if let Some(r) = arrange::visible(h).filter(|r| (r.w, r.h) != (d.from.w, d.from.h) && !arrange::zoomed(h)) {
+            self.desks.stretched(d.id, r);
+        }
+        self.sync();
     }
 
     fn switch(&mut self, then: Then) {
@@ -566,6 +871,7 @@ impl State {
             // Never hide a window that a crash would lose.
             return self.give_up("cannot write the workspace file");
         }
+        self.place();
         for id in show {
             if let Err(e) = cloak::set(id, false) {
                 (self.log)(&format!("show {id:#x}: {e}"));
@@ -660,6 +966,15 @@ impl State {
         for (event, id, time) in events {
             match event {
                 EVENT_SYSTEM_FOREGROUND => self.fronted(id, time),
+                EVENT_SYSTEM_MOVESIZESTART => self.grab(id),
+                EVENT_SYSTEM_MOVESIZEEND if self.drag.is_some() => self.let_go(),
+                EVENT_OBJECT_LOCATIONCHANGE => {
+                    if self.drag.as_ref().is_some_and(|d| self.face(d.id) == hwnd(id)) {
+                        self.pull();
+                    } else if self.desks.holds(root(id)) {
+                        self.later();
+                    }
+                }
                 EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE | EVENT_SYSTEM_MINIMIZESTART => {
                     if self.desks.holds(id) {
                         self.closed = Some(Instant::now());
@@ -690,6 +1005,9 @@ impl State {
         }
         if !cloak::is_ours(id) && !cloak::is_ours(main) {
             self.desks.used(main);
+            if self.desks.is_tiled(main) {
+                self.lift_floating();
+            }
             return self.tell(Ok(self.desks.list()));
         }
         // It took the keyboard for the switch before the last one.
@@ -789,16 +1107,10 @@ mod tests {
         }
     }
 
-    const RESTORE: &str = "PILUNE_TEST_RESTORE";
-
     /// The guard restores on its main thread and then has to go away, or its exe stays locked.
     #[test]
-    #[ignore = "real desktop"]
+    #[ignore = "real desktop, needs `cargo build --example restore`"]
     fn a_process_that_restored_windows_ends() {
-        // The process started below. With one test thread it runs on the main thread, like the guard.
-        if let Some(path) = std::env::var_os(RESTORE) {
-            return restore(Path::new(&path));
-        }
         let dir = std::env::temp_dir().join(format!("pilune-guard-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = journal_path(&dir);
@@ -806,11 +1118,8 @@ mod tests {
         let _opened = Opened(vec![id]);
         cloak::set(id, true).unwrap();
         Journal { desks: Desks::default(), hidden: vec![(id, owner(id).unwrap())] }.write(&path).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["a_process_that_restored_windows_ends", "--include-ignored", "--test-threads=1"])
-            .env(RESTORE, &path)
-            .spawn()
-            .unwrap();
+        let program = std::env::current_exe().unwrap().parent().unwrap().with_file_name("examples").join("restore.exe");
+        let mut child = std::process::Command::new(program).arg(&path).spawn().unwrap();
         let end = Instant::now() + Duration::from_secs(5);
         let mut ended = None;
         while ended.is_none() && Instant::now() < end {
@@ -825,6 +1134,143 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         assert!(ended.is_some_and(|s| s.success()), "{ended:?}");
         wait("shown by the other process", || !cloak::is_hidden(id));
+    }
+
+    /// Windows with a frame on a thread of their own, as other apps have. Nobody sees them and clicks go through.
+    /// GlazeWM leaves them alone too: with this title and class its sample configuration takes them for a floating video.
+    fn frames(count: i32) -> (Vec<WindowId>, u32, JoinHandle<()>) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DefWindowProcW, GetClientRect, LWA_ALPHA, MINMAXINFO, RegisterClassW, SetLayeredWindowAttributes, WM_GETMINMAXINFO, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
+        unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> windows::Win32::Foundation::LRESULT {
+            // SAFETY: Windows hands over a valid record with this message.
+            unsafe {
+                if msg == WM_GETMINMAXINFO {
+                    (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 200, y: 150 };
+                    return Default::default();
+                }
+                let _ = GetClientRect(h, &mut Default::default());
+                DefWindowProcW(h, msg, w, l)
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let ui = thread::spawn(move || {
+            // SAFETY: Windows of this thread, gone when it ends.
+            unsafe {
+                let class = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("Pilune.Test.Chrome_WidgetWin_1"), ..Default::default() };
+                RegisterClassW(&class);
+                let all: Vec<WindowId> = (0..count)
+                    .map(|i| {
+                        let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+                        let at = 150 + 40 * i;
+                        let h = CreateWindowExW(ex, w!("Pilune.Test.Chrome_WidgetWin_1"), w!("Picture in picture"), WS_OVERLAPPEDWINDOW, at, at, 500, 400, None, None, None, None).unwrap();
+                        SetLayeredWindowAttributes(h, Default::default(), 0, LWA_ALPHA).unwrap();
+                        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                        h.0 as WindowId
+                    })
+                    .collect();
+                tx.send((all, GetCurrentThreadId())).unwrap();
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    if msg.message == WM_WAKE {
+                        PostQuitMessage(0);
+                    }
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+        let (all, thread) = rx.recv().unwrap();
+        (all, thread, ui)
+    }
+
+    /// Opens its own windows, which cannot be seen. No other window is touched, and the keyboard stays where it is.
+    #[test]
+    #[ignore = "real desktop"]
+    fn tiles_real_windows() {
+        let dir = std::env::temp_dir().join(format!("pilune-tiles-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        screens::ensure_dpi_aware();
+        let (all, thread, ui) = frames(3);
+        let rules = Rules { gap: 8, edge: 6, edge_top: 2, center: true, ..Rules::default() };
+        let _hooks = Hooks::install();
+        let options = Options { rules: Some(rules), ..Options::default() };
+        let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        s.only.clone_from(&all);
+        // Not the real name, so the Pilune in use does not take the keys.
+        s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
+        s.sync();
+        let mut wrong = vec![];
+        let mut check = |s: &mut State, what: &str| {
+            let at = Instant::now();
+            let ok = |s: &State| {
+                s.desks.places().iter().all(|&(id, place)| match place {
+                    Place::At(r) => arrange::visible(hwnd(id)).is_some_and(|now| near(now, r)),
+                    Place::Zoomed => arrange::zoomed(hwnd(id)),
+                })
+            };
+            while !ok(s) && at.elapsed() < Duration::from_secs(2) {
+                pump(s, 20);
+            }
+            let took = at.elapsed();
+            // It has to stay that way.
+            pump(s, 400);
+            let list: Vec<_> = s.desks.places().into_iter().map(|(id, p)| (p, arrange::visible(hwnd(id)))).collect();
+            println!("{what}: {} in {took:?} {list:?}", ok(s));
+            if !ok(s) {
+                wrong.push(what.to_owned());
+            }
+        };
+        check(&mut s, "three side by side");
+        assert_eq!(s.desks.places().len(), 3);
+        let step = |s: &mut State, id, what| {
+            let now = s.now();
+            let then = s.desks.tile(now, id, what);
+            println!("{what:?} {then:?}");
+            // The keyboard belongs to the person at this PC.
+            s.apply(Then::default());
+        };
+        use pilune_core::tiling::{Axis, Dir};
+        step(&mut s, all[0], Tile::Resize(Axis::Row, 100));
+        check(&mut s, "wider");
+        step(&mut s, all[2], Tile::Move(Dir::Down));
+        check(&mut s, "one below");
+        step(&mut s, all[1], Tile::Float);
+        check(&mut s, "floating");
+        step(&mut s, all[1], Tile::Float);
+        check(&mut s, "back in its tile");
+        // SAFETY: Its own window, moved as an app does by itself.
+        unsafe { SetWindowPos(hwnd(all[0]), None, 300, 300, 640, 480, SWP_NOACTIVATE).unwrap() };
+        check(&mut s, "after the app moved itself");
+        for (show, what, places) in [
+            (windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE, "minimized", 2),
+            (SW_SHOWNOACTIVATE, "restored", 3),
+        ] {
+            arrange::show(hwnd(all[0]), show);
+            pump(&mut s, 300);
+            check(&mut s, what);
+            if s.desks.places().len() != places {
+                wrong_count(&s, what);
+            }
+        }
+        fn wrong_count(s: &State, what: &str) {
+            panic!("{what}: {:?}", s.desks.places());
+        }
+        s.set_options(Options { rules: Some(Rules { gap: 0, edge: 0, edge_top: 0, ..rules }), ..options });
+        check(&mut s, "without gaps");
+        // Smaller than the window can be: asked a few times, then left alone.
+        step(&mut s, all[2], Tile::Resize(Axis::Column, -900));
+        pump(&mut s, 2_000);
+        println!("too small: tries {:?}", s.told.get(&all[2]).map(|t| t.tries));
+        assert!(s.told.get(&all[2]).is_some_and(|t| t.tries == TRIES));
+
+        s.active = None;
+        s.show_all();
+        // SAFETY: Ends the loop of the windows.
+        unsafe { PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)).unwrap() };
+        ui.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// Runs the engine on this thread for a while.
@@ -851,9 +1297,9 @@ mod tests {
         ours.0.push(open("charmap.exe", "charmap.exe"));
         ours.0.push(open("calc.exe", "CalculatorApp.exe"));
         let _hooks = Hooks::install();
-        let mut s = State::new(journal_path(&dir), Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        let mut s = State::new(journal_path(&dir), Options::default(), Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
         s.only.clone_from(&ours.0);
-        s.active = Active::hold();
+        s.active = Active::hold(ACTIVE);
         s.sync();
         let now = s.now();
         let then = s.desks.send(now, ours.0[1], 1);

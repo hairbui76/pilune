@@ -30,6 +30,7 @@ pub mod hooks;
 pub mod http;
 pub mod icons;
 pub mod idle;
+mod ignore;
 pub mod install;
 pub mod keys;
 pub mod landing;

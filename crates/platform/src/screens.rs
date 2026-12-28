@@ -61,6 +61,14 @@ pub(crate) fn rect_to_win(r: Rect) -> RECT {
     }
 }
 
+/// Whole display and the part the bar leaves free, as they are now.
+pub(crate) fn work_of(handle: isize) -> Option<(Rect, Rect)> {
+    use windows::Win32::Graphics::Gdi::MONITORINFO;
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `info` has the size it says. A display that is gone gives `false`.
+    unsafe { GetMonitorInfoW(HMONITOR(handle as _), &mut info) }.as_bool().then(|| (rect_from_win(info.rcMonitor), rect_from_win(info.rcWork)))
+}
+
 fn rational_to_hz(numerator: u32, denominator: u32) -> u32 {
     if denominator == 0 {
         return 0;

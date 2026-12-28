@@ -4,7 +4,7 @@ use pilune_core::tf;
 use pilune_core::color::{BAD, BLACK, Color, MUTED, TILE, WARN, WHITE, mix_color};
 use pilune_core::config::{
     CoverQuality, Edge, FontWeight, FullscreenBar, Magnify, MotionFeel, MotionSpeed, OpenBy,
-    Shape as BarShape, SnapTool, UiSize, Value, WeekStart, WorkspaceKeys, WorkspaceSource,
+    Shape as BarShape, SnapTool, UiSize, Value, WeekStart, WorkspaceKeys, WorkspaceSource, FullScreen, NewWindows,
 };
 use pilune_core::data::{GlassBlock, Rect, Tool, WallTab, WallsState, WorkspaceRest};
 use pilune_core::look::{self, CATALOG_FILTERS, CATALOG_PREFIX, CUSTOM_PREFIX, Corners, Material, PRESETS, WALLPAPER_ID};
@@ -809,7 +809,7 @@ fn key_row(cx: &Cx, keys: &[&str], name: &str, sub: &str, on: bool, section: &st
 }
 
 /// Workspaces on the bar, who manages them, and the keys of Pilune's own.
-fn workspaces(cx: &Cx) -> N {
+fn workspaces(cx: &Cx) -> Vec<N> {
     let d = &cx.app.config.dock;
     let mut rows = vec![toggle(
         cx,
@@ -848,9 +848,87 @@ fn workspaces(cx: &Cx) -> N {
                     keys(t!("Tắt", "Off"), WorkspaceKeys::Off, "off"),
                 ]),
             ));
+            rows.push(toggle(
+                cx,
+                t!("Bấm lại để quay về", "Pick again to go back"),
+                t!("Chọn đúng workspace đang mở thì về workspace trước", "Picking the open workspace returns to the last one"),
+                d.workspace_toggle,
+                "dock",
+                "workspace_toggle",
+            ));
+            rows.push(toggle(
+                cx,
+                t!("Chỉ màn hình chính", "Primary display only"),
+                t!("Cửa sổ ở màn hình khác được để yên", "Windows on other displays are left alone"),
+                d.workspace_primary_only,
+                "dock",
+                "workspace_primary_only",
+            ));
         }
     }
-    group("Workspace", rows)
+    let own = d.workspaces && d.workspace_source != WorkspaceSource::Glazewm;
+    let mut all = vec![group("Workspace", rows)];
+    if own {
+        all.push(tiling(cx));
+    }
+    all
+}
+
+/// How the windows of Pilune's own workspaces share the screen.
+fn tiling(cx: &Cx) -> N {
+    let t = &cx.app.config.tiling;
+    let mut rows = vec![toggle(
+        cx,
+        t!("Tự xếp ô", "Tile windows"),
+        t!("Các cửa sổ trong một workspace chia nhau màn hình", "Windows in a workspace share the screen"),
+        t.enabled,
+        "tiling",
+        "enabled",
+    )];
+    if t.enabled {
+        let mut size = |name: &str, sub: &str, now: u16, put: &dyn Fn(i64) -> Action| {
+            let options = [("0", 0), ("5", 5), ("10", 10), ("20", 20)].map(|(label, px)| (label, now == px, put(px.into())));
+            rows.push(setting(name, sub, segments(cx, name, &options)));
+        };
+        size(t!("Khoảng cách giữa cửa sổ", "Gap between windows"), "", t.gap, &|px| put("tiling", "gap", Value::Int(px)));
+        size(t!("Khoảng cách với mép", "Gap at the edges"), "", t.edge, &|px| put("tiling", "edge", Value::Int(px)));
+        size(t!("Khoảng cách với mép trên", "Gap at the top"), "", t.edge_top, &|px| put("tiling", "edge_top", Value::Int(px)));
+        rows.push(toggle(
+            cx,
+            t!("Một cửa sổ thì sát mép", "No edge gap for one window"),
+            t!("Bỏ khoảng cách khi workspace chỉ có một cửa sổ", "When the workspace has a single window"),
+            t.smart_edges,
+            "tiling",
+            "smart_edges",
+        ));
+        let open = |name, value, key: &str| (name, t.new_windows == value, put("tiling", "new_windows", Value::Text(key.into())));
+        rows.push(setting(
+            t!("Cửa sổ mới", "New windows"),
+            t!("Alt+Shift+Space đổi qua lại cho từng cửa sổ", "Alt+Shift+Space switches a single window"),
+            segments(cx, t!("Cửa sổ mới", "New windows"), &[
+                open(t!("Xếp ô", "Tile"), NewWindows::Tile, "tile"),
+                open(t!("Nổi", "Float"), NewWindows::Float, "float"),
+            ]),
+        ));
+        rows.push(toggle(
+            cx,
+            t!("Cửa sổ nổi ra giữa", "Center floating windows"),
+            t!("Khi cửa sổ bắt đầu nổi", "When a window starts to float"),
+            t.center_floating,
+            "tiling",
+            "center_floating",
+        ));
+        let full = |name, value, key: &str| (name, t.full_screen == value, put("tiling", "full_screen", Value::Text(key.into())));
+        rows.push(setting(
+            t!("Phím toàn màn hình", "Full screen key"),
+            t!("Alt+F phóng to, hoặc phủ kín cả thanh", "Alt+F maximizes, or covers the bar too"),
+            segments(cx, t!("Phím toàn màn hình", "Full screen key"), &[
+                full(t!("Phóng to", "Maximize"), FullScreen::Maximize, "maximize"),
+                full(t!("Phủ kín", "Cover"), FullScreen::Cover, "cover"),
+            ]),
+        ));
+    }
+    group(t!("Xếp cửa sổ", "Tiling"), rows)
 }
 
 /// Chọn một trong vài lựa chọn. Nền của mục đang chọn trượt tới mục mới.
@@ -3587,7 +3665,7 @@ fn apps(cx: &Cx, s: &Settings) -> Vec<N> {
             toggle(cx, t!("Xem trước cửa sổ", "Window previews"), t!("Dừng chuột trên app đang mở", "Hover over a running app"), c.dock.previews, "dock", "previews"),
         ],
     )];
-    out.push(workspaces(cx));
+    out.extend(workspaces(cx));
     out.insert(0, note(t!("Để ghim hoặc bỏ ghim, bấm phải vào biểu tượng ứng dụng trên thanh.", "Right-click an app on the bar to pin or unpin it.")).pad(4., 0., 4., 14.));
     out.push(link(Tab::Ai));
     out.push(blank(Len::Px(1.), 16.));

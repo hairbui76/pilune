@@ -319,6 +319,13 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+Tab | Switch windows |
 | Alt+1…9 | Switch workspace, when workspaces are on. Add Shift to take the window along |
 | Alt+D | Back to the last workspace |
+| Alt+H, J, K, L | Go to the window on the left, below, above or on the right, when tiling is on. Add Shift to move the window there. Alt+Shift+arrows move it too |
+| Alt+U, P, I, O | Make the window narrower, wider, shorter or taller |
+| Alt+V | Open the next window beside this one or below it |
+| Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Float, tile, fill the screen, minimize. The same key again goes back |
+| Alt+Space | Go between tiled and floating windows |
+| Alt+A, Alt+S | Previous or next workspace that has windows |
+| Alt+Shift+Q, P, W, N | Close the window, pause tiling, put every window back in place, take in a window that was left alone |
 | Alt+C | Ask AI |
 | Ctrl+Shift+Esc | Task manager |
 | Print Screen | Screenshot |

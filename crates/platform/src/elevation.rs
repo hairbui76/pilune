@@ -9,7 +9,7 @@ use crate::{
     keys::{Keys, UiHealth, Want},
     procs,
 };
-use pilune_core::{msg::Hot, snap::Shortcut};
+use pilune_core::{desks::KEYS, msg::Hot, snap::Shortcut};
 use std::{
     collections::VecDeque,
     fs::File,
@@ -31,7 +31,7 @@ use windows::{
 };
 
 /// Đổi khi giao thức hoặc trợ thủ đổi. Bản đã cài khác số này thì từ chối, Pilune nhắc bật lại công tắc để cập nhật.
-const VERSION: u8 = 4;
+const VERSION: u8 = 5;
 const WANT: u8 = 0;
 const FRONT: u8 = 1;
 const CLOSE: u8 = 2;
@@ -135,14 +135,15 @@ fn hot_from(n: u8) -> Option<Hot> {
         50..=58 => Hot::Jump((n - 50).into()),
         59..=67 => Hot::Workspace((n - 59).into()),
         68..=76 => Hot::ToWorkspace((n - 68).into()),
+        77.. => Hot::Tile(KEYS.get(usize::from(n - 77))?.2),
         _ => *HOT.get(n as usize)?,
     })
 }
 fn hot_code(h: Hot) -> Option<u8> {
-    (0..=76).find(|&n| hot_from(n) == Some(h))
+    (0..=u8::MAX).find(|&n| hot_from(n) == Some(h))
 }
 
-fn encode(w: Want) -> [u8; 20] {
+fn encode(w: Want) -> [u8; 21] {
     let sc = |s: Option<Shortcut>| {
         s.map_or([0, 0], |s| {
             [
@@ -174,6 +175,7 @@ fn encode(w: Want) -> [u8; 20] {
         n,
         w.workspaces as u8,
         w.workspaces_ctrl as u8,
+        w.tiles as u8,
     ]
 }
 
@@ -197,10 +199,10 @@ fn shortcut(vk: u8, m: u8) -> Option<Option<Shortcut>> {
     }))
 }
 fn decode(b: &[u8]) -> Option<Want> {
-    let &[win, game, tab, a, b_, v, n, s, x, esc, volume, numbers, prtsc, terminal, sk, sm, ck, cm, spaces, spaces_ctrl] = b else {
+    let &[win, game, tab, a, b_, v, n, s, x, esc, volume, numbers, prtsc, terminal, sk, sm, ck, cm, spaces, spaces_ctrl, tiles] = b else {
         return None;
     };
-    let on = [win, game, tab, a, b_, v, n, s, x, esc, volume, numbers, prtsc, spaces, spaces_ctrl];
+    let on = [win, game, tab, a, b_, v, n, s, x, esc, volume, numbers, prtsc, spaces, spaces_ctrl, tiles];
     if on.iter().any(|&v| v > 1) || !matches!(terminal, 0 | 192 | b'A'..=b'Z') {
         return None;
     }
@@ -208,6 +210,7 @@ fn decode(b: &[u8]) -> Option<Want> {
         win: win != 0,
         workspaces: spaces != 0,
         workspaces_ctrl: spaces_ctrl != 0,
+        tiles: tiles != 0,
         disable_game_win: game != 0,
         tab: tab != 0,
         win_a: a != 0,
@@ -961,6 +964,9 @@ mod tests {
                 assert_eq!(hot_code(hot).and_then(hot_from), Some(hot));
             }
         }
+        for (_, _, tile) in KEYS {
+            assert_eq!(hot_code(Hot::Tile(tile)).and_then(hot_from), Some(Hot::Tile(tile)));
+        }
     }
 
     #[test]
@@ -969,6 +975,7 @@ mod tests {
             win_v: true,
             tab: true,
             workspaces: true,
+            tiles: true,
             chat: pilune_core::snap::parse_shortcut("Ctrl+Shift+S"),
             ..Want::default()
         };

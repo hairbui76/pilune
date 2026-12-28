@@ -319,6 +319,13 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Alt+Tab | Chuyển cửa sổ |
 | Alt+1…9 | Chuyển workspace, khi đã bật workspace. Thêm Shift để mang cửa sổ theo |
 | Alt+D | Quay lại workspace trước |
+| Alt+H, J, K, L | Sang cửa sổ bên trái, dưới, trên, phải, khi đã bật tự xếp ô. Thêm Shift để dời cửa sổ theo hướng đó. Alt+Shift+mũi tên cũng dời |
+| Alt+U, P, I, O | Thu hẹp, nới rộng, làm thấp, làm cao cửa sổ |
+| Alt+V | Mở cửa sổ kế tiếp ở bên cạnh hay ở dưới |
+| Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Cho nổi, xếp ô, toàn màn hình, thu nhỏ. Bấm lại thì về như trước |
+| Alt+Space | Qua lại giữa cửa sổ xếp ô và cửa sổ nổi |
+| Alt+A, Alt+S | Workspace có cửa sổ ở trước hoặc sau |
+| Alt+Shift+Q, P, W, N | Đóng cửa sổ, tạm dừng xếp ô, đưa mọi cửa sổ về chỗ, nhận lại cửa sổ bị bỏ qua |
 | Alt+C | Hỏi AI |
 | Ctrl+Shift+Esc | Trình quản lý tác vụ |
 | Print Screen | Chụp màn hình |

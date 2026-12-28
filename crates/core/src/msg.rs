@@ -333,6 +333,8 @@ pub enum Hot {
     ToWorkspace(usize),
     /// Go back to the workspace before this one.
     LastWorkspace,
+    /// A window of Pilune's own workspaces takes another place.
+    Tile(crate::desks::Tile),
     /// Alt+Tab, hoặc Alt+Shift+Tab khi `back`. Lần đầu thì mở, những lần sau thì đi tiếp.
     Switch { back: bool },
     // Các phím dưới đây chỉ gửi khi đang giữ Alt để chọn cửa sổ.
@@ -709,6 +711,7 @@ pub enum Effect {
     /// Move the window in use to one of Pilune's own workspaces, counted from 0.
     SendToWorkspace(usize),
     LastWorkspace,
+    Tile(crate::desks::Tile),
     /// Đóng mọi cửa sổ của một app.
     CloseApp(Vec<WindowId>),
     /// Hỏi `IsHungAppWindow` và quyền buộc tắt cho các cửa sổ của app đang mở menu.

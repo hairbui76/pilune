@@ -153,11 +153,11 @@ fn other_pc_empty_work_area_does_not_panic_when_restoring_a_layout() {
     assert_eq!(rect_of([0., 0., 1., 1.], area), screen);
 }
 
-fn from_win(r: RECT) -> Rect {
+pub(crate) fn from_win(r: RECT) -> Rect {
     Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
 }
 
-fn zoomed(h: HWND) -> bool {
+pub(crate) fn zoomed(h: HWND) -> bool {
     // SAFETY: Chỉ hỏi trạng thái, handle cũ thì Windows trả `false`.
     unsafe { IsZoomed(h).as_bool() }
 }
@@ -179,7 +179,7 @@ fn bounds(h: HWND) -> Option<RECT> {
     Some(r)
 }
 
-fn visible(h: HWND) -> Option<Rect> {
+pub(crate) fn visible(h: HWND) -> Option<Rect> {
     frame(h)?;
     bounds(h).map(from_win)
 }
@@ -192,7 +192,7 @@ fn resizable(h: HWND, monitor: Rect) -> bool {
     style & WS_THICKFRAME.0 != 0 && !full
 }
 
-fn show(h: HWND, how: SHOW_WINDOW_CMD) {
+pub(crate) fn show(h: HWND, how: SHOW_WINDOW_CMD) {
     // SAFETY: Gửi không chờ. Cửa sổ quyền quản trị thì Windows từ chối và không có gì đổi.
     unsafe {
         let _ = ShowWindowAsync(h, how);
@@ -213,13 +213,13 @@ fn unzoom(h: HWND) {
     }
 }
 
-fn set(h: HWND, r: RECT) -> bool {
+pub(crate) fn set(h: HWND, r: RECT) -> bool {
     let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER;
     // SAFETY: Chỉ gửi yêu cầu, handle cũ hoặc khác quyền thì Windows từ chối.
     unsafe { SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags).is_ok() }
 }
 
-fn fit(h: HWND, to: Rect) -> Option<RECT> {
+pub(crate) fn fit(h: HWND, to: Rect) -> Option<RECT> {
     let (full, seen) = (frame(h)?, bounds(h)?);
     Some(RECT {
         left: to.x - (seen.left - full.left),
