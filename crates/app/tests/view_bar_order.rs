@@ -150,6 +150,34 @@ fn one_on_each_side_can_change_places() {
 }
 
 #[test]
+fn the_workspace_widget_moves_like_any_other() {
+    let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, windows: w.into() };
+    let all = ["workspaces", "apps", "machine"];
+    for bar in [false, true] {
+        for id in all {
+            for target in all.into_iter().filter(|t| *t != id) {
+                for after in [false, true] {
+                    let mut b = Bench::on(bar, &["workspaces", "apps"], &["machine"]);
+                    b.app.config.dock.workspaces = true;
+                    b.app.workspaces = Some(vec![ws("1", true, &[1]), ws("2", false, &[2])]);
+                    b.draw();
+                    b.drag(id, target, after);
+                    let order = b.order();
+                    let list: Vec<&str> = order.split(' ').filter(|s| *s != "|").collect();
+                    let at = |x| list.iter().position(|s| *s == x).unwrap_or_else(|| panic!("{x} is gone: {order}"));
+                    assert_eq!(at(id) > at(target), after, "bar {bar}: {id} {} {target}: {order}", if after { "after" } else { "before" });
+                    assert!(b.app.config.dock.workspaces, "moving it keeps it on");
+                }
+            }
+        }
+    }
+    // As on a bar that only had the old switch.
+    let mut b = Bench::new(&["workspaces"], &["machine"]);
+    b.drag("machine", "workspaces", false);
+    assert_eq!(b.order(), "machine workspaces | ");
+}
+
+#[test]
 fn a_tiled_window_fills_its_place_and_keeps_the_drag() {
     let mut b = Bench::new(&["apps"], &["machine"]);
     b.win.visible(true);
