@@ -94,6 +94,7 @@ pub fn restore(path: &Path) {
     }
     // A window that cannot be shown now stays listed, so the next start tries again.
     journal.hidden.retain(|&(id, pid)| owner(id) == Some(pid) && cloak::is_hidden(id) && cloak::set(id, false).is_err());
+    cloak::disconnect();
     let _ = journal.write(path);
 }
 
@@ -162,6 +163,7 @@ impl Engine {
                 let _ = ready.send(GetCurrentThreadId());
             }
             State::new(journal, Box::new(log), Box::new(emit)).run(&rx);
+            cloak::disconnect();
         })?;
         let thread_id = id.recv().map_err(|_| std::io::ErrorKind::BrokenPipe)?;
         Ok(Self { tx: Some(tx), thread_id, thread: Some(thread) })
@@ -785,6 +787,44 @@ mod tests {
                 close(id);
             }
         }
+    }
+
+    const RESTORE: &str = "PILUNE_TEST_RESTORE";
+
+    /// The guard restores on its main thread and then has to go away, or its exe stays locked.
+    #[test]
+    #[ignore = "real desktop"]
+    fn a_process_that_restored_windows_ends() {
+        // The process started below. With one test thread it runs on the main thread, like the guard.
+        if let Some(path) = std::env::var_os(RESTORE) {
+            return restore(Path::new(&path));
+        }
+        let dir = std::env::temp_dir().join(format!("pilune-guard-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = journal_path(&dir);
+        let id = open("charmap.exe", "charmap.exe");
+        let _opened = Opened(vec![id]);
+        cloak::set(id, true).unwrap();
+        Journal { desks: Desks::default(), hidden: vec![(id, owner(id).unwrap())] }.write(&path).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_process_that_restored_windows_ends", "--include-ignored", "--test-threads=1"])
+            .env(RESTORE, &path)
+            .spawn()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut ended = None;
+        while ended.is_none() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+            ended = child.try_wait().unwrap();
+        }
+        if ended.is_none() {
+            let _ = child.kill();
+        }
+        // It has ended, or cannot end at all. Waiting for that one would hang the test too.
+        thread::spawn(move || child.wait());
+        fs::remove_dir_all(dir).unwrap();
+        assert!(ended.is_some_and(|s| s.success()), "{ended:?}");
+        wait("shown by the other process", || !cloak::is_hidden(id));
     }
 
     /// Runs the engine on this thread for a while.

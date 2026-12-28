@@ -116,27 +116,30 @@ impl Shell {
     }
 }
 
-impl Drop for Shell {
-    fn drop(&mut self) {
-        self.views = None;
-        if self.com {
-            // SAFETY: Pairs with the successful `CoInitializeEx` below, on the same thread.
-            unsafe { CoUninitialize() };
-        }
-    }
+thread_local! {
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
 }
 
-thread_local! {
-    static SHELL: RefCell<Shell> = RefCell::new(Shell {
-        views: None,
-        // SAFETY: Starts COM for this thread. A thread that already has it in another mode keeps that mode.
-        com: unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok(),
-    });
+/// Every thread that called [`set`] calls this before it ends. Left to the end of the thread, Windows would run it under the
+/// lock for loading DLLs, where COM can wait forever and the process never goes away.
+pub(crate) fn disconnect() {
+    let Some(shell) = SHELL.take() else { return };
+    // The objects first, they need COM.
+    drop(shell.views);
+    if shell.com {
+        // SAFETY: Pairs with the successful `CoInitializeEx` in `set`, on the same thread.
+        unsafe { CoUninitialize() };
+    }
 }
 
 /// Hide or show one top-level window. The caller keeps COM's message queue running or returns soon.
 pub(crate) fn set(id: WindowId, on: bool) -> Result<()> {
     let done = SHELL.with_borrow_mut(|s| {
+        let s = s.get_or_insert_with(|| Shell {
+            views: None,
+            // SAFETY: Starts COM for this thread. A thread that already has it in another mode keeps that mode.
+            com: unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok(),
+        });
         s.set(id, on).or_else(|_| {
             s.views = None;
             s.set(id, on)
