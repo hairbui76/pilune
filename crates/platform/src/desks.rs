@@ -704,7 +704,7 @@ mod tests {
         find().unwrap()
     }
 
-    /// Needs a real Windows 11 desktop. Opens and closes its own Notepad and Calculator, no other window is touched.
+    /// Needs a real Windows 11 desktop. Opens and closes its own Character Map and Calculator, no other window is touched.
     #[test]
     #[ignore = "real desktop"]
     fn hides_and_restores_real_windows() {
@@ -745,7 +745,7 @@ mod tests {
         let _ = cloak::set(dialog, false);
         println!("shown again: main {} dialog {}", !cloak::is_hidden(main), !cloak::is_hidden(dialog));
 
-        for app in ["notepad.exe", "calc.exe"] {
+        for app in ["charmap.exe", "calc.exe"] {
             let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
             std::process::Command::new(app).spawn().unwrap();
             let id = opened(&before, app);
@@ -760,7 +760,7 @@ mod tests {
             Journal { desks: Desks::default(), hidden: vec![(id, pid)] }.write(&path).unwrap();
             restore(&path);
             assert!(!cloak::is_hidden(id));
-            // SAFETY: Asks our own Notepad or Calculator to close.
+            // SAFETY: Asks our own Character Map or Calculator to close.
             unsafe { PostMessageW(Some(hwnd(id)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
         }
         // SAFETY: Ends the loop above.
