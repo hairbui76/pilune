@@ -772,9 +772,9 @@ fn status_cluster_works_in_corner_left_and_right_with_clamped_popups_and_menu() 
             );
         }
 
-        // Menu chuột phải: có "Về góc phải" chỉ khi ở chỗ khác, không bao giờ có "Bỏ khỏi thanh".
+        // Menu chuột phải: có "Mép phải" chỉ khi ở chỗ khác, không bao giờ có "Bỏ khỏi thanh".
         let menu_texts = collect_labels(&view::menu(&cx, &Menu::Cluster(STATUS_ID)));
-        assert_eq!(menu_texts.iter().any(|s| s == "Về góc phải"), expect_back_to_corner, "{tag}: {menu_texts:?}");
+        assert_eq!(menu_texts.iter().any(|s| s == "Mép phải"), expect_back_to_corner, "{tag}: {menu_texts:?}");
         assert!(!menu_texts.iter().any(|s| s == "Bỏ khỏi thanh"), "{tag}: không được cho bỏ cụm trạng thái");
 
         // Mô hình thanh trong Cài đặt phải cho kéo cụm trạng thái ở mọi vị trí.

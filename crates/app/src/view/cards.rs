@@ -1519,6 +1519,7 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
             }
             // The wallpaper always stands in the left corner.
             if let Some(now) = cx.app.zone_of(id).filter(|_| *id != "wallpaper") {
+                kids.push(row([text(t!("Chuyển tới", "Move to"), 12.5, 600).color(MUTED)]).h(Len::Px(26.0)).pad(10.0, 0.0, 10.0, 0.0));
                 kids.extend(settings::Zone::ALL.into_iter().filter(|z| *z != now).map(|zone| {
                     let glyph = if (zone as u8) < now as u8 { "f-chevron-left" } else { "f-chevron-right" };
                     item(settings::zone_name(zone), Some(glyph), set(settings::Do::Zone(id, zone)))
@@ -1526,6 +1527,7 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
             }
             // The status cluster cannot leave the bar.
             if *id != settings::STATUS_ID {
+                if !kids.is_empty() { kids.push(rule()); }
                 kids.push(item(t!("Bỏ khỏi thanh", "Remove from bar"), Some("f-dismiss"), set(settings::Do::Place(id, None))));
                 if cx.app.spare_tiles().contains(id) {
                     kids.push(item(t!("Hiện trong pill", "Show in pill"), Some("f-grid"), set(settings::Do::Tile(id, true))));
