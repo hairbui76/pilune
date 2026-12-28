@@ -1162,7 +1162,8 @@ impl NoticeTracker {
             }
             Self::limit(&mut deduped);
             self.last_list = deduped.clone();
-            return (deduped.iter().filter(|n| n.toast.persistent()).cloned().collect(), Some(deduped));
+            // A call may still be ringing. An old reminder or alarm only belongs in the list.
+            return (deduped.iter().filter(|n| n.toast.call()).cloned().collect(), Some(deduped));
         }
 
         let mut new_raw = Vec::new();
@@ -1302,6 +1303,20 @@ mod tests {
         let list = list.expect("lần đầu phải gửi Event::Notices");
         let ids: Vec<u32> = list.iter().map(|n| n.id).collect();
         assert_eq!(ids, [2, 1], "mới nhất phải đứng trước");
+    }
+
+    #[test]
+    fn an_old_reminder_does_not_pop_up_again_after_a_restart() {
+        for scenario in ["reminder", "alarm"] {
+            let mut tracker = NoticeTracker::default();
+            let mut old = fake_notice(1, 100);
+            Arc::make_mut(&mut old.toast).scenario = scenario.into();
+            let (toasts, list) = tracker.update(vec![old.clone()]);
+            assert!(toasts.is_empty(), "{scenario}");
+            assert_eq!(list.unwrap().len(), 1, "{scenario}");
+            old.id = 2;
+            assert_eq!(tracker.update(vec![old]).0.len(), 1, "a new {scenario} still shows");
+        }
     }
 
     #[test]

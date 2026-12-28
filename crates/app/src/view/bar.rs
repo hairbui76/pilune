@@ -107,6 +107,9 @@ impl Cluster {
 /// Khoá của nút mũi tên mở khay ẩn, để tầng cửa sổ biết vị trí thả thẻ khay.
 pub const ARROW: Key = key_const("tray-arrow");
 
+/// The notification icon, so its card opens below it.
+pub const BELL: Key = key_const("bar-notices");
+
 /// Khoá của một icon đã ghim trên thanh, để tầng cửa sổ biết vị trí báo cho app.
 pub fn tray_key(id: TrayId) -> Key {
     Key::at("tray", id)
@@ -408,6 +411,11 @@ fn dock_room(cx: &Cx, screen_w: f32, pill_w: f32, places: &[(Cluster, RectF)], a
     (first - from).min(to - last).max(0.0)
 }
 
+/// The left side holds the workspaces, so it lines up with the screen edge.
+fn workspaces_left(cx: &Cx) -> bool {
+    cx.app.bar_workspaces().is_some() && cx.app.config.bar.left.iter().any(|id| id == Cluster::Apps.id())
+}
+
 /// Chỗ của từng cụm khi các icon đang ở cỡ thường.
 fn still(cx: &Cx, screen_w: f32, pill_w: f32) -> Vec<(Cluster, RectF)> {
     if cx.apart() {
@@ -455,6 +463,14 @@ fn still(cx: &Cx, screen_w: f32, pill_w: f32) -> Vec<(Cluster, RectF)> {
             out.push((Cluster::Walls, RectF { x: edge, y: bar_y, w, h: bar_h }));
         }
     }
+    if workspaces_left(cx) {
+        // Workspaces start at the screen edge, not next to the pill.
+        let from = out.last().filter(|p| p.0 == Cluster::Walls).map_or(edge, |p| p.1.x + p.1.w + CLUSTER_GAP);
+        let first = out.iter().filter(|p| p.0 != Cluster::Walls).map(|p| p.1.x).fold(f32::INFINITY, f32::min);
+        for (_, r) in out.iter_mut().filter(|p| p.0 != Cluster::Walls) {
+            r.x += from - first;
+        }
+    }
     // Trả về theo thứ tự từ trái sang phải.
     out.reverse();
 
@@ -496,9 +512,12 @@ pub fn lyric_room(cx: &Cx, screen_w: f32) -> f32 {
                 .map(|p| p.1)
         };
         let (middle, half) = (screen_w * 0.5, LYRIC_W * 0.5 + 14.0);
-        let first = rest().map(|r| r.x).fold(middle - half, f32::min);
+        let fixed = workspaces_left(cx);
+        let first = rest().filter(|_| !fixed).map(|r| r.x).fold(middle - half, f32::min);
         let last = rest().map(|r| r.x + r.w).fold(middle + half, f32::max);
         let left = find(Cluster::Walls).map_or(14.0, |r| r.x + r.w + CLUSTER_GAP);
+        // Clusters at the edge do not move aside for the pill, so it has to stop short of them.
+        let left = if fixed { rest().filter(|r| r.x < middle).map(|r| r.x + r.w + 14.0).fold(left, f32::max) } else { left };
         let right = if status_in_corner {
             find(Cluster::Status).map_or(screen_w, |r| r.x) - CLUSTER_GAP
         } else {
@@ -1126,6 +1145,7 @@ fn cluster_status(cx: &Cx) -> Node<Action> {
         info_kids.push(icon("k-camera", 16.0).tip(tip));
     }
 
+    if cx.app.config.pill.notice_icon { info_kids.push(row([bell(cx)]).pad(-5.5, 0., -5.5, 0.)); }
     if bar.shows("input") && let Some(kb) = &cx.app.keyboard {
         let badge = row([typing_badge(kb, kb == "VI")]).size(28., 28.).center()
             .button(t!("Đổi bàn phím", "Switch keyboard"), Action::NextKeyboard).tip(t!("Đổi bàn phím", "Switch keyboard"));
@@ -1212,6 +1232,20 @@ fn tray_arrow(cx: &Cx, h: f32) -> Node<Action> {
 }
 
 /// Ngôn ngữ đang gõ, như ô bộ gõ trên thanh menu của macOS. Nền trắng là đang gõ tiếng Việt.
+fn bell(cx: &Cx) -> Node<Action> {
+    let unread = cx.app.unread();
+    let label = if unread > 0 { tf!("{unread} thông báo mới", "{unread} new notifications") } else { t!("Thông báo", "Notifications").into() };
+    let mut layers = vec![row([icon("f-alert", 17.0).color(if unread > 0 { WHITE } else { MUTED })]).size(28.0, 28.0).center()];
+    if unread > 0 {
+        let count = if unread > 9 { "9+".into() } else { unread.to_string() };
+        let badge = row([text(count, 9.0, 700).color(BLACK)]).center().size(if unread > 9 { 18.0 } else { 13.0 }, 13.0)
+            .radius(6.5).bg(cx.theme().accent_light);
+        layers.push(row([badge]).size(28.0, 28.0).justify(Align::End).align(Align::Start));
+    }
+    stack(layers).size(28.0, 28.0).key(BELL, Motion::Slide)
+        .button(&label, Action::Toggle(Place::Card(Card::Notices))).tip(&label)
+}
+
 fn typing_badge(code: &str, vietnamese: bool) -> Node<Action> {
     let (back, ink) = if vietnamese { (WHITE.alpha(0.94), BLACK) } else { (WHITE.alpha(0.20), WHITE) };
     row([text(code, 11.5, 700).color(ink)]).size(24.0, 17.0).center().radius(5.0).bg(back)

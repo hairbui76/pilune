@@ -36,6 +36,7 @@ pub fn card(cx: &Cx, c: &Card) -> Node<Action> {
             sheet(cx, 380.0, [15.0, 13.0, 15.0, 15.0], kids)
         }
         Card::Tray => tray(cx),
+        Card::Notices => notices(cx),
         Card::Windows(id) => windows(cx, id),
         Card::Group(idx) => group_card(cx, *idx),
         Card::Control(page) => super::control(cx, *page),
@@ -980,6 +981,26 @@ fn several(cx: &Cx, tool: Tool, accounts: &[&Quota]) -> Node<Action> {
 }
 
 // ---- Khay hệ thống ----
+
+fn notices(cx: &Cx) -> Node<Action> {
+    let mut head = vec![text(t!("Thông báo", "Notifications"), 15.0, 600).color(WHITE).grow()];
+    if cx.app.unread() > 0 {
+        head.push(super::small_button(t!("Đã đọc tất cả", "Mark all read"), Action::NoticesRead));
+    }
+    if !cx.app.notices.is_empty() {
+        head.push(super::small_button(t!("Xoá tất cả", "Clear all"), Action::NoticesClear));
+    }
+    let list = if cx.app.notices.is_empty() {
+        super::panel::empty_state(t!("Không có thông báo", "No notifications"))
+    } else {
+        let now = cx.app.unix();
+        col(cx.app.notices.iter().map(|n| super::panel::notice_row(cx, n, now)).collect::<Vec<_>>())
+            .max_h(440.0)
+            .scroll()
+            .key(Key::of("notices-scroll"), Motion::Slide)
+    };
+    sheet(cx, 380.0, [15.0, 12.0, 15.0, 10.0], vec![row(head).h(Len::Px(28.0)).gap(6.0).align(Align::Center), list.pad(0.0, 6.0, 0.0, 0.0)])
+}
 
 fn tray(cx: &Cx) -> Node<Action> {
     let hidden = &cx.app.tray_hidden;

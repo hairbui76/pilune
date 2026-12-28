@@ -459,7 +459,7 @@ pub fn home(c: &Card) -> Cluster {
     match c {
         Card::Machine(_) => Cluster::Machine,
         Card::Quota => Cluster::Quota,
-        Card::Tray | Card::Control(_) => Cluster::Status,
+        Card::Tray | Card::Notices | Card::Control(_) => Cluster::Status,
         Card::Windows(_) | Card::Group(_) => Cluster::Apps,
         Card::Project => Cluster::Project,
         Card::GitHub => Cluster::GitHub,
@@ -493,6 +493,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
                 Card::Machine(_) => Key::at("card", "machine"),
                 Card::Quota => Key::at("card", "quota"),
                 Card::Tray => Key::at("card", "tray"),
+                Card::Notices => Key::at("card", "notices"),
                 Card::Windows(_) => Key::at("card", "windows"),
                 Card::Control(_) => Key::at("card", "control"),
                 Card::Project => Key::at("card", "project"),

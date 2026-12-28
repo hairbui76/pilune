@@ -29,7 +29,7 @@ pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
         Tab::Pill => check! { pill { shape, edge, reserve_space, hide_after, stay_for_music, open_by, tiles, pages, lyrics_page_removed } clipboard { enabled } },
         Tab::Music => check! { music { lyrics, motion_cover, album_background, cover_quality } },
         Tab::Alerts => {
-            check! { pill { notice_seconds, hide_banners, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
+            check! { pill { notice_seconds, hide_banners, notice_icon, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
         }
         Tab::Apps => check! {
             dock { magnify, middle_click_closes, labels, split_windows, previews, workspaces }

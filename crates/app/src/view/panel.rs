@@ -1781,7 +1781,7 @@ fn page_notices(cx: &Cx, max_h: f32) -> Node<Action> {
 }
 
 /// Tin chưa đọc có chấm màu nhấn ở góc icon, tin đã đọc thì mờ đi.
-fn notice_row(cx: &Cx, n: &Notice, now: i64) -> Node<Action> {
+pub(super) fn notice_row(cx: &Cx, n: &Notice, now: i64) -> Node<Action> {
     let unread = cx.app.is_unread(n);
     let inner_pic = match &n.icon {
         Some(p) => pic(p, 25.0, 25.0),

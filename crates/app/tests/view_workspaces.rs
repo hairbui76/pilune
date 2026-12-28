@@ -4,7 +4,7 @@ use pilune::view::{self, Cluster, Cx};
 use pilune_core::app::App;
 use pilune_core::config::Edge;
 use pilune_core::data::{WindowApp, Workspace};
-use pilune_core::msg::Action;
+use pilune_core::msg::{Action, Card, Msg, Place};
 use pilune_core::sample;
 use pilune_ui::node::{Key, Kind, Node, col, row};
 use pilune_ui::{Ink, layout, paint, sample_pic, save_png};
@@ -97,6 +97,55 @@ fn at_the_bottom_the_chips_line_up_with_start() {
     let laid = layout(&ink, &dock.content, dock.rect.w, dock.rect.h);
     let bottoms: Vec<f32> = laid.kids.iter().map(|k| k.rect.y + k.rect.h).collect();
     assert!(bottoms.iter().all(|b| (b - bottoms[0]).abs() < 0.5 && *b <= dock.rect.h + 0.5), "{bottoms:?} {:?}", dock.rect);
+}
+
+#[test]
+fn workspaces_on_the_left_start_at_the_screen_edge() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.left = vec!["apps".into()];
+    app.config.bar.right = vec![];
+    for (w, pill) in [(1536.0, 200.0), (1920.0, 200.0), (1920.0, 700.0)] {
+        let places = view::bar(&Cx::new(&app, 0, &ink), w, pill);
+        let at = |c| places.iter().find(|p| p.0 == c).unwrap().1;
+        let status = at(Cluster::Status);
+        assert!((at(Cluster::Apps).x - (w - status.x - status.w)).abs() < 0.01, "same margin as the right side: {places:?}");
+    }
+    // A long lyric widens the pill only up to the workspaces.
+    let cx = Cx::new(&app, 0, &ink);
+    let room = view::lyric_room(&cx, 1536.0);
+    let apps = view::bar(&cx, 1536.0, room).into_iter().find(|p| p.0 == Cluster::Apps).unwrap().1;
+    assert!(apps.x + apps.w <= (1536.0 - room) * 0.5, "{apps:?} {room}");
+}
+
+#[test]
+fn the_bell_counts_and_its_card_marks_all_read() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let open = Action::Toggle(Place::Card(Card::Notices));
+    let bar = |app: &App| found(&view::cluster(&Cx::new(app, 0, &ink), Cluster::Status));
+    assert!(!bar(&app).contains(&open), "off by default");
+    app.config.pill.notice_icon = true;
+    assert!(bar(&app).contains(&open) && app.unread() > 0);
+    let card = |app: &App| found(&view::card(&Cx::new(app, 0, &ink), &Card::Notices));
+    assert!(card(&app).contains(&Action::NoticesRead));
+    app.on(1, Msg::Do(0, Action::NoticesRead));
+    assert!(app.unread() == 0 && !app.notices.is_empty());
+    assert!(!card(&app).contains(&Action::NoticesRead), "nothing left to mark");
+}
+
+#[test]
+fn picture_of_the_notices() {
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.pill.notice_icon = true;
+    let mut lines = vec![row([view::cluster(&Cx::new(&app, 0, &ink), Cluster::Status)]), row([view::card(&Cx::new(&app, 0, &ink), &Card::Notices)])];
+    app.on(1, Msg::Do(0, Action::NoticesRead));
+    lines.push(row([view::cluster(&Cx::new(&app, 0, &ink), Cluster::Status)]));
+    let n = col(lines).gap(14.0).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x35506e));
+    let l = layout(&ink, &n, 700.0, 900.0);
+    save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("notices.png")).unwrap();
 }
 
 #[test]

@@ -79,7 +79,7 @@ use windows::core::w;
 use crate::check::Check;
 use crate::frames;
 use crate::snap::{PinEvent, PinnedSnap, SnapOut, SnapOverlay};
-use crate::view::{self, ARROW, Cluster, Cx, LYRIC_W, lyric_room, tray_key};
+use crate::view::{self, ARROW, BELL, Cluster, Cx, LYRIC_W, lyric_room, tray_key};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -2125,6 +2125,7 @@ impl Shell {
         let cluster = |c: Cluster| m.clusters.iter().find(|p| p.0 == c).map(|p| p.1);
         let found = match place {
             Place::Card(Card::Tray) => key(ARROW).or_else(|| cluster(Cluster::Status)),
+            Place::Card(Card::Notices) => key(BELL).or_else(|| cluster(Cluster::Status)),
             Place::Card(Card::Windows(id)) if id.is_empty() => key(Key::of("app-more")),
             Place::Card(Card::Group(idx)) | Place::Menu(Menu::Group(idx)) => {
                 key(Key::at("group", *idx)).or_else(|| cluster(Cluster::Apps))

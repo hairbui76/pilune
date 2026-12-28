@@ -212,6 +212,8 @@ pub enum Card {
     Machine(Tab),
     Quota,
     Tray,
+    /// The notifications behind the icon on the bar.
+    Notices,
     /// Danh sách cửa sổ của một app, theo `AppEntry::id`.
     Windows(String),
     /// Hàng app của một nhóm trên thanh, theo chỉ mục trong `config.ung_dung.groups`.

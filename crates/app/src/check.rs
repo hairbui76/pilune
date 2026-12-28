@@ -75,6 +75,7 @@ fn stops() -> Vec<Stop> {
         Card::Machine(Tab::Clean),
         Card::Quota,
         Card::Tray,
+        Card::Notices,
         Card::Windows(String::new()),
         Card::Project,
         Card::GitHub,

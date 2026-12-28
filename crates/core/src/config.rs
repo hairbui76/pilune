@@ -778,6 +778,9 @@ pub struct PillConfig {
     /// Tắt banner của Windows để một tin chỉ hiện trên pill.
     #[serde(default = "default_true")]
     pub hide_banners: bool,
+    /// Notifications wait behind an icon on the bar instead of expanding the pill. Calls still do.
+    #[serde(default)]
+    pub notice_icon: bool,
     /// AppUserModelID hoặc tên app không được hiện thông báo trên pill.
     pub ignored_apps: Vec<String>,
 }
@@ -822,6 +825,7 @@ impl Default for PillConfig {
             notice_seconds: default_notice_seconds(),
             download_notices: true,
             hide_banners: true,
+            notice_icon: false,
             ignored_apps: Vec::new(),
         }
     }
@@ -1507,6 +1511,8 @@ notice_seconds = 6
 download_notices = true
 # Turn off Windows' own banners, so a notification shows only on the pill. Sounds and the list still work.
 hide_banners = true
+# Collect notifications behind an icon on the bar instead of showing them on the pill. Incoming calls still show.
+notice_icon = false
 # AppUserModelIDs or names of apps that never notify on the pill.
 ignored_apps = []
 

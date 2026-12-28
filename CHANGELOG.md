@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The bar can show GlazeWM workspaces, with the apps in each one, instead of the app icons. Turn it on in Settings > Apps.
+- Notifications can wait behind an icon on the bar instead of expanding the pill. Turn it on in Settings > Notifications.
+- An old reminder no longer pops up again each time Pilune starts.
 
 ## 0.1.3 (2026-12-28)
 

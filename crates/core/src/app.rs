@@ -714,6 +714,10 @@ impl App {
                     }
                 }
                 self.on_config(now, *cfg);
+                if self.config.pill.notice_icon {
+                    self.state.pill_unseen.clear();
+                    self.state.pill.retain_notices(|n| n.toast.call());
+                }
                 self.sync_open_group(&mut fx);
                 self.advance_timers(now, &mut fx);
             }
@@ -4599,6 +4603,10 @@ impl App {
             return;
         }
 
+        if self.config.pill.notice_icon && !notice.toast.call() {
+            return;
+        }
+
         let focus = self.is_focus();
         if !notice.toast.persistent() && let Some(code) = code::find(&notice.title, &notice.body) {
             self.state.pill.push(
@@ -4850,6 +4858,27 @@ mod tests {
         assert!(!app.on(5, late).iter().any(|e| matches!(e, Effect::FocusMinimize(..))));
         app.on(6, Msg::Do(0, Action::StopTimer));
         assert!(app.focus.is_none());
+    }
+
+    #[test]
+    fn with_the_icon_notices_only_fill_the_list_and_calls_still_show() {
+        let mut app = mk_app();
+        app.on(0, Msg::Event(Event::Notice(mk_notice(1, "Zalo", "Lan", "Hi"))));
+        assert!(matches!(app.pill, Pill::Notice(_)));
+        let mut cfg = app.config.clone();
+        cfg.pill.notice_icon = true;
+        app.on(1, Msg::Event(Event::Config(Box::new(cfg))));
+        assert_eq!(app.pill, Pill::Date, "turning it on puts away what is showing");
+
+        app.on(2, Msg::Event(Event::Notice(mk_notice(2, "Zalo", "Lan", "Your code is 482913"))));
+        assert_eq!(app.pill, Pill::Date);
+        assert!(!app.pill_unread(0), "no dot on the pill either");
+        assert_eq!(app.notices.len(), 2);
+
+        let mut call = mk_notice(3, "Zalo", "Lan", "");
+        std::sync::Arc::make_mut(&mut call.toast).scenario = "incomingCall".into();
+        app.on(3, Msg::Event(Event::Notice(call)));
+        assert!(matches!(app.pill, Pill::Notice(_)));
     }
 
     #[test]
