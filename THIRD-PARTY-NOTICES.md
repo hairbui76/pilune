@@ -6,6 +6,10 @@ Everything that ships inside `pilune.exe` and `pilune-clean.exe`. Mockup artwork
 - **Icons of other apps** are not part of the program. Pilune reads them from the apps or from Windows while running.
 - **Fonts and interface icons**: full license texts are at the end of this file.
 
+## Window tiling
+
+- The tiling rules in `crates/core/src/tiling.rs` follow [GlazeWM](https://github.com/glzr-io/glazewm) by the GlazeWM contributors ([GPL-3.0](https://github.com/glzr-io/glazewm/blob/main/LICENSE.md)).
+
 ## Device protocols
 
 - Bluetooth battery reads use the Windows GATT UUID constants for [Bluetooth SIG Battery Service 1.1](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html), section 3.1.
