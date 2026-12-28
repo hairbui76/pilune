@@ -6,6 +6,7 @@
 - Notifications can wait behind an icon on the bar instead of expanding the pill. Turn it on in Settings > Notifications.
 - Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
 - The main panel has the buttons of the pill's right-click menu, and a right-click on the panel opens that menu.
+- The Settings window can be resized and maximized, and fills the place a tiling window manager gives it.
 - An old reminder no longer pops up again each time Pilune starts.
 
 ## 0.1.3 (2026-12-28)

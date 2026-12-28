@@ -151,6 +151,8 @@ pub struct Settings {
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
     pub bar_side: Option<u8>,
+    /// Size of the open window before scaling. `None` is the default size.
+    pub window: Option<(f32, f32)>,
     /// The row with the two gap sliders is open.
     pub spacing: bool,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
@@ -393,6 +395,8 @@ pub enum Do {
     /// `Esc`: thôi gõ, thôi xem chi tiết, rồi mới đóng cửa sổ.
     Escape,
     Minimize,
+    /// Fill the screen, or go back.
+    Maximize,
     Tool(Tool, bool),
     PluginFolder,
     PluginReload,
@@ -498,6 +502,8 @@ pub enum Ask {
     Folder,
     Reload,
     Minimize,
+    /// Fill the screen, or go back.
+    Maximize,
     CopyDiagnostics,
     ExportConfig,
     ImportConfig,
@@ -595,6 +601,7 @@ impl App {
                 self.set_open(None, fx);
                 let old = self.settings.take();
                 let hello = old.as_ref().is_some_and(|s| s.hello);
+                let window = old.as_ref().and_then(|s| s.window);
                 let turn = old.as_ref().map_or(0, |s| s.turn.wrapping_add(1));
                 self.settings = Some(Settings {
                     monitor: old.as_ref().map_or(mon, |s| s.monitor),
@@ -602,6 +609,7 @@ impl App {
                     page_undo: old.filter(|s| s.tab == tab).and_then(|s| s.page_undo),
                     tab,
                     hello,
+                    window,
                     turn,
                     ..Settings::default()
                 });
@@ -887,6 +895,7 @@ impl App {
                 }
             }
             Do::Minimize => fx.push(Effect::Settings(Ask::Minimize)),
+            Do::Maximize => fx.push(Effect::Settings(Ask::Maximize)),
             Do::Typed(text) => {
                 let slot = self.settings.as_mut().and_then(|s| s.editing.take());
                 if let Some(slot) = slot {
