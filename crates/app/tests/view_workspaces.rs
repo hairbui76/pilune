@@ -152,6 +152,56 @@ fn one_side_gap_moves_both_ends() {
     assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "side_gap".into(), Value::Int(9)))));
 }
 
+fn kids(n: &Node<Action>) -> &[Node<Action>] {
+    if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind { k } else { &[] }
+}
+
+fn has(n: &Node<Action>, key: Key) -> bool {
+    n.key == Some(key) || kids(n).iter().any(|c| has(c, key))
+}
+
+/// The smallest part of the open settings page that holds both keys. The page itself scrolls.
+fn page_group(ink: &Ink, app: &App, a: &str, b: &str) -> Node<Action> {
+    let page = view::settings::settings(&Cx::new(app, 0, ink), app.settings.as_ref().unwrap());
+    let both = |n: &Node<Action>| has(n, Key::of(a)) && has(n, Key::at(b, true));
+    let mut group = &page;
+    while let Some(c) = kids(group).iter().find(|c| both(c)) {
+        group = c;
+    }
+    group.clone()
+}
+
+#[test]
+fn the_gaps_sit_behind_one_row_that_a_search_opens() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    let sliders = |app: &App| {
+        let page = view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+        [Key::of("bar-side"), Key::at("bar-style", true)].map(|k| has(&page, k))
+    };
+    assert_eq!(sliders(&app), [false; 2]);
+    app.on(2, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    assert_eq!(sliders(&app), [true; 2]);
+    // The indented sliders end where the others do, and nothing is cut off on the right.
+    fn right(n: &Node<Action>, l: &pilune_ui::Laid, key: Key) -> Option<f32> {
+        if n.key == Some(key) { return Some(l.rect.x + l.rect.w); }
+        kids(n).iter().zip(&l.kids).find_map(|(n, l)| right(n, l, key))
+    }
+    let group = page_group(&ink, &app, "bar-side", "bar-size");
+    let l = layout(&ink, &group, 700.0, 900.0);
+    let ends = [Key::of("bar-side"), Key::at("bar-style", true), Key::at("bar-size", true)].map(|k| right(&group, &l, k).unwrap());
+    assert!(ends.iter().all(|e| (e - ends[2]).abs() < 0.01), "{ends:?}");
+    app.on(3, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    assert_eq!(sliders(&app), [false; 2]);
+
+    let hits = view::settings::search_index_hits(&Cx::new(&app, 0, &ink), "giãn cách");
+    let (tab, row) = hits.into_iter().next().unwrap();
+    assert_eq!(tab, Tab::Bar);
+    app.on(4, Msg::Do(0, Action::Settings(Do::Jump { tab, row })));
+    assert_eq!(sliders(&app), [true; 2]);
+}
+
 #[test]
 fn picture_of_the_sliders() {
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
@@ -161,20 +211,11 @@ fn picture_of_the_sliders() {
     app.config.bar.gap = 5;
     app.config.bar.side_gap = 5;
     app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
-    let n = view::settings::settings(&Cx::new(&app, 0, &ink), app.settings.as_ref().unwrap());
-    fn has(n: &Node<Action>, id: &str) -> bool {
-        n.key == Some(Key::of(id)) || kids(n).iter().any(|c| has(c, id))
-    }
-    fn kids(n: &Node<Action>) -> &[Node<Action>] {
-        if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind { k } else { &[] }
-    }
-    // The page scrolls, so draw only the group with the sliders.
-    let mut group = &n;
-    while let Some(c) = kids(group).iter().find(|c| has(c, "bar-side") && has(c, "bar-radius")) {
-        group = c;
-    }
-    let n = col([group.clone()]).pad(16.0, 16.0, 16.0, 16.0).bg(pilune_core::color::Color::rgb(0x1a1512));
-    let l = layout(&ink, &n, 700.0, 700.0);
+    let closed = page_group(&ink, &app, "bar-spacing", "bar-size");
+    app.on(2, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    let open = page_group(&ink, &app, "bar-side", "bar-size");
+    let n = col([closed, open]).gap(20.0).pad(16.0, 16.0, 16.0, 16.0).bg(pilune_core::color::Color::rgb(0x1a1512));
+    let l = layout(&ink, &n, 700.0, 900.0);
     save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("sliders.png")).unwrap();
 }
 

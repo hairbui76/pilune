@@ -151,6 +151,8 @@ pub struct Settings {
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
     pub bar_side: Option<u8>,
+    /// The row with the two gap sliders is open.
+    pub spacing: bool,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
     pub find: String,
     /// Dòng cài đặt vừa nhảy tới từ kết quả tìm, đang sáng lên một nhịp.
@@ -411,6 +413,7 @@ pub enum Do {
     BarStyle(bool, u8),
     BarRadius(u8),
     BarSide(u8),
+    ToggleSpacing,
     FinishSize,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở cột trái.
     Find(String),
@@ -514,6 +517,11 @@ pub const RIGHT_END: u64 = 1;
 pub const STATUS_ID: WidgetId = "status";
 
 pub const MAX_SIDE_GAP: u8 = 64;
+
+/// The row that opens to the gap sliders. A search that lands on it opens it.
+pub fn spacing_name() -> &'static str {
+    crate::t!("Độ rộng giãn cách", "Spacing")
+}
 
 pub const STATUS_ICONS: crate::lang::Table<(&'static str, &'static str)> = crate::lang::table!(label, [
     ("input", label("Bộ gõ", "Input")), ("wifi", "Wi-Fi"), ("sound", label("Loa", "Sound")), ("battery", label("Pin", "Battery")),
@@ -941,6 +949,11 @@ impl App {
                     s.bar_style = Some((gap, value));
                 }
             }
+            Do::ToggleSpacing => {
+                if let Some(s) = &mut self.settings {
+                    s.spacing = !s.spacing;
+                }
+            }
             Do::BarSide(value) => {
                 if let Some(s) = &mut self.settings {
                     s.bar_side = Some(value);
@@ -996,6 +1009,7 @@ impl App {
                     s.editing = None;
                     s.material_menu = false;
                     s.blank_menu = None;
+                    s.spacing = row == spacing_name();
                     s.highlight = Some(row);
                     s.highlight_until = Some(self.now.saturating_add(1_200));
                     s.turn = s.turn.wrapping_add(1);

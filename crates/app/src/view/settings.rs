@@ -363,7 +363,7 @@ fn row_title(n: &N) -> Option<(&str, &str)> {
     let Kind::Row(kids) = &n.kind else { return None };
     if let Some(label) = n.label.as_deref()
         && n.on.iter().any(|(_, action)| matches!(action,
-            Action::Settings(Do::Reset(Some(false)) | Do::Edit(Some(Slot::Calendar | Slot::Append(..)))) ))
+            Action::Settings(Do::Reset(Some(false)) | Do::ToggleSpacing | Do::Edit(Some(Slot::Calendar | Slot::Append(..)))) ))
     {
         return Some((label, ""));
     }
@@ -558,6 +558,7 @@ fn mark_changes(nodes: &mut [N], changes: &[pilune_core::config::page::Field], a
                 n.key == Some(Key::at(id, true)) && changes.contains(&("bar", a))
                     || n.key == Some(Key::at(id, false)) && changes.contains(&("bar", b))
             }) || n.key == Some(Key::of("bar-radius")) && changes.contains(&("bar", "radius"))
+            || n.key == Some(Key::of("bar-spacing")) && ["gap", "side_gap"].iter().any(|k| changes.contains(&("bar", k)))
             || n.key == Some(Key::of("bar-side")) && changes.contains(&("bar", "side_gap"))
             || match &n.kind {
                 Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(|k| changed(k, changes)),
@@ -1650,7 +1651,7 @@ fn push_blank_choice(
 
 fn style_slider(cx: &Cx, gap: bool) -> N {
     let value = cx.app.bar_style(gap);
-    let (name, max, unit) = if gap { (t!("Khoảng hở trên/dưới", "Top/bottom gap"), 24., " px") } else { (t!("Độ đậm bóng", "Shadow"), 100., "%") };
+    let (name, max, unit) = if gap { (t!("Trên và dưới", "Top and bottom"), 24., " px") } else { (t!("Độ đậm bóng", "Shadow"), 100., "%") };
     let bar = track(f32::from(value) / max, cx.theme().accent)
         .drag(u64::from(gap), 10., |slot, f| {
             act(Do::BarStyle(slot == 1, (f * if slot == 1 { 24. } else { 100. }).round() as u8))
@@ -1690,6 +1691,19 @@ fn radius_slider(cx: &Cx) -> N {
     setting(t!("Độ bo góc", "Corner radius"), "", row([bar, num]).gap(6.).align(Align::Center))
 }
 
+/// One row that opens to the two gaps around the bar.
+fn push_spacing(cx: &Cx, s: &Settings, rows: &mut Vec<N>) {
+    let name = settings::spacing_name();
+    let arrow = icon(if s.spacing { "f-chevron-up" } else { "f-chevron-down" }, 14.0).color(MUTED);
+    rows.push(line(vec![words(name, ""), arrow]).h(Len::Px(46.0)).radius(11.0).hover(HOVER)
+        .key(Key::of("bar-spacing"), Motion::Slide).button(name, act(Do::ToggleSpacing)));
+    if s.spacing {
+        const INDENT: f32 = 14.0;
+        let inner = [style_slider(cx, true), side_slider(cx)].map(|n| n.w(Len::Px(W - INDENT)));
+        rows.push(col(inner).pad(INDENT, 0.0, 0.0, 6.0));
+    }
+}
+
 fn side_slider(cx: &Cx) -> N {
     let value = cx.app.bar_side_gap();
     let bar = track(value / f32::from(settings::MAX_SIDE_GAP), cx.theme().accent)
@@ -1697,7 +1711,7 @@ fn side_slider(cx: &Cx) -> N {
         .on(Gesture::DragEnd, act(Do::FinishSize))
         .key(Key::of("bar-side"), Motion::Slide);
     let num = row([text(format!("{value} px"), 12.5, 600).color(MUTED)]).w(Len::Px(46.)).justify(Align::End);
-    setting(t!("Khoảng hở hai bên", "Side gaps"), "", row([bar, num]).gap(6.).align(Align::Center))
+    setting(t!("Hai bên", "Left and right"), "", row([bar, num]).gap(6.).align(Align::Center))
 }
 
 fn track(fraction: f32, accent: Color) -> N {
@@ -2231,19 +2245,18 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         .into_iter()
         .map(|(id, name)| setting(name, "", onoff(cx, name, bar.shows(id), act(Do::StatusIcon(id)))))
         .collect();
-    vec![
-        group(
-            t!("Vị trí và kích cỡ", "Position and size"),
-            vec![
-                setting(
-                    t!("Vị trí thanh", "Bar position"),
-                    "",
-                    segments(cx, t!("Vị trí", "Position"), &[edge(t!("Ở trên", "Top"), Edge::Top, "top"), edge(t!("Ở dưới", "Bottom"), Edge::Bottom, "bottom")]),
-                ),
-                size_slider(cx, true, t!("Chiều cao thanh", "Bar height"), 30, 50),
-                size_slider(cx, false, t!("Cỡ biểu tượng ứng dụng", "App icon size"), 16, 32),
-            ],
+    let mut place = vec![
+        setting(
+            t!("Vị trí thanh", "Bar position"),
+            "",
+            segments(cx, t!("Vị trí", "Position"), &[edge(t!("Ở trên", "Top"), Edge::Top, "top"), edge(t!("Ở dưới", "Bottom"), Edge::Bottom, "bottom")]),
         ),
+        size_slider(cx, true, t!("Chiều cao thanh", "Bar height"), 30, 50),
+        size_slider(cx, false, t!("Cỡ biểu tượng ứng dụng", "App icon size"), 16, 32),
+    ];
+    push_spacing(cx, s, &mut place);
+    vec![
+        group(t!("Vị trí và kích cỡ", "Position and size"), place),
         group(
             t!("Tự ẩn", "Auto-hide"),
             vec![
@@ -2288,10 +2301,8 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         },
         group(t!("Biểu tượng trạng thái", "Status icons"), status_icons),
         monitor_options(cx, s).unwrap_or_else(|| row([])),
-        group(t!("Khoảng cách và tốc độ", "Spacing and speed"), vec![
+        group(t!("Bo góc, bóng và tốc độ", "Corners, shadow and speed"), vec![
                 radius_slider(cx),
-                style_slider(cx, true),
-                side_slider(cx),
                 style_slider(cx, false),
                 setting(
                     t!("Tốc độ trượt", "Slide speed"),
