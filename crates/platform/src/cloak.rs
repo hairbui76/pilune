@@ -50,6 +50,7 @@ static OURS: Mutex<Option<HashSet<WindowId>>> = Mutex::new(None);
 /// Windows Pilune just showed. Windows can take some 70 ms to act on it and calls them hidden until then.
 static COMING: Mutex<Option<HashMap<WindowId, Instant>>> = Mutex::new(None);
 const COMING_FOR: Duration = Duration::from_secs(1);
+const LANDED: Duration = Duration::from_millis(60);
 
 fn coming_with<T>(f: impl FnOnce(&mut HashMap<WindowId, Instant>) -> T) -> T {
     let mut all = COMING.lock().unwrap_or_else(|e| e.into_inner());
@@ -60,6 +61,12 @@ fn coming_with<T>(f: impl FnOnce(&mut HashMap<WindowId, Instant>) -> T) -> T {
 
 pub(crate) fn is_coming(id: WindowId) -> bool {
     coming_with(|c| c.contains_key(&id))
+}
+
+/// Too early to hide this window again: hidden now, it would come back by itself. A normal window needs some 15 ms after it
+/// shows, a Store app does not even show before 100 ms.
+pub(crate) fn is_landing(id: WindowId) -> bool {
+    coming_with(|c| c.get(&id).map(|at| at.elapsed())).is_some_and(|age| age < LANDED || is_hidden(id))
 }
 
 fn ours_with<T>(f: impl FnOnce(&mut HashSet<WindowId>) -> T) -> T {

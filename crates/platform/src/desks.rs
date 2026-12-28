@@ -44,6 +44,8 @@ const SETTLE_MS: u32 = 40;
 const GLAZE_GONE: Duration = Duration::from_secs(10);
 /// After a window closes, Windows picks the next one itself, even from another workspace.
 const CLOSED: Duration = Duration::from_millis(150);
+/// A window hidden right after it was shown may still take the keyboard this much later.
+const QUICK: Duration = Duration::from_millis(500);
 /// A window that keeps coming back is left on screen.
 const STRIKES: u8 = 3;
 const WM_WAKE: u32 = WM_APP + 1;
@@ -320,6 +322,10 @@ struct State {
     /// Time of the last switch in Windows' own milliseconds. An older event is about the workspace before it.
     switched: u32,
     strikes: HashMap<WindowId, u8>,
+    /// Hidden right after they were shown, see [`QUICK`].
+    quick: HashMap<WindowId, Instant>,
+    #[cfg(test)]
+    only: Vec<WindowId>,
     last: Option<Now>,
     settle: usize,
 }
@@ -342,6 +348,9 @@ impl State {
             closed: None,
             switched: 0,
             strikes: HashMap::new(),
+            quick: HashMap::new(),
+            #[cfg(test)]
+            only: vec![],
             last: None,
             settle: 0,
         }
@@ -359,16 +368,10 @@ impl State {
         let mut msg = MSG::default();
         // SAFETY: The loop of this thread's own queue.
         while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-            match msg.message {
-                WM_TIMER if msg.wParam.0 == tick => self.tick(),
-                WM_TIMER if msg.wParam.0 == self.settle => {
-                    self.stop_settling();
-                    self.sync();
-                }
-                _ => {
-                    // SAFETY: A message this thread just took.
-                    unsafe { DispatchMessageW(&msg) };
-                }
+            if msg.message == WM_TIMER && msg.wParam.0 == tick {
+                self.tick();
+            } else {
+                self.message(&msg);
             }
             loop {
                 match rx.try_recv() {
@@ -388,6 +391,16 @@ impl State {
             self.events();
         }
         self.show_all();
+    }
+
+    fn message(&mut self, msg: &MSG) {
+        if msg.message == WM_TIMER && msg.wParam.0 == self.settle {
+            self.stop_settling();
+            self.sync();
+        } else {
+            // SAFETY: A message this thread just took.
+            unsafe { DispatchMessageW(msg) };
+        }
     }
 
     fn later(&mut self) {
@@ -485,6 +498,10 @@ impl State {
             if seen.iter().any(|s| s.id == id) {
                 continue;
             }
+            #[cfg(test)]
+            if !self.only.contains(&id) {
+                continue;
+            }
             let Some(display) = self.display_of(h.0 as WindowId) else { continue };
             // SAFETY: Only reads.
             let minimized = unsafe { IsIconic(h) }.as_bool();
@@ -536,9 +553,12 @@ impl State {
         let keep: HashSet<WindowId> = hide.iter().copied().collect();
         let ours = cloak::ours();
         let show: Vec<WindowId> = ours.iter().copied().filter(|id| !keep.contains(id)).collect();
-        // One that is only just coming back counts as shown, or a quick switch away would leave it on screen.
-        let hide: Vec<WindowId> =
-            hide.into_iter().filter(|id| !ours.contains(id) && (!cloak::is_hidden(*id) || cloak::is_coming(*id))).collect();
+        let (wait, hide): (Vec<WindowId>, Vec<WindowId>) =
+            hide.into_iter().filter(|id| !ours.contains(id)).partition(|&id| cloak::is_landing(id));
+        let hide: Vec<WindowId> = hide.into_iter().filter(|&id| !cloak::is_hidden(id)).collect();
+        if !wait.is_empty() {
+            self.later();
+        }
 
         if (!show.is_empty() || !hide.is_empty() || !matches!(self.last, Some(Ok(_)))) && !self.save(ours.iter().chain(&hide)) {
             // Never hide a window that a crash would lose.
@@ -554,13 +574,15 @@ impl State {
             raise::ask(id, true);
         } else if then.desktop {
             raise::desktop();
+        } else if hide.contains(&foreground()) {
+            self.refocus();
         }
-        // Hidden again within some 15 ms of being shown, a window comes back by itself. Hiding it once more lasts.
-        if hide.iter().any(|&id| cloak::is_coming(id)) {
-            self.later();
-        }
+        self.quick.retain(|_, at| at.elapsed() < QUICK);
         let mut failed = None;
         for &id in &hide {
+            if cloak::is_coming(id) {
+                self.quick.insert(root(id), Instant::now());
+            }
             if let Err(e) = cloak::set(id, true) {
                 // A dialog may follow its main window without being asked.
                 if !cloak::is_hidden(id) {
@@ -576,6 +598,14 @@ impl State {
             }
         }
         self.tell(Ok(self.desks.list()));
+    }
+
+    /// The keyboard goes to the workspace on screen.
+    fn refocus(&self) {
+        match self.desks.front() {
+            Some(id) => raise::ask(id, true),
+            None => raise::desktop(),
+        }
     }
 
     fn give_up(&mut self, why: &str) {
@@ -641,11 +671,6 @@ impl State {
                         self.later();
                     }
                 }
-                EVENT_OBJECT_UNCLOAKED => {
-                    if cloak::is_ours(id) || !self.desks.holds(root(id)) {
-                        self.later();
-                    }
-                }
                 _ => self.later(),
             }
         }
@@ -665,6 +690,10 @@ impl State {
             self.desks.used(main);
             return self.tell(Ok(self.desks.list()));
         }
+        // It took the keyboard for the switch before the last one.
+        if self.quick.get(&main).is_some_and(|at| at.elapsed() < QUICK) {
+            return self.refocus();
+        }
         let then = if self.closed.is_some_and(|at| at.elapsed() < CLOSED) {
             let front = self.desks.front();
             Then { front, desktop: front.is_none() }
@@ -680,7 +709,7 @@ impl State {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, FindWindowExW, PostQuitMessage, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
+        CreateWindowExW, FindWindowExW, PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
         PostMessageW,
     };
 
@@ -726,7 +755,10 @@ mod tests {
     }
 
     /// Only a window of this program counts, because the test closes it. The windows of the person stay out of it.
-    fn opened(before: &[WindowId], exe: &str) -> WindowId {
+    fn open(app: &str, exe: &str) -> WindowId {
+        let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
+        let mut child = std::process::Command::new(app).spawn().unwrap();
+        thread::spawn(move || child.wait());
         let find = || {
             let all = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId);
             all.filter(|id| !before.contains(id)).find(|&id| runs(id, exe))
@@ -736,6 +768,80 @@ mod tests {
         let id = find().unwrap();
         println!("{exe}: window {id:#x}, process {:?}", owner(id));
         id
+    }
+
+    fn close(id: WindowId) {
+        // SAFETY: Asks our own Character Map or Calculator to close.
+        unsafe { PostMessageW(Some(hwnd(id)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
+    }
+
+    /// Closes what the test opened, also when it fails.
+    struct Opened(Vec<WindowId>);
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            for &id in &self.0 {
+                let _ = cloak::set(id, false);
+                close(id);
+            }
+        }
+    }
+
+    /// Runs the engine on this thread for a while.
+    fn pump(s: &mut State, ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            let mut msg = MSG::default();
+            // SAFETY: Takes messages of this thread.
+            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                s.message(&msg);
+                s.events();
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Like the test below. The engine only gets to see these two windows.
+    #[test]
+    #[ignore = "real desktop"]
+    fn a_quick_switch_away_and_back_ends_where_the_person_went() {
+        let dir = std::env::temp_dir().join(format!("pilune-quick-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut ours = Opened(vec![]);
+        ours.0.push(open("charmap.exe", "charmap.exe"));
+        ours.0.push(open("calc.exe", "CalculatorApp.exe"));
+        let _hooks = Hooks::install();
+        let mut s = State::new(journal_path(&dir), Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        s.only.clone_from(&ours.0);
+        s.active = Active::hold();
+        s.sync();
+        let now = s.now();
+        let then = s.desks.send(now, ours.0[1], 1);
+        s.switch(then);
+        pump(&mut s, 800);
+        let mut wrong = vec![];
+        for gap in [0, 5, 15, 30, 60, 90, 120, 160, 250, 400] {
+            for (there, home) in [(1, 0), (0, 1)] {
+                s.command(Cmd::Focus(home));
+                pump(&mut s, 1200);
+                s.command(Cmd::Focus(there));
+                pump(&mut s, gap);
+                s.command(Cmd::Focus(home));
+                pump(&mut s, 1200);
+                let hidden = [cloak::is_hidden(ours.0[0]), cloak::is_hidden(ours.0[1])];
+                let front = s.desks.front();
+                let ok = hidden == [home == 1, home == 0] && front == Some(ours.0[home]);
+                println!("gap {gap} home {home}: hidden {hidden:?} front {front:?} keyboard {:#x} ok {ok}", foreground());
+                if !ok {
+                    wrong.push((gap, home));
+                }
+            }
+        }
+        s.active = None;
+        s.show_all();
+        drop(ours);
+        fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// Needs a real Windows 11 desktop. Opens and closes its own Character Map and Calculator, no other window is touched.
@@ -780,10 +886,8 @@ mod tests {
         wait("shown again", || !cloak::is_hidden(main) && !cloak::is_hidden(dialog));
 
         for (app, exe) in [("charmap.exe", "charmap.exe"), ("calc.exe", "CalculatorApp.exe")] {
-            let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
-            let mut child = std::process::Command::new(app).spawn().unwrap();
-            thread::spawn(move || child.wait());
-            let id = opened(&before, exe);
+            let id = open(app, exe);
+            let _opened = Opened(vec![id]);
             let pid = owner(id).unwrap();
             let at = Instant::now();
             let hid = cloak::set(id, true);
@@ -796,29 +900,6 @@ mod tests {
             restore(&path);
             assert!(cloak::is_coming(id));
             wait("shown after a crash", || !cloak::is_hidden(id));
-            // Switching back and forth faster than Windows follows.
-            let (mut late, mut back) = (0, 0);
-            for _ in 0..20 {
-                cloak::set(id, true).unwrap();
-                cloak::set(id, false).unwrap();
-                late += cloak::is_hidden(id) as u32;
-                assert!(apps::enumerate_app_windows(&[]).iter().any(|h| h.0 as WindowId == id), "listed while it comes back");
-                cloak::set(id, true).unwrap();
-                assert!(!cloak::is_coming(id));
-                // What the engine does after a quick switch.
-                thread::sleep(Duration::from_millis(SETTLE_MS.into()));
-                if !cloak::is_hidden(id) {
-                    back += 1;
-                    cloak::set(id, true).unwrap();
-                }
-                thread::sleep(Duration::from_millis(200));
-                assert!(cloak::is_hidden(id), "the second time lasts");
-                cloak::set(id, false).unwrap();
-                wait("shown again", || !cloak::is_hidden(id));
-            }
-            println!("{app}: shown late {late}, came back {back} of 20");
-            // SAFETY: Asks our own Character Map or Calculator to close.
-            unsafe { PostMessageW(Some(hwnd(id)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
         }
         // SAFETY: Ends the loop above.
         unsafe { PostThreadMessageW(tid, WM_WAKE, WPARAM(0), LPARAM(0)).unwrap() };
