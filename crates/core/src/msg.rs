@@ -42,8 +42,10 @@ pub enum Event {
     /// Danh sách đầy đủ, theo thứ tự mở. Đã gộp cửa sổ theo app.
     Apps(Vec<AppEntry>),
     FrontIcons(Vec<Option<Pic>>),
-    /// GlazeWM's workspaces in its own order. `None` while GlazeWM is not running.
+    /// All workspaces in order. `None` while there are none, for example when only GlazeWM is wanted and it is not running.
     Workspaces(Option<Vec<Workspace>>),
+    /// Why Pilune's own workspaces are off. `None` when they are on or not wanted.
+    WorkspaceRest(Option<crate::data::WorkspaceRest>),
     /// The answer to [`Effect::NameWindows`]. Sent again when an icon is ready.
     WindowApps(Vec<WindowApp>),
     /// Trạng thái treo và quyền buộc tắt cho menu chuột phải của một app.
@@ -325,6 +327,12 @@ pub enum Hot {
     /// Phím Print Screen hoặc phím chụp người dùng đặt.
     Snap,
     Chat,
+    /// Go to one of Pilune's own workspaces, counted from 0.
+    Workspace(usize),
+    /// Take the window in use there.
+    ToWorkspace(usize),
+    /// Go back to the workspace before this one.
+    LastWorkspace,
     /// Alt+Tab, hoặc Alt+Shift+Tab khi `back`. Lần đầu thì mở, những lần sau thì đi tiếp.
     Switch { back: bool },
     // Các phím dưới đây chỉ gửi khi đang giữ Alt để chọn cửa sổ.
@@ -511,7 +519,7 @@ pub enum Action {
     GroupRenameSave,
     WindowClick(WindowId),
     WindowClose(WindowId),
-    /// Switch GlazeWM to the workspace with this name.
+    /// Switch to the workspace with this name.
     Workspace(String),
     /// Chuột đi trên hàng app, theo chiều ngang của màn hình. `None` khi rời đi.
     Dock(Option<i32>),
@@ -696,6 +704,9 @@ pub enum Effect {
     /// Find the app of each of these windows, cloaked ones included, and keep watching them.
     NameWindows(Vec<WindowId>),
     FocusWorkspace(String),
+    /// Move the window in use to one of Pilune's own workspaces, counted from 0.
+    SendToWorkspace(usize),
+    LastWorkspace,
     /// Đóng mọi cửa sổ của một app.
     CloseApp(Vec<WindowId>),
     /// Hỏi `IsHungAppWindow` và quyền buộc tắt cho các cửa sổ của app đang mở menu.

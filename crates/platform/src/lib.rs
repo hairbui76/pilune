@@ -51,6 +51,7 @@ pub mod secrets;
 pub mod shelf;
 pub mod sites;
 pub mod snap;
+pub mod spaces;
 pub mod status;
 pub mod steam;
 pub mod system;

@@ -297,8 +297,9 @@ pub struct App {
     pub update: crate::update::Update,
     /// Taskbar của Windows đang hiện. `app` đặt, vì chỉ nơi ẩn taskbar mới biết.
     pub taskbar_shown: bool,
-    /// `None` while GlazeWM is not running, see [`App::bar_workspaces`].
+    /// See [`App::bar_workspaces`].
     pub workspaces: Option<Vec<Workspace>>,
+    pub workspace_rest: Option<crate::data::WorkspaceRest>,
     pub window_apps: Vec<WindowApp>,
     /// Tên hiển thị của tài khoản Windows, để chào. Rỗng là không biết. `app` đặt một lần lúc khởi động.
     pub name: String,
@@ -517,6 +518,7 @@ impl App {
             update: Default::default(),
             taskbar_shown: false,
             workspaces: None,
+            workspace_rest: None,
             window_apps: vec![],
             name: String::new(),
             home_dir: String::new(),
@@ -2046,6 +2048,7 @@ impl App {
                 }
                 self.workspaces = list;
             }
+            Event::WorkspaceRest(why) => self.workspace_rest = why,
             Event::WindowApps(list) => self.window_apps = list,
             Event::AppMenuStatus { app_id, hung, can_kill } => {
                 if matches!(&self.open, Some(Open { place: Place::Menu(Menu::App(m)), .. }) if m == &app_id) {
@@ -2770,6 +2773,18 @@ impl App {
             Action::Workspace(name) => {
                 self.set_open(None, fx);
                 fx.push(Effect::FocusWorkspace(name));
+            }
+            Action::Hot(Hot::Workspace(n)) => {
+                self.set_open(None, fx);
+                fx.push(Effect::FocusWorkspace((n + 1).to_string()));
+            }
+            Action::Hot(Hot::ToWorkspace(n)) => {
+                self.set_open(None, fx);
+                fx.push(Effect::SendToWorkspace(n));
+            }
+            Action::Hot(Hot::LastWorkspace) => {
+                self.set_open(None, fx);
+                fx.push(Effect::LastWorkspace);
             }
             Action::Hot(Hot::Control) => {
                 let open = matches!(self.open, Some(Open { place: Place::Card(Card::Control(_)), .. }));
@@ -3511,6 +3526,11 @@ impl App {
     pub fn bar_workspaces(&self) -> Option<Vec<&Workspace>> {
         let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces)?;
         Some(list.iter().filter(|w| w.shown || !w.windows.is_empty()).collect())
+    }
+
+    /// The window is in a workspace that is not on screen.
+    pub fn is_elsewhere(&self, id: WindowId) -> bool {
+        self.workspaces.iter().flatten().any(|w| !w.shown && w.windows.contains(&id))
     }
 
     /// The apps with a window in this workspace, each once.
@@ -4908,6 +4928,15 @@ mod tests {
         assert!(app.on(3, Msg::Do(0, Action::Workspace("2".into()))).contains(&Effect::FocusWorkspace("2".into())));
         assert!(send(&mut app, None).contains(&Effect::NameWindows(vec![])));
         assert_eq!(app.bar_workspaces(), None, "GlazeWM closed: the app icons come back");
+    }
+
+    #[test]
+    fn workspace_keys_ask_for_the_workspace_by_name() {
+        let mut app = App::new(Config::default(), Saved::default());
+        let mut press = |hot| app.on(1, Msg::Do(0, Action::Hot(hot)));
+        assert!(press(Hot::Workspace(2)).contains(&Effect::FocusWorkspace("3".into())));
+        assert!(press(Hot::ToWorkspace(2)).contains(&Effect::SendToWorkspace(2)));
+        assert!(press(Hot::LastWorkspace).contains(&Effect::LastWorkspace));
     }
 
     fn mk_app() -> App {

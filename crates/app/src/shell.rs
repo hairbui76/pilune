@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pilune_core::app::{App, EdgePeek, Open, Pill};
-use pilune_core::config::{Config, Edit, FullscreenBar, MotionFeel, SnapTool};
+use pilune_core::config::{Config, Edit, FullscreenBar, MotionFeel, SnapTool, WorkspaceKeys, WorkspaceSource};
 use pilune_core::data::{MonitorId, Ms, Rect, TrayClick, TrayId, WindowId};
 use pilune_core::msg::{Action, Card, Effect, Emit, Event, Hot, Menu, Msg, Place, Why};
 use pilune_core::update::{Update, ready_notice};
 use pilune_core::{layout, procs, settings, snap as core_snap, taskmgr, widget};
 use pilune_platform::agents::T3;
-use pilune_platform::glaze::Glaze;
+use pilune_platform::spaces::Spaces;
 use pilune_platform::apps::{self, Apps};
 use pilune_platform::arrange::Arrange;
 use pilune_platform::artwork::{ArtPlayer, ArtworkSource};
@@ -241,8 +241,8 @@ struct Sources {
     _status: Status,
     wallpaper: Wallpaper,
     apps: Apps,
-    /// Only while the bar shows GlazeWM workspaces.
-    glaze: Option<Glaze>,
+    /// Only while the bar shows workspaces.
+    spaces: Option<Spaces>,
     /// `None` khi chỉ kiểm tra.
     landing: Option<Landing>,
     media: MediaSource,
@@ -525,7 +525,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
             emit.clone(),
         ),
         apps: Apps::start(&worker, emit.clone()),
-        glaze: config.dock.workspaces.then(|| Glaze::start(emit.clone())),
+        spaces: spaces(&config, &files, &opt, &emit),
         landing: (!opt.check).then(Landing::start),
         media: MediaSource::start(emit.clone(), pilune_ui::load_cover),
         notices: Notices::start(&worker, own_banners(&config, opt.check, hidden.is_some()), emit.clone()),
@@ -843,6 +843,14 @@ fn first_run(files: &Files, config: &mut Config, write: bool) {
     }
 }
 
+/// Pilune hides windows itself only when a guard would show them again after a crash.
+fn spaces(config: &Config, files: &Files, opt: &Options, emit: &Emit) -> Option<Spaces> {
+    let safe = opt.take_over && !opt.check && pilune_platform::taskbar::has_guard();
+    let journal = safe.then(|| pilune_platform::desks::journal_path(files.local()));
+    let log = files.logger();
+    config.dock.workspaces.then(|| Spaces::start(config.dock.workspace_source, journal, move |e| log("workspaces", e), emit))
+}
+
 fn keys_want(config: &Config, hidden: bool) -> Want {
     let pilune_snap = config.screenshot.tool == SnapTool::Pilune;
     Want {
@@ -868,6 +876,10 @@ fn keys_want(config: &Config, hidden: bool) -> Want {
             .then(|| core_snap::parse_shortcut(&config.screenshot.shortcut))
             .flatten(),
         terminal: config.terminal.hotkey(),
+        workspaces: config.dock.workspaces
+            && config.dock.workspace_source != WorkspaceSource::Glazewm
+            && config.dock.workspace_keys != WorkspaceKeys::Off,
+        workspaces_ctrl: config.dock.workspace_keys == WorkspaceKeys::CtrlAlt,
     }
 }
 
@@ -1513,11 +1525,12 @@ impl Shell {
         }
         self.src.apps.watch_bounds(c.bar.auto_hide.smart());
         self.src.apps.pinned(&c.apps.meta_ids());
-        if c.dock.workspaces != old.dock.workspaces {
-            self.src.glaze = c.dock.workspaces.then(|| Glaze::start(self.emit.clone()));
-            if !c.dock.workspaces {
-                (self.emit)(Event::Workspaces(None));
-            }
+        if (c.dock.workspaces, c.dock.workspace_source) != (old.dock.workspaces, old.dock.workspace_source) {
+            // The old one first shows every window it hid.
+            self.src.spaces = None;
+            (self.emit)(Event::Workspaces(None));
+            (self.emit)(Event::WorkspaceRest(None));
+            self.src.spaces = spaces(c, &self.files, &self.opt, &self.emit);
         }
         if c.apps.icons != old.apps.icons {
             let icon_dir = self.files.local().join("icon");
@@ -2979,15 +2992,27 @@ impl Shell {
             }
             Effect::Activate(w) => {
                 self.claim(HWND(w as _));
-                apps::activate(w);
+                if !self.src.spaces.as_ref().is_some_and(|s| s.reveal(w)) {
+                    apps::activate(w);
+                }
             }
             Effect::Minimize(w) => apps::minimize(w),
             Effect::CloseWindow(w) => self.close_windows(&[w]),
             Effect::CloseApp(windows) => self.close_windows(&windows),
             Effect::NameWindows(ids) => self.src.apps.name_windows(ids),
             Effect::FocusWorkspace(name) => {
-                if let Some(glaze) = &self.src.glaze {
-                    glaze.focus(&name);
+                if let Some(s) = &self.src.spaces {
+                    s.focus(&name);
+                }
+            }
+            Effect::SendToWorkspace(n) => {
+                if let Some(s) = &self.src.spaces {
+                    s.send(n);
+                }
+            }
+            Effect::LastWorkspace => {
+                if let Some(s) = &self.src.spaces {
+                    s.back();
                 }
             }
             Effect::InspectAppMenu(app_id, windows) => {

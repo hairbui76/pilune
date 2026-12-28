@@ -91,6 +91,9 @@ impl App {
             | Hot::VolumeMute
             | Hot::Terminal
             | Hot::Chat
+            | Hot::Workspace(_)
+            | Hot::ToWorkspace(_)
+            | Hot::LastWorkspace
             | Hot::Snap => {}
         }
     }

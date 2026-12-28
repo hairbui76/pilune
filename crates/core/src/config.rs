@@ -393,13 +393,36 @@ pub struct DockConfig {
     pub split_windows: bool,
     /// Dừng chuột trên app thì hiện hình các cửa sổ của nó.
     pub previews: bool,
-    /// GlazeWM workspaces take the place of the app icons while GlazeWM runs.
+    /// Workspaces take the place of the app icons.
     pub workspaces: bool,
+    pub workspace_source: WorkspaceSource,
+    pub workspace_keys: WorkspaceKeys,
+}
+
+/// Who manages the workspaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceSource {
+    /// GlazeWM while it runs, else Pilune.
+    #[default]
+    Auto,
+    Pilune,
+    Glazewm,
+}
+
+/// What to hold with 1 to 9 and D for Pilune's own workspaces. Shift takes the window along.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceKeys {
+    #[default]
+    Alt,
+    CtrlAlt,
+    Off,
 }
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt }
     }
 }
 
@@ -1458,8 +1481,13 @@ split_windows = false
 magnify = \"large\"
 # Rest the pointer on an app to see its windows.
 previews = true
-# Show GlazeWM workspaces and the apps in each one instead of the app icons, while GlazeWM is running.
+# Show workspaces and the apps in each one instead of the app icons.
 workspaces = false
+# Who manages them: \"auto\" (GlazeWM while it runs, else Pilune), \"pilune\" or \"glazewm\".
+workspace_source = \"auto\"
+# Hold this with 1-9 to switch Pilune's own workspaces, with D to go back, and add Shift to take the window along:
+# \"alt\", \"ctrl_alt\" or \"off\".
+workspace_keys = \"alt\"
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.

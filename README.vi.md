@@ -52,7 +52,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 - Thay taskbar Windows ở mép trên hoặc dưới, trên mọi màn hình hoặc chỉ màn hình bạn chọn. Mỗi màn hình có thể chỉ hiện app của mình.
 - Nổi cách mép, hoặc dính vào mép với tai thỏ như MacBook. Pill nằm trên thanh, tách riêng hoặc dời sang mép đối diện.
 - App ghim và app đang mở với icon thật. Phóng to khi rê chuột, hiện tên, mỗi cửa sổ một icon, đánh dấu app không phản hồi, đổi icon tuỳ ý.
-- Dùng [GlazeWM](https://github.com/glzr-io/glazewm) thì có thể thay icon app bằng các workspace. Mỗi workspace hiện các app đang nằm trong đó, bấm vào là chuyển sang.
+- Có thể thay icon app bằng chín workspace. Mỗi workspace hiện các app đang nằm trong đó, bấm vào là chuyển sang. Pilune tự quản lý, hoặc hiện workspace của [GlazeWM](https://github.com/glzr-io/glazewm) khi nó đang chạy.
 - Xem trước cửa sổ khi rê chuột. Kéo để đổi chỗ, hoặc thả app vào nhóm có tên rồi mở cả nhóm.
 - Menu của app: mở cửa sổ mới, chạy quyền quản trị, mở vị trí file, ghim, ẩn, gỡ cài đặt, đóng hết cửa sổ, buộc thoát.
 - Khay hệ thống riêng. Icon có thể ẩn, luôn hiện hoặc chọn bằng phím mũi tên.
@@ -317,6 +317,8 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Win+1…9 | Mở hoặc chuyển tới app. Thêm Shift để mở cửa sổ mới |
 | Win+` | Terminal |
 | Alt+Tab | Chuyển cửa sổ |
+| Alt+1…9 | Chuyển workspace, khi đã bật workspace. Thêm Shift để mang cửa sổ theo |
+| Alt+D | Quay lại workspace trước |
 | Alt+C | Hỏi AI |
 | Ctrl+Shift+Esc | Trình quản lý tác vụ |
 | Print Screen | Chụp màn hình |

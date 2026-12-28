@@ -788,7 +788,7 @@ fn start_chip(cx: &Cx) -> Node<Action> {
     start_button(row([logo]).center().size(h + 6.0, h).radius(chip_radius(cx)).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
 
-/// Start and the GlazeWM workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
+/// Start and the workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
 fn cluster_workspaces(cx: &Cx, list: &[&Workspace], step: usize) -> Node<Action> {
     let icons = step.saturating_sub(1);
     let h = bar_h(cx);

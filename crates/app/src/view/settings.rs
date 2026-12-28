@@ -4,9 +4,9 @@ use pilune_core::tf;
 use pilune_core::color::{BAD, BLACK, Color, MUTED, TILE, WARN, WHITE, mix_color};
 use pilune_core::config::{
     CoverQuality, Edge, FontWeight, FullscreenBar, Magnify, MotionFeel, MotionSpeed, OpenBy,
-    Shape as BarShape, SnapTool, UiSize, Value, WeekStart,
+    Shape as BarShape, SnapTool, UiSize, Value, WeekStart, WorkspaceKeys, WorkspaceSource,
 };
-use pilune_core::data::{GlassBlock, Rect, Tool, WallTab, WallsState};
+use pilune_core::data::{GlassBlock, Rect, Tool, WallTab, WallsState, WorkspaceRest};
 use pilune_core::look::{self, CATALOG_FILTERS, CATALOG_PREFIX, CUSTOM_PREFIX, Corners, Material, PRESETS, WALLPAPER_ID};
 use pilune_core::msg::{Action, Sys};
 use pilune_core::settings::{self, Do, LEFT_END, RIGHT_END, Settings, Side, Slot, Tab, ThemeColorSlot};
@@ -760,6 +760,51 @@ fn caps(keys: &[&str]) -> N {
 fn key_row(cx: &Cx, keys: &[&str], name: &str, sub: &str, on: bool, section: &str, key: &str) -> N {
     let flip = onoff(cx, name, on, put(section, key, Value::Bool(!on)));
     line(vec![words(name, sub), caps(keys).opacity(if on { 1.0 } else { 0.45 }), flip]).h(Len::Px(54.0))
+}
+
+/// Workspaces on the bar, who manages them, and the keys of Pilune's own.
+fn workspaces(cx: &Cx) -> N {
+    let d = &cx.app.config.dock;
+    let mut rows = vec![toggle(
+        cx,
+        "Workspace",
+        t!("Thay icon app bằng các workspace", "Replace app icons with workspaces"),
+        d.workspaces,
+        "dock",
+        "workspaces",
+    )];
+    if d.workspaces {
+        let source = |name, value, key: &str| (name, d.workspace_source == value, put("dock", "workspace_source", Value::Text(key.into())));
+        let about = match (d.workspace_source, cx.app.workspace_rest) {
+            (WorkspaceSource::Glazewm, _) => t!("Chỉ hiện khi GlazeWM đang chạy", "Shown only while GlazeWM runs"),
+            (_, Some(WorkspaceRest::Broken)) => t!("Windows không còn cho Pilune ẩn cửa sổ", "Windows no longer lets Pilune hide windows"),
+            (WorkspaceSource::Pilune, Some(WorkspaceRest::Glazewm)) => t!("Đang nghỉ vì GlazeWM đang chạy", "Paused while GlazeWM runs"),
+            (WorkspaceSource::Auto, Some(WorkspaceRest::Glazewm)) => t!("Đang dùng GlazeWM", "Using GlazeWM now"),
+            _ => t!("Tự động nhường GlazeWM khi nó chạy", "Automatic gives way to GlazeWM"),
+        };
+        rows.push(setting(
+            t!("Ai quản lý workspace", "Managed by"),
+            about,
+            segments(cx, t!("Ai quản lý workspace", "Managed by"), &[
+                source(t!("Tự động", "Automatic"), WorkspaceSource::Auto, "auto"),
+                source("Pilune", WorkspaceSource::Pilune, "pilune"),
+                source("GlazeWM", WorkspaceSource::Glazewm, "glazewm"),
+            ]),
+        ));
+        if d.workspace_source != WorkspaceSource::Glazewm {
+            let keys = |name, value, key: &str| (name, d.workspace_keys == value, put("dock", "workspace_keys", Value::Text(key.into())));
+            rows.push(setting(
+                t!("Phím workspace", "Workspace keys"),
+                t!("Kèm 1…9 để chuyển, D để quay lại, thêm Shift để mang cửa sổ theo", "With 1–9 to switch, D to go back, Shift to take the window"),
+                segments(cx, t!("Phím workspace", "Workspace keys"), &[
+                    keys("Alt", WorkspaceKeys::Alt, "alt"),
+                    keys("Ctrl+Alt", WorkspaceKeys::CtrlAlt, "ctrl_alt"),
+                    keys(t!("Tắt", "Off"), WorkspaceKeys::Off, "off"),
+                ]),
+            ));
+        }
+    }
+    group("Workspace", rows)
 }
 
 /// Chọn một trong vài lựa chọn. Nền của mục đang chọn trượt tới mục mới.
@@ -3464,9 +3509,9 @@ fn apps(cx: &Cx, s: &Settings) -> Vec<N> {
                 (t!("Đóng", "Close"), c.dock.middle_click_closes, put("dock", "middle_click_closes", Value::Bool(true))),
             ])),
             toggle(cx, t!("Xem trước cửa sổ", "Window previews"), t!("Dừng chuột trên app đang mở", "Hover over a running app"), c.dock.previews, "dock", "previews"),
-            toggle(cx, t!("Workspace của GlazeWM", "GlazeWM workspaces"), t!("Thay icon app bằng các workspace khi GlazeWM đang chạy", "Replace app icons with workspaces while GlazeWM runs"), c.dock.workspaces, "dock", "workspaces"),
         ],
     )];
+    out.push(workspaces(cx));
     out.insert(0, note(t!("Để ghim hoặc bỏ ghim, bấm phải vào biểu tượng ứng dụng trên thanh.", "Right-click an app on the bar to pin or unpin it.")).pad(4., 0., 4., 14.));
     out.push(link(Tab::Ai));
     out.push(blank(Len::Px(1.), 16.));

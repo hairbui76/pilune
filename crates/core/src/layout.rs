@@ -175,7 +175,7 @@ fn seat(seats: &[Seat], apps: &[AppEntry], taken: &[WindowId]) -> (Vec<(WindowId
 impl App {
     /// Số cửa sổ đang hiện trên một màn hình.
     pub fn windows_on(&self, monitor: MonitorId) -> usize {
-        self.apps.iter().flat_map(|a| &a.windows).filter(|w| !w.minimized && w.monitor == monitor).count()
+        self.apps.iter().flat_map(|a| &a.windows).filter(|w| !w.minimized && w.monitor == monitor && !self.is_elsewhere(w.id)).count()
     }
 
     /// App của một chỗ đã lưu, nếu máy còn app đó.
@@ -188,7 +188,7 @@ impl App {
         match what {
             Do::Grid(grid) => {
                 self.layout.waiting = None;
-                let here = shown(&self.apps).into_iter().filter(|w| w.2 == monitor).map(|w| w.1).collect::<Vec<_>>();
+                let here = shown(&self.apps).into_iter().filter(|w| w.2 == monitor && !self.is_elsewhere(w.1)).map(|w| w.1).collect::<Vec<_>>();
                 if !here.is_empty() {
                     self.layout.undo = true;
                     fx.push(Effect::Layout(Ask::Grid(grid, monitor, here)));
@@ -200,7 +200,7 @@ impl App {
                 fx.push(Effect::Layout(Ask::Undo));
             }
             Do::Save(name) => {
-                let ids: Vec<WindowId> = shown(&self.apps).into_iter().map(|w| w.1).collect();
+                let ids: Vec<WindowId> = shown(&self.apps).into_iter().filter(|w| !self.is_elsewhere(w.1)).map(|w| w.1).collect();
                 let name = name.trim();
                 let free = || (1..).map(|i| crate::tf!("Bố cục {i}", "Layout {i}")).find(|n| self.saved.layouts.iter().all(|l| l.name != *n));
                 let name = if name.is_empty() { free().unwrap_or_default() } else { name.chars().take(40).collect() };
@@ -354,6 +354,16 @@ mod tests {
         assert!(app.layout.undo);
         assert_eq!(run(&mut app, 2, Do::Undo), [Ask::Undo]);
         assert!(!app.layout.undo);
+    }
+
+    #[test]
+    fn windows_in_other_workspaces_are_left_alone() {
+        let mut app = app(vec![entry("a", &[(1, 5), (2, 9)]), entry("b", &[(3, 7)])]);
+        let ws = |name: &str, shown, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused: shown, shown, windows };
+        app.on(1, Msg::Event(Event::Workspaces(Some(vec![ws("1", true, vec![1, 3]), ws("2", false, vec![2])]))));
+        assert_eq!(app.windows_on(0), 2);
+        assert_eq!(run(&mut app, 2, Do::Grid(Grid::Halves)), [Ask::Grid(Grid::Halves, 0, vec![3, 1])]);
+        assert_eq!(run(&mut app, 3, Do::Save("x".into())), [Ask::Read(vec![3, 1])]);
     }
 
     #[test]

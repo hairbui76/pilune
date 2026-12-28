@@ -143,6 +143,22 @@ fn the_bell_counts_and_its_card_marks_all_read() {
 }
 
 #[test]
+fn settings_offer_a_source_and_keys_only_when_they_matter() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Apps))));
+    let keys = |app: &App| {
+        let text = format!("{:?}", found(&view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap())));
+        (text.contains("workspace_source"), text.contains("workspace_keys"))
+    };
+    assert_eq!(keys(&app), (true, true));
+    app.config.dock.workspace_source = pilune_core::config::WorkspaceSource::Glazewm;
+    assert_eq!(keys(&app), (true, false), "GlazeWM has its own keys");
+    app.config.dock.workspaces = false;
+    assert_eq!(keys(&app), (false, false));
+}
+
+#[test]
 fn picture_of_the_notices() {
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
     let ink = Ink::new().unwrap();

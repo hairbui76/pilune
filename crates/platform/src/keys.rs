@@ -127,6 +127,9 @@ pub struct Want {
     pub prtsc: bool,
     pub snap: Option<Shortcut>,
     pub chat: Option<Shortcut>,
+    pub workspaces: bool,
+    /// Ctrl+Alt instead of Alt.
+    pub workspaces_ctrl: bool,
 }
 
 impl Want {
@@ -147,6 +150,7 @@ impl Want {
             || self.prtsc
             || self.snap.is_some()
             || self.chat.is_some()
+            || self.workspaces
     }
 }
 
@@ -269,7 +273,7 @@ fn return_on_failure(hot: Hot) -> bool {
         hot,
         Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Clips | Hot::Notices | Hot::Search
             | Hot::Quick | Hot::TaskManager | Hot::Tray | Hot::Control | Hot::Number(_) | Hot::NewWindow(_)
-            | Hot::Terminal | Hot::Snap | Hot::Chat
+            | Hot::Terminal | Hot::Snap | Hot::Chat | Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace
     )
 }
 
@@ -460,6 +464,18 @@ impl Machine {
             && let Some(n) = digit(vk)
         {
             return Out { mask: Mask::Key, ..block(Hot::NewWindow(n)) };
+        }
+        if self.want.workspaces
+            && (Mods { shift: false, ..mods }) == (Mods { alt: true, ctrl: self.want.workspaces_ctrl, ..Mods::default() })
+        {
+            let hot = match digit(vk) {
+                Some(n) if mods.shift => Some(Hot::ToWorkspace(n)),
+                Some(n) => Some(Hot::Workspace(n)),
+                None => (vk == VK_D && !mods.shift).then_some(Hot::LastWorkspace),
+            };
+            if let Some(hot) = hot {
+                return Out { mask: Mask::Key, ..block(hot) };
+            }
         }
         if let Some(hot) = volume_key(vk)
             && self.want.volume
@@ -742,6 +758,11 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
             || health.is_some_and(|h| h.alive_at(at)),
             || if health.is_some_and(|h| h.foreground.is_some()) { None } else { letter(k) },
         );
+        // These keys belong to the app, or to GlazeWM, while Pilune's own workspaces are off.
+        if matches!(out.hot, Some(Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace)) && !crate::desks::active() {
+            s.machine.give_back(vk);
+            return Out { commit: out.commit, ..PASS };
+        }
         // Báo ngay, vì phím mới có thể bị trả lại ở dưới.
         if out.commit {
             s.tell(Hot::Commit);
@@ -1097,6 +1118,8 @@ mod tests {
         prtsc: false,
         snap: None,
         chat: None,
+        workspaces: true,
+        workspaces_ctrl: false,
     };
     #[test]
     fn watchdog_waits_for_eaten_keys() {
@@ -1769,6 +1792,28 @@ mod tests {
         let mut own = Board::new(Want { chat: pilune_core::snap::parse_shortcut("Win+N"), ..ALL });
         own.down(VK_LWIN);
         assert_eq!(own.down(VK_N), Out { mask: Mask::Key, ..block(Hot::Chat) });
+    }
+
+    #[test]
+    fn workspace_keys_need_exactly_the_chosen_modifiers() {
+        let (three, d) = (VIRTUAL_KEY(0x33), VK_D);
+        let press = |want: Want, held: &[VIRTUAL_KEY], vk| {
+            let mut b = Board::new(want);
+            for k in held {
+                b.down(*k);
+            }
+            b.down(vk).hot
+        };
+        let ctrl = Want { workspaces_ctrl: true, ..ALL };
+        assert_eq!(press(ALL, &[VK_LMENU], three), Some(Hot::Workspace(2)));
+        assert_eq!(press(ALL, &[VK_LMENU, VK_LSHIFT], three), Some(Hot::ToWorkspace(2)));
+        assert_eq!(press(ALL, &[VK_LMENU], d), Some(Hot::LastWorkspace));
+        assert_eq!(press(ALL, &[VK_LMENU, VK_LSHIFT], d), None);
+        assert_eq!(press(ALL, &[VK_LCONTROL, VK_LMENU], three), None, "AltGr types a character");
+        assert_eq!(press(ctrl, &[VK_LCONTROL, VK_LMENU], three), Some(Hot::Workspace(2)));
+        assert_eq!(press(ctrl, &[VK_LMENU], three), None);
+        assert_eq!(press(Want { workspaces: false, ..ALL }, &[VK_LMENU], three), None);
+        assert!(Want { workspaces: true, ..Want::default() }.any());
     }
 
     #[test]

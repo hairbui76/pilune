@@ -35,7 +35,7 @@ fn original_literal_config_keys_remain_in_the_settings_view() {
         updates auto
         screenshot tool shortcut print_screen folder auto_name
         dev_ports extra
-        dock middle_click_closes labels magnify split_windows previews workspaces
+        dock middle_click_closes labels magnify split_windows previews workspaces workspace_source workspace_keys
         cleanup ignored project_days
         ram excluded quiet_windows
         clock seconds two_lines pattern twelve_hour date weekday

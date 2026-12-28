@@ -32,7 +32,7 @@ pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
             check! { pill { notice_seconds, hide_banners, notice_icon, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
         }
         Tab::Apps => check! {
-            dock { magnify, middle_click_closes, labels, split_windows, previews, workspaces }
+            dock { magnify, middle_click_closes, labels, split_windows, previews, workspaces, workspace_source, workspace_keys }
             tray { hidden } apps { hidden, icons } coding_time { enabled, apps } screen_time { enabled } dev_ports { extra }
         },
         Tab::Start => check! {

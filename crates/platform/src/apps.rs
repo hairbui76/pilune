@@ -726,7 +726,7 @@ impl Inner {
             let active = !minimized && wid == fg_wid;
             let attention = !active && self.attention.contains(&wid);
             let monitor = monitor_index_for(hwnd, &self.screens);
-            if self.watch_bounds && !minimized && let Some(rect) = visible_bounds(hwnd) {
+            if self.watch_bounds && !minimized && !crate::cloak::is_ours(wid) && let Some(rect) = visible_bounds(hwnd) {
                 // SAFETY: IsZoomed chỉ đọc trạng thái HWND vừa liệt kê.
                 let max = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool() };
                 bounds.push((monitor, max, rect));
@@ -804,7 +804,7 @@ impl Inner {
             self.front_icons.resize(self.screens.len(), None);
             for (mon, slot) in self.front_icons.iter_mut().enumerate() {
                 let icon = raw_windows.iter()
-                    .find(|w| !desktop && w.monitor == mon && !w.minimized)
+                    .find(|w| !desktop && w.monitor == mon && !w.minimized && !crate::cloak::is_ours(w.id))
                     .and_then(|w| meta_snapshot.get(&w.app_id))
                     .and_then(|m| m.icon.as_ref());
                 if slot.as_ref() != icon {

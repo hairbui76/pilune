@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The bar can show GlazeWM workspaces, with the apps in each one, instead of the app icons. Turn it on in Settings > Apps.
+- Pilune has its own workspaces. The bar shows them, with the apps in each one, instead of the app icons. Alt+1…9 switches, Alt+Shift+1…9 takes the window along and Alt+D goes back. While GlazeWM runs, the bar shows its workspaces instead. Turn it on in Settings > Apps.
 - Notifications can wait behind an icon on the bar instead of expanding the pill. Turn it on in Settings > Notifications.
 - One slider sets how round the floating clusters and the pill are, in Settings > Bar.
 - An old reminder no longer pops up again each time Pilune starts.

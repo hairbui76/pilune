@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use pilune_core::data::{WindowId, Workspace};
+use pilune_core::data::{WindowId, Workspace, WorkspaceRest};
 use pilune_core::desks::{Desks, Seen, Then};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
@@ -47,6 +47,9 @@ const CLOSED: Duration = Duration::from_millis(150);
 /// A window that keeps coming back is left on screen.
 const STRIKES: u8 = 3;
 const WM_WAKE: u32 = WM_APP + 1;
+
+/// The workspaces, or why Pilune's own are off.
+pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 
 enum Cmd {
     Focus(usize),
@@ -140,11 +143,11 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `emit` gets the workspaces, or `None` while GlazeWM runs or when hiding windows does not work.
+    /// `emit` gets the workspaces, or why there are none.
     pub fn start(
         journal: PathBuf,
         log: impl Fn(&str) + Send + 'static,
-        emit: impl Fn(Option<Vec<Workspace>>) + Send + 'static,
+        emit: impl Fn(Now) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let (ready, id) = mpsc::channel();
@@ -300,7 +303,7 @@ fn families() -> HashMap<WindowId, Vec<WindowId>> {
     all
 }
 
-type Emit = Box<dyn Fn(Option<Vec<Workspace>>)>;
+type Emit = Box<dyn Fn(Now)>;
 
 struct State {
     path: PathBuf,
@@ -317,7 +320,7 @@ struct State {
     /// Time of the last switch in Windows' own milliseconds. An older event is about the workspace before it.
     switched: u32,
     strikes: HashMap<WindowId, u8>,
-    last: Option<Vec<Workspace>>,
+    last: Option<Now>,
     settle: usize,
 }
 
@@ -418,13 +421,16 @@ impl State {
     }
 
     fn check_glaze(&mut self) {
+        if self.broken {
+            return;
+        }
         if glaze_runs() {
             self.glaze_seen = Some(Instant::now());
             if self.active.take().is_some() {
                 self.show_all();
-                self.tell(None);
             }
-        } else if self.active.is_none() && !self.broken && self.glaze_seen.is_none_or(|at| at.elapsed() >= GLAZE_GONE) {
+            self.tell(Err(WorkspaceRest::Glazewm));
+        } else if self.active.is_none() && self.glaze_seen.is_none_or(|at| at.elapsed() >= GLAZE_GONE) {
             self.active = Active::hold();
             self.strikes.clear();
             self.sync();
@@ -532,7 +538,7 @@ impl State {
         let show: Vec<WindowId> = ours.iter().copied().filter(|id| !keep.contains(id)).collect();
         let hide: Vec<WindowId> = hide.into_iter().filter(|id| !ours.contains(id) && !cloak::is_hidden(*id)).collect();
 
-        if (!show.is_empty() || !hide.is_empty() || self.last.is_none()) && !self.save(ours.iter().chain(&hide)) {
+        if (!show.is_empty() || !hide.is_empty() || !matches!(self.last, Some(Ok(_)))) && !self.save(ours.iter().chain(&hide)) {
             // Never hide a window that a crash would lose.
             return self.give_up("cannot write the workspace file");
         }
@@ -563,7 +569,7 @@ impl State {
                 return self.give_up("Windows no longer hides windows for Pilune");
             }
         }
-        self.tell(Some(self.desks.list()));
+        self.tell(Ok(self.desks.list()));
     }
 
     fn give_up(&mut self, why: &str) {
@@ -571,7 +577,7 @@ impl State {
         self.broken = true;
         self.active = None;
         self.show_all();
-        self.tell(None);
+        self.tell(Err(WorkspaceRest::Broken));
     }
 
     fn save<'a>(&self, hidden: impl Iterator<Item = &'a WindowId>) -> bool {
@@ -601,10 +607,10 @@ impl State {
         self.save(cloak::ours().iter());
     }
 
-    fn tell(&mut self, list: Option<Vec<Workspace>>) {
-        if self.last != list {
-            self.last.clone_from(&list);
-            (self.emit)(list);
+    fn tell(&mut self, now: Now) {
+        if self.last.as_ref() != Some(&now) {
+            self.last = Some(now.clone());
+            (self.emit)(now);
         }
     }
 
@@ -651,7 +657,7 @@ impl State {
         }
         if !cloak::is_ours(id) && !cloak::is_ours(main) {
             self.desks.used(main);
-            return self.tell(Some(self.desks.list()));
+            return self.tell(Ok(self.desks.list()));
         }
         let then = if self.closed.is_some_and(|at| at.elapsed() < CLOSED) {
             let front = self.desks.front();
@@ -668,7 +674,7 @@ impl State {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, PostQuitMessage, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
+        CreateWindowExW, FindWindowExW, PostQuitMessage, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
         PostMessageW,
     };
 
@@ -697,11 +703,33 @@ mod tests {
         }
     }
 
-    fn opened(before: &[WindowId], app: &str) -> WindowId {
-        let find = || apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).find(|id| !before.contains(id));
-        wait(app, || find().is_some());
+    /// The window, or the app inside it when Windows draws the frame, runs this program.
+    fn runs(id: WindowId, exe: &str) -> bool {
+        let is = |id| {
+            let path = owner(id).filter(|&pid| pid != std::process::id()).and_then(apps::query_exe_and_start);
+            path.is_some_and(|(path, _)| path.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case(exe)))
+        };
+        let mut child = None;
+        is(id)
+            || std::iter::from_fn(|| {
+                // SAFETY: Only reads the list of child windows. Fails when there are no more.
+                child = unsafe { FindWindowExW(Some(hwnd(id)), child, None, None) }.ok();
+                child
+            })
+            .any(|h| is(h.0 as WindowId))
+    }
+
+    /// Only a window of this program counts, because the test closes it. The windows of the person stay out of it.
+    fn opened(before: &[WindowId], exe: &str) -> WindowId {
+        let find = || {
+            let all = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId);
+            all.filter(|id| !before.contains(id)).find(|&id| runs(id, exe))
+        };
+        wait(exe, || find().is_some());
         thread::sleep(Duration::from_millis(500));
-        find().unwrap()
+        let id = find().unwrap();
+        println!("{exe}: window {id:#x}, process {:?}", owner(id));
+        id
     }
 
     /// Needs a real Windows 11 desktop. Opens and closes its own Character Map and Calculator, no other window is touched.
@@ -745,10 +773,11 @@ mod tests {
         let _ = cloak::set(dialog, false);
         println!("shown again: main {} dialog {}", !cloak::is_hidden(main), !cloak::is_hidden(dialog));
 
-        for app in ["charmap.exe", "calc.exe"] {
+        for (app, exe) in [("charmap.exe", "charmap.exe"), ("calc.exe", "CalculatorApp.exe")] {
             let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
-            std::process::Command::new(app).spawn().unwrap();
-            let id = opened(&before, app);
+            let mut child = std::process::Command::new(app).spawn().unwrap();
+            thread::spawn(move || child.wait());
+            let id = opened(&before, exe);
             let pid = owner(id).unwrap();
             let at = Instant::now();
             let hid = cloak::set(id, true);

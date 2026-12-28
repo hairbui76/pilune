@@ -132,10 +132,19 @@ pub struct AppWindow {
     pub used: u64,
 }
 
-/// One GlazeWM workspace.
+/// Why Pilune's own workspaces are off although they are wanted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceRest {
+    /// GlazeWM runs and would hide the same windows.
+    Glazewm,
+    /// Windows no longer hides windows for Pilune, or the file that brings them back cannot be written.
+    Broken,
+}
+
+/// One workspace, from GlazeWM or from Pilune itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
-    /// The name GlazeWM's commands take.
+    /// The name that switches to it.
     pub name: String,
     /// The display name from the GlazeWM config, or the name when there is none.
     pub label: String,
@@ -145,7 +154,7 @@ pub struct Workspace {
     pub windows: Vec<WindowId>,
 }
 
-/// Which app a window belongs to. GlazeWM cloaks the windows of other workspaces, so they are missing from the app list.
+/// Which app a window belongs to. GlazeWM cloaks the windows of other workspaces, so the app list does not have them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowApp {
     pub window: WindowId,

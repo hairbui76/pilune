@@ -52,7 +52,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 - Replaces the Windows taskbar at the top or bottom edge, on every display or only the ones you choose. Each display can show only its own apps.
 - Floats away from the edge, or attaches to it with a notch like a MacBook. The pill can sit on the bar, stand apart, or move to the opposite edge.
 - Pinned and open apps with their real icons. Magnify on hover, labels, one icon per window, a “not responding” mark, custom icons.
-- With [GlazeWM](https://github.com/glzr-io/glazewm), workspaces can take the place of the app icons. Each shows the apps in it, and a click switches to it.
+- Nine workspaces can take the place of the app icons. Each shows the apps in it, and a click switches to it. They work on their own, or show those of [GlazeWM](https://github.com/glzr-io/glazewm) while it runs.
 - Window previews on hover. Drag to reorder, or drop apps into named groups that open together.
 - App menu: new window, run as administrator, open file location, pin, hide, uninstall, close all windows, force quit.
 - Its own system tray, with icons you can hide, keep visible or walk through with the arrow keys.
@@ -317,6 +317,8 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Win+1…9 | Open or switch to an app. Add Shift for a new window |
 | Win+` | Terminal |
 | Alt+Tab | Switch windows |
+| Alt+1…9 | Switch workspace, when workspaces are on. Add Shift to take the window along |
+| Alt+D | Back to the last workspace |
 | Alt+C | Ask AI |
 | Ctrl+Shift+Esc | Task manager |
 | Print Screen | Screenshot |

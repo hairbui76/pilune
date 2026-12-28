@@ -2106,6 +2106,8 @@ fn guard_inner(bar_args: &[&str]) -> Result<u8, String> {
     let _ = acquire_mutex(WORKER_NAME, 3000)?;
 
     let path = state_path()?;
+    let spaces = crate::desks::journal_path(path.parent().unwrap_or(&path));
+    crate::desks::restore(&spaces);
     restore_with_stats(&path, false)?;
 
     // SAFETY: Tạo sự kiện dừng thủ công dùng chung trong phiên và bảo đảm trạng thái ban đầu chưa bật.
@@ -2141,6 +2143,8 @@ fn guard_inner(bar_args: &[&str]) -> Result<u8, String> {
             (w, s)
         };
         let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+        // Before the taskbar, which may fail: a window left hidden is the worse loss.
+        crate::desks::restore(&spaces);
         if wait == WAIT_FAILED {
             let _ = restore_with_stats(&path, false);
             return Err(t!("WaitForMultipleObjects thất bại", "WaitForMultipleObjects failed").into());
@@ -2193,7 +2197,9 @@ fn restore_inner() -> Result<(), String> {
         return Err("worker".into());
     };
     drop(_worker_lock);
-    restore_with_stats(&state_path()?, true)
+    let path = state_path()?;
+    crate::desks::restore(&crate::desks::journal_path(path.parent().unwrap_or(&path)));
+    restore_with_stats(&path, true)
 }
 
 /// Luôn trả lại taskbar, trạng thái tự ẩn và vùng làm việc từ file đã lưu.
