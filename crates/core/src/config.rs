@@ -85,9 +85,14 @@ pub struct BarConfig {
     pub icon_size: u8,
     pub hidden_status: Vec<String>,
     /// Bên trái pill, từ trái sang phải. `wallpaper` luôn nằm ở góc.
+    /// At the left screen edge, from the edge inwards.
+    pub left_edge: Vec<String>,
+    /// Next to the pill, on its left.
     pub left: Vec<String>,
     /// Bên phải pill, từ trái sang phải. Cụm trạng thái mặc định ở góc phải, kéo vào đây để đổi chỗ.
     pub right: Vec<String>,
+    /// At the right screen edge, before the status cluster unless that has a place of its own.
+    pub right_edge: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -156,9 +161,34 @@ impl BarConfig {
         !self.hidden_clusters.iter().any(|s| s.split_once(':').is_some_and(|(n, key)| key == id && n.parse::<usize>() == Ok(i + 1)))
     }
 
-    /// Whether this cluster is on the bar, on either side.
+    /// The four places on the bar, from left to right.
+    pub fn zones(&self) -> [&Vec<String>; 4] {
+        [&self.left_edge, &self.left, &self.right, &self.right_edge]
+    }
+
+    pub fn zone_mut(&mut self, zone: BarZone) -> &mut Vec<String> {
+        match zone {
+            BarZone::LeftEdge => &mut self.left_edge,
+            BarZone::Left => &mut self.left,
+            BarZone::Right => &mut self.right,
+            BarZone::RightEdge => &mut self.right_edge,
+        }
+    }
+
+    pub fn zone_of(&self, id: &str) -> Option<BarZone> {
+        BarZone::ALL.into_iter().zip(self.zones()).find(|(_, list)| list.iter().any(|x| x == id)).map(|(zone, _)| zone)
+    }
+
+    /// Whether this cluster is on the bar.
     pub fn has(&self, id: &str) -> bool {
-        self.left.iter().chain(&self.right).any(|x| x == id)
+        self.zone_of(id).is_some()
+    }
+
+    /// Takes a cluster off the bar.
+    pub fn take(&mut self, id: &str) {
+        for zone in BarZone::ALL {
+            self.zone_mut(zone).retain(|x| x != id);
+        }
     }
 
     /// Makes the lists agree with `[dock] workspaces`. Turned on, the workspaces take the place of the apps unless they
@@ -168,14 +198,17 @@ impl BarConfig {
             return;
         }
         let (from, to) = if on { ("apps", WORKSPACES) } else { (WORKSPACES, "apps") };
-        let to = (on || !self.has("apps")).then_some(to);
-        match (self.left.iter_mut().chain(&mut self.right).find(|x| *x == from), to) {
-            (Some(x), Some(to)) => *x = to.into(),
-            (None, Some(to)) => self.left.insert(0, to.into()),
-            (_, None) => {
-                self.left.retain(|x| x != from);
-                self.right.retain(|x| x != from);
+        if !on && self.has("apps") {
+            return self.take(WORKSPACES);
+        }
+        match self.zone_of(from) {
+            // Workspaces start at the screen edge.
+            Some(BarZone::Left) if on => {
+                self.take(from);
+                self.left_edge.push(to.into());
             }
+            Some(zone) => self.zone_mut(zone).iter_mut().filter(|x| *x == from).for_each(|x| *x = to.into()),
+            None => self.left_edge.push(to.into()),
         }
     }
 
@@ -184,7 +217,21 @@ impl BarConfig {
     }
 }
 
-/// The workspace cluster in `[bar] left` and `right`.
+/// A place on the bar that keeps its own order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarZone {
+    LeftEdge,
+    /// Left of the pill, next to it.
+    Left,
+    Right,
+    RightEdge,
+}
+
+impl BarZone {
+    pub const ALL: [Self; 4] = [Self::LeftEdge, Self::Left, Self::Right, Self::RightEdge];
+}
+
+/// The workspace cluster in the lists of `[bar]`.
 pub const WORKSPACES: &str = "workspaces";
 
 /// Bộ ô mà bản 0.1.0 và 0.1.1 tự ghi vào file lần đầu chạy.
@@ -219,8 +266,10 @@ impl Default for BarConfig {
             height: 34,
             icon_size: 22,
             hidden_status: vec![],
+            left_edge: vec![],
             left: list(&["apps"]),
             right: vec![],
+            right_edge: vec![],
         }
     }
 }
@@ -1265,7 +1314,7 @@ pub struct TrayConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CleanConfig {
-    /// Số thứ tự vùng, 1 tới 8, xem [`Zone::ALL`].
+    /// Số thứ tự vùng, 1 tới 8, xem [`BarZone::ALL`].
     pub zones: Vec<u8>,
     /// Tên file exe không bị dọn.
     pub excluded: Vec<String>,
@@ -1433,9 +1482,12 @@ height = 34
 icon_size = 22
 # Icons hidden from the status cluster.
 hidden_status = []
-# Clusters on each side of the pill, left to right. The status cluster sits in the right corner by default.
+# Clusters in the four places of the bar, each from left to right: at the left screen edge, left and right of the pill,
+# and at the right edge before the status cluster. The status cluster sits in the right corner by default.
+left_edge = []
 left = [\"apps\"]
 right = []
+right_edge = []
 
 [appearance]
 # \"auto\" (same as Windows), \"vi\" or \"en\".
@@ -1758,8 +1810,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
     // Mỗi cụm chỉ có một khoá khung. Bên phải được ưu tiên vì bên trái
     // mặc định đã có "apps" khi người dùng chỉ khai báo danh sách bên phải.
     let mut clusters = std::collections::HashSet::new();
-    cfg.bar.right.retain(|id| clusters.insert(id.clone()));
-    cfg.bar.left.retain(|id| clusters.insert(id.clone()));
+    for zone in [BarZone::LeftEdge, BarZone::RightEdge, BarZone::Right, BarZone::Left] {
+        cfg.bar.zone_mut(zone).retain(|id| clusters.insert(id.clone()));
+    }
+    // Files from before the edges had lists: the workspaces took the whole left side to the screen edge.
+    if cfg.dock.workspaces && !src.lines().any(|l| l.trim_start().starts_with("left_edge")) {
+        let bar = &mut cfg.bar;
+        if !bar.has(WORKSPACES) {
+            bar.left.iter_mut().filter(|x| *x == "apps").for_each(|x| *x = WORKSPACES.into());
+        }
+        if bar.zone_of(WORKSPACES) == Some(BarZone::Left) && bar.zone_of("apps") != Some(BarZone::Left) {
+            let (corner, rest) = std::mem::take(&mut bar.left).into_iter().partition(|x| x == "wallpaper");
+            bar.left = corner;
+            bar.left_edge.extend::<Vec<String>>(rest);
+        }
+    }
     cfg.bar.settle_workspaces(cfg.dock.workspaces);
     if cfg.pill.tiles == OLD_TILES {
         cfg.pill.tiles = default_tiles();
@@ -2332,21 +2397,20 @@ mod tests {
 
     #[test]
     fn the_workspace_switch_and_the_widget_are_one_thing() {
-        let bar = |text: &str| {
-            let b = parse(text).unwrap().bar;
-            (b.left.join(" "), b.right.join(" "))
-        };
-        let is = |l: &str, r: &str| (l.to_string(), r.to_string());
-        // Files from before the widget: the workspaces stand where the apps stood.
-        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\", \"apps\"]\nright = [\"github\"]"), is("machine workspaces", "github"));
-        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\"]\nright = [\"apps\"]"), is("machine", "workspaces"));
-        assert_eq!(bar("[dock]\nworkspaces = true"), is("workspaces", ""));
-        // Both can be there at once, in any order.
-        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"workspaces\", \"apps\"]"), is("workspaces apps", ""));
-        // Turned off, Start and the app icons are never lost.
-        assert_eq!(bar("[bar]\nleft = [\"machine\", \"workspaces\"]"), is("machine apps", ""));
-        assert_eq!(bar("[bar]\nleft = [\"workspaces\", \"apps\"]"), is("apps", ""));
-        assert_eq!(bar("[bar]\nleft = [\"machine\"]"), is("machine", ""), "nothing is added on its own");
+        let bar = |text: &str| parse(text).unwrap().bar.zones().map(|z| z.join(" ")).join("|");
+        // Files from before the widget and the edges: the workspaces took the left side to the screen edge.
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\", \"apps\"]\nright = [\"github\"]"), "machine workspaces||github|");
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"wallpaper\", \"workspaces\", \"machine\"]"), "workspaces machine|wallpaper||");
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\"]\nright = [\"apps\"]"), "|machine|workspaces|");
+        assert_eq!(bar("[dock]\nworkspaces = true"), "workspaces|||");
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"workspaces\", \"apps\"]"), "|workspaces apps||", "beside the apps they stood by the pill");
+        // Once the file knows the edges, what it says counts.
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft_edge = []\nleft = [\"workspaces\", \"machine\"]"), "|workspaces machine||");
+        // The switch in Settings > Apps only writes its own key.
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft_edge = []\nleft = [\"machine\", \"apps\"]"), "workspaces|machine||");
+        assert_eq!(bar("[bar]\nleft_edge = [\"workspaces\", \"machine\"]\nleft = []"), "apps machine|||", "Start and the app icons are never lost");
+        assert_eq!(bar("[bar]\nleft_edge = [\"workspaces\"]\nleft = [\"apps\"]"), "|apps||");
+        assert_eq!(bar("[bar]\nleft = [\"machine\"]"), "|machine||", "nothing is added on its own");
     }
 
     #[test]

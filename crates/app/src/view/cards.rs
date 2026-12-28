@@ -10,7 +10,7 @@ use pilune_core::app::{BarItem, CleanState};
 use pilune_core::fmt;
 use pilune_core::msg::{Action, Card, Menu, Nav, Place, Sys, Tab, Verb};
 use pilune_core::widget::Glyph;
-use pilune_core::settings::{self, Part, Side};
+use pilune_core::settings::{self, Part};
 use pilune_ui::layout;
 use pilune_ui::node::{
     Align, Fill, Gesture, Key, Kind, Len, Live, Motion, Node, Shape, col, icon, pic, row, shape, space, stack, text, TextStyle,
@@ -1517,31 +1517,15 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                 }));
                 kids.push(rule());
             }
-            // Cụm trạng thái không bỏ khỏi thanh được: đang ở chỗ khác thì có dòng Về góc phải.
-            if *id == settings::STATUS_ID {
-                match cx.app.side_of(id) {
-                    Some(side) => {
-                        let (name, to) = match side {
-                            Side::Left => (t!("Chuyển sang bên phải", "Move right"), Side::Right),
-                            Side::Right => (t!("Chuyển sang bên trái", "Move left"), Side::Left),
-                        };
-                        kids.push(item(name, Some("f-arrow-swap"), set(settings::Do::Place(id, Some(to)))));
-                        kids.push(item(t!("Về góc phải", "Back to right corner"), Some("f-arrow-right"), set(settings::Do::Place(id, None))));
-                    }
-                    None => {
-                        kids.push(item(t!("Chuyển sang bên trái", "Move left"), Some("f-arrow-swap"), set(settings::Do::Place(id, Some(Side::Left)))));
-                        kids.push(item(t!("Chuyển sang bên phải", "Move right"), Some("f-arrow-swap"), set(settings::Do::Place(id, Some(Side::Right)))));
-                    }
-                }
-            } else {
-                // Hình nền luôn nằm ở góc trái nên không đổi bên được.
-                if let Some(side) = cx.app.side_of(id).filter(|_| *id != "wallpaper") {
-                    let (name, to) = match side {
-                        Side::Left => (t!("Chuyển sang bên phải", "Move right"), Side::Right),
-                        Side::Right => (t!("Chuyển sang bên trái", "Move left"), Side::Left),
-                    };
-                    kids.push(item(name, Some("f-arrow-swap"), set(settings::Do::Place(id, Some(to)))));
-                }
+            // The wallpaper always stands in the left corner.
+            if let Some(now) = cx.app.zone_of(id).filter(|_| *id != "wallpaper") {
+                kids.extend(settings::Zone::ALL.into_iter().filter(|z| *z != now).map(|zone| {
+                    let glyph = if (zone as u8) < now as u8 { "f-chevron-left" } else { "f-chevron-right" };
+                    item(settings::zone_name(zone), Some(glyph), set(settings::Do::Zone(id, zone)))
+                }));
+            }
+            // The status cluster cannot leave the bar.
+            if *id != settings::STATUS_ID {
                 kids.push(item(t!("Bỏ khỏi thanh", "Remove from bar"), Some("f-dismiss"), set(settings::Do::Place(id, None))));
                 if cx.app.spare_tiles().contains(id) {
                     kids.push(item(t!("Hiện trong pill", "Show in pill"), Some("f-grid"), set(settings::Do::Tile(id, true))));

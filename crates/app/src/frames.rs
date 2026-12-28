@@ -4,7 +4,6 @@ use pilune_core::t;
 use pilune_core::color::{BLACK, Color, WHITE, adjust_chroma};
 use pilune_core::config::Config;
 use pilune_core::msg::{Action, Card, Menu, Place};
-use pilune_core::settings;
 use pilune_ui::node::{Fill, Gesture, Key, Kind, Len, Motion, Node, Shape as UiShape, row, shape, stack};
 use pilune_ui::{Frame, Laid, RectF, Shadow, layout};
 
@@ -240,22 +239,7 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
     if let Some(s) = carried {
         let (y, h) = places.last().map_or((0.0, 0.0), |p| (p.1.y, p.1.h));
         let c = Cluster::of(s.id);
-        // Bên trái không còn cụm nào thì vẫn có chỗ để thả về.
-        let left = (screen_w - pill_w) * 0.5;
-        if !cx.apart() && !places.iter().any(|p| p.0 != Cluster::Walls && p.1.x < left) {
-            let zone = at_edge(cx, RectF { x: left - 60.0, y, w: 46.0, h });
-            zones.push(frame(Key::of("left-end"), zone, row([]).size(zone.w, h).sort(settings::LEFT_END, None)));
-        }
-        // Khi kéo cụm trạng thái khỏi góc phải, hoặc bên phải trống, đặt mốc góc phải để thả về.
-        let right_edge = (screen_w + pill_w) * 0.5;
-        let need_right_zone = (s.id == settings::STATUS_ID && cx.app.side_of(settings::STATUS_ID).is_some())
-            || (!cx.apart() && !places.iter().any(|p| p.1.x >= right_edge));
-        if need_right_zone {
-            let edge = cx.side_gap();
-            let x = (screen_w - edge - 72.0).max(right_edge + 14.0);
-            let zone = at_edge(cx, RectF { x, y, w: (screen_w - edge - x).max(46.0), h });
-            zones.push(frame(Key::of("right-end"), zone, row([]).size(zone.w, h).sort(settings::RIGHT_END, None)));
-        }
+        zones = drop_zones(cx, &places, s.id, screen_w, pill_w, (y, h));
         if !places.iter().any(|p| p.0 == c) {
             // Đã ra khỏi hàng, hoặc nơi định thả không đủ chỗ: cụm vẫn nằm dưới chuột.
             let w = layout(cx.ink, &view::cluster(cx, c), screen_w, h).rect.w;
@@ -324,6 +308,44 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         }
     }
     (frames, places)
+}
+
+/// A visible slot in each of the four places that has nothing in it, while a cluster is being dragged.
+fn drop_zones(cx: &Cx, places: &[(Cluster, RectF)], carried: pilune_core::widget::WidgetId, screen_w: f32, pill_w: f32, (y, h): (f32, f32)) -> Vec<Frame<Action>> {
+    use pilune_core::settings::{STATUS_ID, Zone, zone_mark, zone_name};
+    const W: f32 = 46.0;
+    let bar = &cx.app.config.bar;
+    let (edge, half) = (cx.side_gap(), pill_w * 0.5 + 14.0);
+    let filled = |zone| places.iter().any(|p| p.0 != Cluster::Walls && bar.zone_of(p.0.id()) == Some(zone));
+    let walls = places.iter().find(|p| p.0 == Cluster::Walls).map_or(edge, |p| p.1.x + p.1.w + 6.0);
+    // The status cluster stands in the corner when no list has it.
+    let corner = places.iter().find(|p| p.0 == Cluster::Status && !bar.has(STATUS_ID)).map(|p| p.1.x);
+    let mut out: Vec<Frame<Action>> = vec![];
+    for zone in Zone::ALL {
+        let x = match zone {
+            Zone::LeftEdge => walls,
+            // Without the pill in the middle there is one row there, so one slot is enough.
+            Zone::Left if cx.apart() => (screen_w - W) * 0.5,
+            Zone::Right if cx.apart() => continue,
+            Zone::Left => screen_w * 0.5 - half - W,
+            Zone::Right => screen_w * 0.5 + half,
+            Zone::RightEdge => corner.map_or(screen_w - edge, |x| x - 6.0) - W,
+        };
+        let taken = filled(zone) || cx.apart() && zone == Zone::Left && filled(Zone::Right);
+        // Dropped on the corner, the status cluster goes back to its default place even when others stand there.
+        let home = zone == Zone::RightEdge && carried == STATUS_ID && bar.has(STATUS_ID);
+        let r = RectF { x, y, w: W, h };
+        let covered = places.iter().any(|p| p.1.x < r.x + r.w && r.x < p.1.x + p.1.w);
+        if (taken && !home) || (covered && !home) {
+            continue;
+        }
+        let ring = shape(UiShape::Edge { width: 1.5, value: 1.0, color: cx.theme().accent.alpha(0.8) }, Len::Fill(1.0), Len::Fill(1.0))
+            .radius(cx.app.bar_radius());
+        let slot = stack([ring]).size(W, h).radius(cx.app.bar_radius()).bg(BLACK.alpha(0.35))
+            .sort(zone_mark(zone), None).tip(zone_name(zone));
+        out.push(frame(Key::at("drop-zone", zone_mark(zone)), at_edge(cx, r), slot));
+    }
+    out
 }
 
 fn cluster_frame(cx: &Cx, c: Cluster, rect: RectF, content: Node<Action>, fill: Fill, radius: f32) -> Frame<Action> {

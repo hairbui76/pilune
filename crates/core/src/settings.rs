@@ -5,6 +5,7 @@
 
 use crate::app::{App, Open};
 use crate::color::Color;
+pub use crate::config::BarZone as Zone;
 use crate::config::{Edit, Value};
 use crate::data::{MonitorId, Ms, Tool, WallAsk, WallTab};
 use crate::look::{self, CATALOG_PREFIX, CUSTOM_PREFIX, CatalogEntry, Corners, CustomTheme, GlassTune, Material, WALLPAPER_ID};
@@ -315,7 +316,7 @@ pub struct Sorting {
     /// Đã ra khỏi hàng: thả tay là bỏ cụm.
     pub away: bool,
     /// Thứ tự lúc chưa kéo.
-    before: (Vec<String>, Vec<String>),
+    before: [Vec<String>; 4],
 }
 
 /// Một phần của cụm mà người dùng chọn hiện hay không trên thanh.
@@ -364,9 +365,11 @@ pub enum Do {
     Mail(mail::Do),
     /// Đặt lên thanh, hoặc bỏ xuống khi `None`.
     Place(WidgetId, Option<Side>),
+    /// Move a cluster to one of the four places.
+    Zone(WidgetId, Zone),
     /// Hiện hoặc ẩn một phần của cụm trên thanh. Phần cuối cùng còn lại thì không ẩn được.
     Part(WidgetId, Part),
-    /// Một bước kéo cụm có mã `id`. Mốc có thể là một cụm khác, hoặc [`LEFT_END`], [`RIGHT_END`].
+    /// Một bước kéo cụm có mã `id`. Mốc có thể là một cụm khác, hoặc chỗ trống của [`zone_mark`].
     Sort { id: u64, step: Sorted, bar: bool },
     /// Thêm một ô vào cuối bảng chính của pill, hoặc bỏ ô đó.
     Tile(WidgetId, bool),
@@ -519,6 +522,28 @@ pub enum Ask {
 /// Mốc ở cuối bên trái (sát pill) và cuối bên phải, cho lúc bên đó không còn cụm nào.
 pub const LEFT_END: u64 = 0;
 pub const RIGHT_END: u64 = 1;
+/// The empty places at the screen edges.
+pub const LEFT_EDGE: u64 = 2;
+pub const RIGHT_EDGE: u64 = 3;
+
+/// The drop mark of a place that has nothing in it.
+pub fn zone_mark(zone: Zone) -> u64 {
+    match zone {
+        Zone::LeftEdge => LEFT_EDGE,
+        Zone::Left => LEFT_END,
+        Zone::Right => RIGHT_END,
+        Zone::RightEdge => RIGHT_EDGE,
+    }
+}
+
+pub fn zone_name(zone: Zone) -> &'static str {
+    match zone {
+        Zone::LeftEdge => crate::t!("Mép trái", "Far left"),
+        Zone::Left => crate::t!("Trái pill", "Left of pill"),
+        Zone::Right => crate::t!("Phải pill", "Right of pill"),
+        Zone::RightEdge => crate::t!("Mép phải", "Far right"),
+    }
+}
 /// Tên của cụm trạng thái trong `[bar]`. Không nằm trong `left` hay `right` thì nằm góc phải mặc định.
 pub const STATUS_ID: WidgetId = "status";
 
@@ -547,11 +572,15 @@ pub const MAIL: &str = "mail";
 impl App {
     /// Cụm này đang nằm bên nào của pill.
     pub fn side_of(&self, id: &str) -> Option<Side> {
-        let c = &self.config.bar;
-        if c.left.iter().any(|x| x == id) {
-            return Some(Side::Left);
-        }
-        c.right.iter().any(|x| x == id).then_some(Side::Right)
+        self.config.bar.zone_of(id).map(|zone| match zone {
+            Zone::LeftEdge | Zone::Left => Side::Left,
+            Zone::Right | Zone::RightEdge => Side::Right,
+        })
+    }
+
+    /// Where a cluster stands. The status cluster is at the right edge unless it was moved.
+    pub fn zone_of(&self, id: &str) -> Option<Zone> {
+        self.config.bar.zone_of(id).or_else(|| (id == STATUS_ID).then_some(Zone::RightEdge))
     }
 
     pub fn bar_style(&self, gap: bool) -> u8 {
@@ -704,8 +733,7 @@ impl App {
                     self.set_open(None, fx);
                 }
                 let c = &mut self.config.bar;
-                c.left.retain(|x| x != id);
-                c.right.retain(|x| x != id);
+                c.take(id);
                 match side {
                     // Cụm mới nằm ngoài cùng, ngay sau hình nền ở góc: không chen vào chỗ các cụm đang quen mắt.
                     Some(Side::Left) => {
@@ -714,6 +742,21 @@ impl App {
                     }
                     Some(Side::Right) => c.right.push(id.into()),
                     None => {}
+                }
+                self.put_bar(fx);
+            }
+            Do::Zone(id, zone) => {
+                if matches!(self.open, Some(Open { place: Place::Menu(Menu::Cluster(_)), .. })) {
+                    self.set_open(None, fx);
+                }
+                let c = &mut self.config.bar;
+                c.take(id);
+                // New ones come next to the free space of the side, so the others stay where they are.
+                match zone {
+                    Zone::RightEdge if id == STATUS_ID => {}
+                    Zone::LeftEdge | Zone::Right => c.zone_mut(zone).push(id.into()),
+                    Zone::Left => c.left.insert(usize::from(c.left.first().is_some_and(|x| x == "wallpaper")), id.into()),
+                    Zone::RightEdge => c.right_edge.insert(0, id.into()),
                 }
                 self.put_bar(fx);
             }
@@ -1441,23 +1484,24 @@ impl App {
             put(fx, "dock", "workspaces", Value::Bool(on));
         }
         let c = &self.config.bar;
-        put(fx, "bar", "left", Value::List(c.left.clone()));
-        put(fx, "bar", "right", Value::List(c.right.clone()));
+        for (key, list) in ["left_edge", "left", "right", "right_edge"].into_iter().zip(c.zones()) {
+            put(fx, "bar", key, Value::List(list.clone()));
+        }
     }
 
     fn sort_cluster(&mut self, carried: u64, step: Sorted, bar: Option<MonitorId>, fx: &mut Vec<Effect>) {
         if step == Sorted::Start {
             let c = &self.config.bar;
             let id = c
-                .left
-                .iter()
-                .chain(&c.right)
+                .zones()
+                .into_iter()
+                .flatten()
                 .find(|x| code(x) == carried)
                 .map(|x| intern(x))
                 .or_else(|| (carried == code(STATUS_ID)).then_some(STATUS_ID));
             let Some(id) = id else { return };
             self.sorting =
-                Some(Sorting { id, bar, away: false, before: (c.left.clone(), c.right.clone()) });
+                Some(Sorting { id, bar, away: false, before: c.zones().map(Clone::clone) });
             self.dock = None;
             self.set_open(None, fx);
             return;
@@ -1471,40 +1515,51 @@ impl App {
                 if std::mem::take(&mut sorting.away) {
                     self.state.pill.clear_said();
                 }
-                c.left.retain(|x| x != id);
-                c.right.retain(|x| x != id);
-                // Thả cụm trạng thái ở góc phải (`RIGHT_END`) thì gỡ khỏi danh sách để về góc phải mặc định.
-                if id == STATUS_ID && slot == RIGHT_END {
+                c.take(id);
+                if id == STATUS_ID && slot == RIGHT_EDGE {
+                    // The corner is where it stands when no list has it.
                     return;
                 }
-                let at = |list: &[String]| list.iter().position(|x| code(x) == slot).map(|i| i + usize::from(after));
-                match (slot, at(&c.left), at(&c.right)) {
-                    (LEFT_END, ..) => c.left.push(id.into()),
-                    (_, Some(i), _) => c.left.insert(i, id.into()),
-                    (_, _, Some(i)) => c.right.insert(i, id.into()),
-                    _ => c.right.push(id.into()),
+                if let Some(zone) = Zone::ALL.into_iter().find(|z| zone_mark(*z) == slot) {
+                    return c.zone_mut(zone).push(id.into());
                 }
+                if slot == code(STATUS_ID) && !c.has(STATUS_ID) {
+                    // Before or after the status cluster in its corner.
+                    if after {
+                        c.right_edge.push(STATUS_ID.into());
+                    }
+                    return c.right_edge.push(id.into());
+                }
+                for zone in Zone::ALL {
+                    let list = c.zone_mut(zone);
+                    if let Some(i) = list.iter().position(|x| code(x) == slot) {
+                        return list.insert(i + usize::from(after), id.into());
+                    }
+                }
+                c.right.push(id.into());
             }
             Sorted::Away => {
                 // Cụm trạng thái không kéo ra khỏi thanh được: trả tạm về chỗ cũ để thả ngoài thì về chỗ cũ.
                 if id == STATUS_ID {
-                    (c.left, c.right) = sorting.before.clone();
+                    [c.left_edge, c.left, c.right, c.right_edge] = sorting.before.clone();
                     sorting.away = false;
                     return;
                 }
                 sorting.away = true;
-                c.left.retain(|x| x != id);
-                c.right.retain(|x| x != id);
+                c.take(id);
                 let hint = crate::tf!("Thả tay để bỏ {}", "Release to remove {}", name(self));
                 self.state.pill.show_said(self.now, hint, 10 * FEEDBACK_MS);
             }
             Sorted::Cancel => {
-                (c.left, c.right) = std::mem::take(&mut sorting.before);
+                [c.left_edge, c.left, c.right, c.right_edge] = std::mem::take(&mut sorting.before);
                 self.sorting = None;
                 self.state.pill.clear_said();
             }
             Sorted::Drop => {
-                let moved = sorting.before != (c.left.clone(), c.right.clone());
+                if c.right_edge.last().is_some_and(|x| x == STATUS_ID) {
+                    c.right_edge.pop();
+                }
+                let moved = sorting.before.each_ref() != c.zones();
                 let away = sorting.away;
                 self.sorting = None;
                 if moved {
@@ -1725,9 +1780,9 @@ impl App {
     }
 
     /// Mọi cụm trên thanh theo thứ tự đang hiện.
-    pub fn bar_order(&self) -> (Vec<WidgetId>, Vec<WidgetId>) {
-        let ids = |v: &[String]| v.iter().map(|x| intern(x)).collect();
-        (ids(&self.config.bar.left), ids(&self.config.bar.right))
+    /// The clusters in the four places of the bar.
+    pub fn bar_order(&self) -> [Vec<WidgetId>; 4] {
+        self.config.bar.zones().map(|v| v.iter().map(|x| intern(x)).collect())
     }
 }
 
@@ -1849,7 +1904,7 @@ mod tests {
         assert_eq!(app.config.bar.right, ["apps", "github", "weather"]);
         let fx = run(&mut app, Do::Place(intern("weather"), None));
         assert_eq!(app.side_of("weather"), None);
-        assert_eq!(fx.len(), 2, "ghi cả hai bên");
+        assert_eq!(fx.len(), 4, "ghi cả bốn chỗ");
     }
 
     #[test]
@@ -1875,7 +1930,7 @@ mod tests {
         assert_eq!(app.config.bar.right, ["apps", "github", "project"]);
         step(&mut app, "project", Sorted::Near(LEFT_END, true));
         assert_eq!(app.config.bar.left, ["wallpaper", "machine", "quota", "project"]);
-        assert_eq!(step(&mut app, "project", Sorted::Drop).len(), 2, "ghi cả hai bên");
+        assert_eq!(step(&mut app, "project", Sorted::Drop).len(), 4, "ghi cả bốn chỗ");
 
         // Nhấc lên rồi đặt lại chỗ cũ thì không ghi, mã lạ thì bỏ qua.
         step(&mut app, "project", Sorted::Start);
@@ -1896,7 +1951,7 @@ mod tests {
         step(&mut app, Sorted::Near(code("apps"), true));
         assert_eq!(app.config.bar.right, ["apps", "github"]);
         step(&mut app, Sorted::Away);
-        assert_eq!(step(&mut app, Sorted::Drop).len(), 2);
+        assert_eq!(step(&mut app, Sorted::Drop).len(), 4);
         assert_eq!(app.side_of("github"), None);
         assert_eq!(app.pill, crate::app::Pill::Said("Đã bỏ GitHub khỏi thanh".into()));
     }
@@ -2027,6 +2082,44 @@ mod tests {
         assert_eq!(step(&mut app, Do::Place("apps", None)), is("", "machine workspaces", true));
         assert_eq!(step(&mut app, Do::Place("workspaces", None)), is("", "machine", false));
         assert_eq!(step(&mut app, Do::Place("apps", Some(Side::Left))), is("apps", "machine", false));
+    }
+
+    #[test]
+    fn a_cluster_goes_to_any_of_the_four_places() {
+        let mut src = "[bar]\nleft_edge = [\"workspaces\", \"machine\"]\nleft = []\n[dock]\nworkspaces = true\n".to_string();
+        let mut app = App::new(crate::config::parse(&src).unwrap(), crate::data::Saved::default());
+        let mut step = |app: &mut App, what| {
+            for e in run(app, what) {
+                if let Effect::EditConfig(e) = e {
+                    src = crate::config::edit(&src, &e).unwrap();
+                }
+            }
+            if app.sorting.is_none() {
+                assert_eq!(crate::config::parse(&src).unwrap().bar, app.config.bar, "the file says the same");
+            }
+            app.config.bar.zones().map(|z| z.join(" ")).join("|")
+        };
+        let mut drag = |app: &mut App, id: &str, to| {
+            for s in [Sorted::Start, to, Sorted::Drop] {
+                step(app, Do::Sort { id: code(id), step: s, bar: false });
+            }
+            step(app, Do::Pick(None))
+        };
+        // Next to the status cluster, which stands in its corner without being in a list.
+        assert_eq!(drag(&mut app, "machine", Sorted::Near(code(STATUS_ID), false)), "workspaces|||machine");
+        assert_eq!(drag(&mut app, "machine", Sorted::Near(code(STATUS_ID), true)), "workspaces|||status machine");
+        assert_eq!(drag(&mut app, STATUS_ID, Sorted::Near(RIGHT_EDGE, false)), "workspaces|||machine");
+        assert_eq!(drag(&mut app, STATUS_ID, Sorted::Near(code("machine"), true)), "workspaces|||machine", "last at the edge is its corner");
+        for (mark, want) in [(LEFT_END, "workspaces|machine||"), (RIGHT_END, "workspaces||machine|"), (RIGHT_EDGE, "workspaces|||machine")] {
+            assert_eq!(drag(&mut app, "machine", Sorted::Near(mark, false)), want);
+        }
+        assert_eq!(drag(&mut app, "workspaces", Sorted::Near(code("machine"), true)), "|||machine workspaces");
+        assert_eq!(drag(&mut app, "machine", Sorted::Near(LEFT_EDGE, false)), "machine|||workspaces");
+        for (zone, want) in Zone::ALL.into_iter().zip(["machine|||workspaces", "|machine||workspaces", "||machine|workspaces", "|||machine workspaces"]) {
+            assert_eq!(step(&mut app, Do::Zone("machine", zone)), want);
+        }
+        assert_eq!(step(&mut app, Do::Zone(STATUS_ID, Zone::Left)), "|status||machine workspaces");
+        assert_eq!(step(&mut app, Do::Zone(STATUS_ID, Zone::RightEdge)), "|||machine workspaces");
     }
 
     #[test]
@@ -2181,7 +2274,7 @@ mod tests {
         step(&mut app, Sorted::Near(code("machine"), false));
         assert_eq!(app.side_of(STATUS_ID), Some(Side::Left));
         assert!(app.config.bar.left.contains(&STATUS_ID.to_string()));
-        assert_eq!(step(&mut app, Sorted::Drop).len(), 2);
+        assert_eq!(step(&mut app, Sorted::Drop).len(), 4);
 
         // Kéo ra khỏi thanh rồi thả -> phải về đúng chỗ cũ, không mất khỏi thanh.
         let before_trai = app.config.bar.left.clone();
@@ -2192,11 +2285,11 @@ mod tests {
         assert!(step(&mut app, Sorted::Drop).is_empty());
         assert_eq!(app.config.bar.left, before_trai);
 
-        // Thả ở góc phải (`RIGHT_END`) -> gỡ khỏi cả hai danh sách để về góc phải mặc định.
+        // Thả ở góc phải (`RIGHT_EDGE`) -> gỡ khỏi cả hai danh sách để về góc phải mặc định.
         step(&mut app, Sorted::Start);
-        step(&mut app, Sorted::Near(RIGHT_END, false));
+        step(&mut app, Sorted::Near(RIGHT_EDGE, false));
         assert_eq!(app.side_of(STATUS_ID), None);
-        assert_eq!(step(&mut app, Sorted::Drop).len(), 2);
+        assert_eq!(step(&mut app, Sorted::Drop).len(), 4);
         assert!(!app.config.bar.left.iter().any(|x| x == STATUS_ID));
         assert!(!app.config.bar.right.iter().any(|x| x == STATUS_ID));
     }

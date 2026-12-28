@@ -677,8 +677,7 @@ impl App {
 
     /// Tiện ích đang nằm trên thanh, bên trái trước.
     pub fn on_bar(&self) -> impl Iterator<Item = WidgetId> {
-        let c = &self.config.bar;
-        c.left.iter().chain(&c.right).map(|id| intern(id))
+        self.config.bar.zones().into_iter().flatten().map(|id| intern(id))
     }
 
     /// Bảng chính (thật hoặc giả lập trong Cài đặt → Pill) đang ở trước mắt người dùng.

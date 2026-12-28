@@ -7,6 +7,7 @@
 - Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
 - The main panel has the buttons of the pill's right-click menu, and a right-click on the panel opens that menu.
 - The workspaces are a widget of their own in Settings > Bar > Widgets, so they can go before or after any other and stand beside the app icons.
+- The bar has four places for widgets: both screen edges and both sides of the pill. Drag a widget there on the bar or in Settings > Bar > Widgets, where the preview now matches the bar.
 - Plugins you installed show up in the widget gallery.
 - The Settings window can be resized and maximized, and fills the place a tiling window manager gives it.
 - An old reminder no longer pops up again each time Pilune starts.
