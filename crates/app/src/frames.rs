@@ -394,7 +394,11 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let notch = cx.notch();
     let y = cx.bar_gap();
     let mut out = match open_place(cx) {
-        Some(Place::Panel(page)) => vec![grown(cx, view::panel(cx, *page), screen_w, y)],
+        Some(Place::Panel(page)) => {
+            // Opened by hovering, the panel covers the pill, so it takes the pill's right-click too.
+            let panel = view::panel(cx, *page).on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)));
+            vec![grown(cx, panel, screen_w, y)]
+        }
         Some(Place::Chat) => vec![grown(cx, view::ask::panel(cx), screen_w, y)],
         Some(Place::Start) => vec![grown(cx, view::start(cx), screen_w, y)],
         _ => {

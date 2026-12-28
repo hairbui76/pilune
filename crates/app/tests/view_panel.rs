@@ -24,6 +24,8 @@ fn sample_app(ink: &Ink) -> App {
     let mut app = sample::app(&|name| sample_pic(ink, name));
     // Mockup vẽ trước khi có ô Bố cục, ô đó chỉ hiện khi đang mở nhiều cửa sổ.
     app.apps.iter_mut().flat_map(|a| &mut a.windows).for_each(|w| w.minimized = true);
+    // The mockup is older than the menu buttons, which only show when hovering opens the panel.
+    app.config.pill.open_by = pilune_core::config::OpenBy::Click;
     app
 }
 

@@ -297,6 +297,8 @@ pub struct App {
     pub update: crate::update::Update,
     /// Taskbar của Windows đang hiện. `app` đặt, vì chỉ nơi ẩn taskbar mới biết.
     pub taskbar_shown: bool,
+    /// The panel asks whether to exit. Gone when the panel closes or changes page.
+    pub quit_asked: bool,
     /// `None` while GlazeWM is not running, see [`App::bar_workspaces`].
     pub workspaces: Option<Vec<Workspace>>,
     pub window_apps: Vec<WindowApp>,
@@ -516,6 +518,7 @@ impl App {
             update_retry: None,
             update: Default::default(),
             taskbar_shown: false,
+            quit_asked: false,
             workspaces: None,
             window_apps: vec![],
             name: String::new(),
@@ -3267,6 +3270,7 @@ impl App {
                 fx.push(Effect::SetAutostart(on));
             }
             Action::Term(_) => {}, // Trao cho cửa sổ terminal trong shell.
+            Action::QuitAsk(on) => self.quit_asked = on,
             Action::Quit => {
                 self.code_save(fx);
                 fx.push(Effect::Quit);
@@ -3389,6 +3393,7 @@ impl App {
 
         self.dock_forget();
         if self.open != next {
+            self.quit_asked = false;
             self.group_preview = None;
             self.group_rename = None;
         }
@@ -4879,6 +4884,24 @@ mod tests {
         std::sync::Arc::make_mut(&mut call.toast).scenario = "incomingCall".into();
         app.on(3, Msg::Event(Event::Notice(call)));
         assert!(matches!(app.pill, Pill::Notice(_)));
+    }
+
+    #[test]
+    fn the_hover_panel_gives_way_to_the_menu_and_forgets_the_exit_question() {
+        let mut app = mk_app();
+        app.on(0, Msg::Do(0, Action::PillEnter));
+        app.on(5_000, Msg::Event(Event::Wake));
+        assert!(matches!(app.open, Some(Open { place: Place::Panel(Page::Home), held: false, .. })));
+        app.on(5_001, Msg::Do(0, Action::QuitAsk(true)));
+        assert!(app.quit_asked);
+        app.on(5_002, Msg::Do(0, Action::Open(Place::Menu(Menu::Pill))));
+        assert!(!app.quit_asked);
+
+        // The pointer passes the pill on its way to the menu.
+        app.on(5_003, Msg::Do(0, Action::PillLeave));
+        app.on(5_004, Msg::Do(0, Action::PillEnter));
+        app.on(9_000, Msg::Event(Event::Wake));
+        assert!(matches!(app.open, Some(Open { place: Place::Menu(Menu::Pill), .. })), "{:?}", app.open);
     }
 
     #[test]
