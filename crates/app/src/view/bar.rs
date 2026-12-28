@@ -30,6 +30,8 @@ const MIN_APP_SLOTS: usize = 12;
 const WORKSPACE_STEPS: usize = 6;
 /// Corners of the Start and workspace boxes.
 const CHIP_RADIUS: f32 = 8.0;
+/// Space between those boxes and the edge of their cluster.
+const CHIP_INSET: f32 = 4.0;
 /// Nhóm `Sort` riêng của từng icon app (khác nhóm 0 của các cụm trên thanh).
 const APP_SORT_GROUP: u64 = 1;
 
@@ -577,8 +579,13 @@ fn island(cx: &Cx, content: Node<Action>, pad_x_float: f32, pad_x_notch: f32) ->
             .h(Len::Px(h))
             .pad(pad_x_float, 0.0, pad_x_float, 0.0)
             .fill(Fill::Fade(vec![(0.0, theme.top), (1.0, theme.deep)]))
-            .radius(h * 0.5)
+            .radius(island_radius(cx))
     }
+}
+
+/// Every cluster follows the workspace boxes while they show, so the bar keeps one shape.
+fn island_radius(cx: &Cx) -> f32 {
+    if cx.app.bar_workspaces().is_some() { CHIP_RADIUS + CHIP_INSET } else { bar_h(cx) * 0.5 }
 }
 
 /// Vạch đang chạy cách đáy cụm. Đáy là mép màn hình thì chừa ra một chút cho vạch khỏi bị nuốt vào viền máy.
@@ -758,7 +765,7 @@ fn start_button(n: Node<Action>) -> Node<Action> {
 /// Start next to the workspaces: Windows blue, so it does not read as one more workspace.
 fn start_chip(cx: &Cx) -> Node<Action> {
     const BLUE: Color = Color::rgb(0x0078d4);
-    let h = bar_h(cx) - 8.0;
+    let h = bar_h(cx) - 2.0 * CHIP_INSET;
     let logo = icon("i-windows11", (cx.app.bar_icon() - 6.0).min(h - 8.0));
     start_button(row([logo]).center().size(h + 6.0, h).radius(CHIP_RADIUS).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
@@ -767,7 +774,6 @@ fn start_chip(cx: &Cx) -> Node<Action> {
 fn cluster_workspaces(cx: &Cx, list: &[&Workspace], step: usize) -> Node<Action> {
     let icons = step.saturating_sub(1);
     let h = bar_h(cx);
-    let pad = apps_pad(cx);
     let mut kids = Vec::with_capacity(list.len() + 1);
     let shown = list.iter().filter(|w| step > 0 || w.shown).map(|w| workspace_chip(cx, w, icons));
     for chip in std::iter::once(start_chip(cx)).chain(shown) {
@@ -775,12 +781,12 @@ fn cluster_workspaces(cx: &Cx, list: &[&Workspace], step: usize) -> Node<Action>
         let chip = row([chip]).h(Len::Px(h)).align(Align::Center);
         kids.push(if cx.below() { row([chip]).h(Len::Px(dock_height(cx))).align(Align::End) } else { chip });
     }
-    island(cx, row(kids).gap(4.0).align(Align::Start), pad, pad)
+    island(cx, row(kids).gap(CHIP_INSET).align(Align::Start), CHIP_INSET, CHIP_INSET)
 }
 
 fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
     let apps = cx.app.workspace_apps(w);
-    let h = bar_h(cx) - 8.0;
+    let h = bar_h(cx) - 2.0 * CHIP_INSET;
     let side = (cx.app.bar_icon() - 4.0).min(h - 4.0);
     let color = if w.focused || w.shown { WHITE } else { WHITE.alpha(0.75) };
     let mut kids = vec![super::ellipsis(&w.label, 13.0, 600).color(color).max_w(120.0)];
@@ -1191,7 +1197,7 @@ fn cluster_status(cx: &Cx) -> Node<Action> {
         let theme = cx.theme();
         root = root
             .fill(Fill::Fade(vec![(0.0, theme.top), (1.0, theme.deep)]))
-            .radius(h * 0.5);
+            .radius(island_radius(cx));
     }
     root
 }

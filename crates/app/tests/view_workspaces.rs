@@ -56,6 +56,20 @@ fn start_stays_and_workspaces_replace_the_apps() {
 }
 
 #[test]
+fn every_cluster_takes_the_corners_of_the_boxes() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let radii = |app: &App| {
+        let cx = Cx::new(app, 0, &ink);
+        [Cluster::Apps, Cluster::Machine, Cluster::Status].map(|c| view::cluster(&cx, c).radius)
+    };
+    assert!(radii(&app).iter().all(|r| *r == radii(&app)[0]));
+    let boxed = radii(&app)[0];
+    app.config.dock.workspaces = false;
+    assert!(radii(&app).iter().all(|r| *r != boxed), "without workspaces the clusters stay round");
+}
+
+#[test]
 fn a_narrow_screen_drops_icons_before_workspaces() {
     let ink = Ink::new().unwrap();
     let app = app(&ink);
@@ -95,6 +109,8 @@ fn picture() {
         let cx = Cx { apps_cap: Some(step), ..Cx::new(&app, 0, &ink) };
         lines.push(row([view::cluster(&cx, Cluster::Apps)]));
     }
+    let cx = Cx::new(&app, 0, &ink);
+    lines.push(row([Cluster::Machine, Cluster::Quota, Cluster::Status].map(|c| view::cluster(&cx, c))).gap(6.0));
     let n = col(lines).gap(16.0).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x35506e));
     let l = layout(&ink, &n, 1100.0, 600.0);
     save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("workspaces.png")).unwrap();
