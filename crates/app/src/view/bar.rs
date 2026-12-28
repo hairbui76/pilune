@@ -28,9 +28,7 @@ const MIN_APP_SLOTS: usize = 12;
 /// How much of the workspaces fits: 0 is only the ones on screen, 1 is every number, each step more is
 /// one more app icon per workspace. The apps past that become "+N".
 const WORKSPACE_STEPS: usize = 6;
-/// Corners of the Start and workspace boxes.
-const CHIP_RADIUS: f32 = 8.0;
-/// Space between those boxes and the edge of their cluster.
+/// Space between the Start and workspace boxes and the edge of their cluster.
 const CHIP_INSET: f32 = 4.0;
 /// Nhóm `Sort` riêng của từng icon app (khác nhóm 0 của các cụm trên thanh).
 const APP_SORT_GROUP: u64 = 1;
@@ -598,13 +596,14 @@ fn island(cx: &Cx, content: Node<Action>, pad_x_float: f32, pad_x_notch: f32) ->
             .h(Len::Px(h))
             .pad(pad_x_float, 0.0, pad_x_float, 0.0)
             .fill(Fill::Fade(vec![(0.0, theme.top), (1.0, theme.deep)]))
-            .radius(island_radius(cx))
+            .radius(cx.app.bar_radius())
     }
 }
 
-/// Every cluster follows the workspace boxes while they show, so the bar keeps one shape.
-fn island_radius(cx: &Cx) -> f32 {
-    if cx.app.bar_workspaces().is_some() { CHIP_RADIUS + CHIP_INSET } else { bar_h(cx) * 0.5 }
+/// Corners of a box inside a cluster, following the curve around it.
+fn chip_radius(cx: &Cx) -> f32 {
+    let r = cx.app.bar_radius();
+    (r - CHIP_INSET).max(r * 0.5)
 }
 
 /// Vạch đang chạy cách đáy cụm. Đáy là mép màn hình thì chừa ra một chút cho vạch khỏi bị nuốt vào viền máy.
@@ -786,7 +785,7 @@ fn start_chip(cx: &Cx) -> Node<Action> {
     const BLUE: Color = Color::rgb(0x0078d4);
     let h = bar_h(cx) - 2.0 * CHIP_INSET;
     let logo = icon("i-windows11", (cx.app.bar_icon() - 6.0).min(h - 8.0));
-    start_button(row([logo]).center().size(h + 6.0, h).radius(CHIP_RADIUS).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
+    start_button(row([logo]).center().size(h + 6.0, h).radius(chip_radius(cx)).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
 
 /// Start and the GlazeWM workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
@@ -833,7 +832,7 @@ fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
         .align(Align::Center)
         .h(Len::Px(h))
         .pad(9.0, 0.0, 9.0, 0.0)
-        .radius(CHIP_RADIUS)
+        .radius(chip_radius(cx))
         .bg(back)
         .key(Key::at("workspace", &w.name), Motion::Slide)
         .button(title, Action::Workspace(w.name.clone()))
@@ -1217,7 +1216,7 @@ fn cluster_status(cx: &Cx) -> Node<Action> {
         let theme = cx.theme();
         root = root
             .fill(Fill::Fade(vec![(0.0, theme.top), (1.0, theme.deep)]))
-            .radius(island_radius(cx));
+            .radius(cx.app.bar_radius());
     }
     root
 }

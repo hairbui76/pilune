@@ -2,9 +2,10 @@
 
 use pilune::view::{self, Cluster, Cx};
 use pilune_core::app::App;
-use pilune_core::config::Edge;
+use pilune_core::config::{Edge, Edit, Value};
 use pilune_core::data::{WindowApp, Workspace};
-use pilune_core::msg::{Action, Card, Msg, Place};
+use pilune_core::msg::{Action, Card, Effect, Msg, Place};
+use pilune_core::settings::{Do, Tab};
 use pilune_core::sample;
 use pilune_ui::node::{Key, Kind, Node, col, row};
 use pilune_ui::{Ink, layout, paint, sample_pic, save_png};
@@ -56,17 +57,24 @@ fn start_stays_and_workspaces_replace_the_apps() {
 }
 
 #[test]
-fn every_cluster_takes_the_corners_of_the_boxes() {
+fn one_radius_shapes_every_cluster_and_the_pill() {
     let ink = Ink::new().unwrap();
     let mut app = app(&ink);
     let radii = |app: &App| {
         let cx = Cx::new(app, 0, &ink);
-        [Cluster::Apps, Cluster::Machine, Cluster::Status].map(|c| view::cluster(&cx, c).radius)
+        [view::cluster(&cx, Cluster::Apps), view::cluster(&cx, Cluster::Machine), view::cluster(&cx, Cluster::Status), view::pill(&cx)]
+            .map(|n| n.radius)
     };
-    assert!(radii(&app).iter().all(|r| *r == radii(&app)[0]));
-    let boxed = radii(&app)[0];
-    app.config.dock.workspaces = false;
-    assert!(radii(&app).iter().all(|r| *r != boxed), "without workspaces the clusters stay round");
+    assert_eq!(radii(&app), [17.0; 4], "fully round by default");
+    app.config.bar.radius = 12;
+    assert!(radii(&app).iter().all(|r| (r - 12.0).abs() < 0.01), "{:?}", radii(&app));
+
+    // Dragging shows the new shape at once and saves it when let go.
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    app.on(2, Msg::Do(0, Action::Settings(Do::BarRadius(5))));
+    assert!(radii(&app).iter().all(|r| (r - 5.0).abs() < 0.01), "{:?}", radii(&app));
+    let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
+    assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "radius".into(), Value::Int(5)))));
 }
 
 #[test]
@@ -152,14 +160,20 @@ fn picture_of_the_notices() {
 fn picture() {
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
     let ink = Ink::new().unwrap();
-    let app = app(&ink);
+    let mut app = app(&ink);
+    app.config.bar.radius = 12;
     let mut lines = vec![];
     for step in [6, 2, 1, 0] {
         let cx = Cx { apps_cap: Some(step), ..Cx::new(&app, 0, &ink) };
         lines.push(row([view::cluster(&cx, Cluster::Apps)]));
     }
     let cx = Cx::new(&app, 0, &ink);
-    lines.push(row([Cluster::Machine, Cluster::Quota, Cluster::Status].map(|c| view::cluster(&cx, c))).gap(6.0));
+    lines.push(row([Cluster::Machine, Cluster::Status].map(|c| view::cluster(&cx, c))).gap(6.0));
+    for radius in [25, 12, 5] {
+        app.config.bar.radius = radius;
+        let cx = Cx { apps_cap: Some(2), ..Cx::new(&app, 0, &ink) };
+        lines.push(row([view::cluster(&cx, Cluster::Apps), view::pill(&cx)]).gap(14.0));
+    }
     let n = col(lines).gap(16.0).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x35506e));
     let l = layout(&ink, &n, 1100.0, 600.0);
     save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("workspaces.png")).unwrap();

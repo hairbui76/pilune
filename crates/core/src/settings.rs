@@ -149,6 +149,7 @@ pub struct Settings {
     pub wheel_preview: Option<u8>,
     pub bar_size: Option<(bool, u8)>,
     pub bar_style: Option<(bool, u8)>,
+    pub bar_radius: Option<u8>,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
     pub find: String,
     /// Dòng cài đặt vừa nhảy tới từ kết quả tìm, đang sáng lên một nhịp.
@@ -407,6 +408,7 @@ pub enum Do {
     StatusIcon(&'static str),
     BarSize(bool, u8),
     BarStyle(bool, u8),
+    BarRadius(u8),
     FinishSize,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở cột trái.
     Find(String),
@@ -538,6 +540,13 @@ impl App {
         let saved = if gap { self.config.bar.gap } else { self.config.bar.shadow };
         self.settings.as_ref().and_then(|s| s.bar_style).filter(|v| v.0 == gap)
             .map_or(saved, |v| v.1).min(if gap { 24 } else { 100 })
+    }
+
+    /// Corner radius of the clusters, at most half their height.
+    pub fn bar_radius(&self) -> f32 {
+        let saved = self.config.bar.radius;
+        let radius = self.settings.as_ref().and_then(|s| s.bar_radius).unwrap_or(saved);
+        f32::from(radius).min(self.bar_height() * 0.5)
     }
 
     pub fn bar_size(&self, height: bool) -> u8 {
@@ -923,7 +932,15 @@ impl App {
                     s.bar_style = Some((gap, value));
                 }
             }
+            Do::BarRadius(value) => {
+                if let Some(s) = &mut self.settings {
+                    s.bar_radius = Some(value);
+                }
+            }
             Do::FinishSize => {
+                if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_radius.take()) {
+                    put(fx, "bar", "radius", Value::Int(value.into()));
+                }
                 if let Some((gap, value)) = self.settings.as_mut().and_then(|s| s.bar_style.take()) {
                     put(fx, "bar", if gap { "gap" } else { "shadow" }, Value::Int(value.into()));
                 }

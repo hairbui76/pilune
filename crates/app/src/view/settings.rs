@@ -557,7 +557,8 @@ fn mark_changes(nodes: &mut [N], changes: &[pilune_core::config::page::Field], a
             .iter().any(|(id, a, b)| {
                 n.key == Some(Key::at(id, true)) && changes.contains(&("bar", a))
                     || n.key == Some(Key::at(id, false)) && changes.contains(&("bar", b))
-            }) || match &n.kind {
+            }) || n.key == Some(Key::of("bar-radius")) && changes.contains(&("bar", "radius"))
+            || match &n.kind {
                 Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(|k| changed(k, changes)),
                 _ => false,
             }
@@ -1673,6 +1674,25 @@ fn size_slider(cx: &Cx, height: bool, name: &str, min: u8, max: u8) -> N {
     setting(name, "", row([bar, num]).gap(6.).align(Align::Center))
 }
 
+fn radius_slider(cx: &Cx) -> N {
+    // The far end is saved as the largest value, so it stays fully round when the bar gets higher.
+    const ROUND: u8 = 25;
+    let (value, most) = (cx.app.bar_radius(), cx.app.bar_height() * 0.5);
+    let bar = track(value / most, cx.theme().accent)
+        .drag(most as u64, 10., |most, f| {
+            let px = (f * most as f32).round() as u8;
+            act(Do::BarRadius(if u64::from(px) >= most { ROUND } else { px }))
+        })
+        .on(Gesture::DragEnd, act(Do::FinishSize))
+        .key(Key::of("bar-radius"), Motion::Slide);
+    let num = row([text(format!("{} px", value.round()), 12.5, 600).color(MUTED)]).w(Len::Px(46.)).justify(Align::End);
+    setting(
+        t!("Độ bo góc", "Corner radius"),
+        t!("Các cụm và pill nổi trên thanh. Kéo hết là tròn hẳn", "Clusters and pill floating on the bar. All the way is fully round"),
+        row([bar, num]).gap(6.).align(Align::Center),
+    )
+}
+
 fn track(fraction: f32, accent: Color) -> N {
     const TRACK_W: f32 = 188.0;
     let at = 10.0 + (TRACK_W - 20.0) * fraction;
@@ -2262,6 +2282,7 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         group(t!("Biểu tượng trạng thái", "Status icons"), status_icons),
         monitor_options(cx, s).unwrap_or_else(|| row([])),
         group(t!("Khoảng cách và tốc độ", "Spacing and speed"), vec![
+                radius_slider(cx),
                 style_slider(cx, true),
                 style_slider(cx, false),
                 setting(

@@ -59,6 +59,11 @@ pub fn pill(cx: &Cx) -> Node<Action> {
     row([left, body, right]).align(edge).h(Len::Px(h))
 }
 
+/// Corners of a floating pill `h` high: as round as the clusters beside it, also when it grows for a message.
+fn round(cx: &Cx, h: f32) -> f32 {
+    h * cx.app.bar_radius() / cx.app.bar_height()
+}
+
 /// Phần thân của pill. Khoá đổi theo loại nội dung để hai loại mờ chéo sang nhau.
 pub fn pill_body(cx: &Cx) -> Node<Action> {
     let base_h = pill_h(cx);
@@ -68,7 +73,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
             .gap(8.)
             .size(174., base_h);
         if !cx.notch() {
-            n = n.bg(cx.theme().surface.notch).radius(base_h * 0.5);
+            n = n.bg(cx.theme().surface.notch).radius(round(cx, base_h));
         }
         return n.button(t!("Mở tab đang chờ", "Open waiting tab"), Action::Term(pilune_core::term::Cmd::Select(id)));
     }
@@ -137,7 +142,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
     if let Some(value) = edge {
         layers.push(
             shape(Shape::Edge { width: 2.4, value, color: WARN }, Len::Fill(1.0), Len::Fill(1.0))
-                .radius(if notch { NOTCH_RADIUS } else { h * 0.5 }),
+                .radius(if notch { NOTCH_RADIUS } else { round(cx, h) }),
         );
     }
     if drop_file && !notch {
@@ -180,7 +185,7 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
     }
     if !notch {
         let theme = cx.theme();
-        body = body.fill(Fill::Down(vec![(0.0, theme.top), (210.0, theme.surface.bottom)])).radius(h * 0.5);
+        body = body.fill(Fill::Down(vec![(0.0, theme.top), (210.0, theme.surface.bottom)])).radius(round(cx, h));
     }
     body.button(t!("Viên thuốc", "Pill"), Action::PillClick).on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)))
 }
