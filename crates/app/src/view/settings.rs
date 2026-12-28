@@ -935,13 +935,9 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
                 full(t!("Phủ kín", "Cover"), FullScreen::Cover, "cover"),
             ]),
         ));
-        for (name, now, key) in [
-            (t!("Màu viền cửa sổ đang dùng", "Border of the window in use"), &t.border, "border"),
-            (t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, "border_other"),
-        ] {
-            let hint = t!("Trống thì theo Windows, ví dụ #ff8800", "Empty follows Windows, e.g. #ff8800");
-            rows.push(editable(cx, s, name, now, hint, Slot::Text("tiling".into(), key.into())));
-        }
+        let hint = t!("Trống thì theo Windows, ví dụ #ff8800", "Empty follows Windows, e.g. #ff8800");
+        rows.push(editable(cx, s, t!("Màu viền cửa sổ đang dùng", "Border of the window in use"), &t.border, hint, Slot::Text("tiling".into(), "border".into())));
+        rows.push(editable(cx, s, t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, hint, Slot::Text("tiling".into(), "border_other".into())));
     }
     group(t!("Xếp cửa sổ", "Tiling"), rows)
 }
