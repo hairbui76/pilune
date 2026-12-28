@@ -156,10 +156,36 @@ impl BarConfig {
         !self.hidden_clusters.iter().any(|s| s.split_once(':').is_some_and(|(n, key)| key == id && n.parse::<usize>() == Ok(i + 1)))
     }
 
+    /// Whether this cluster is on the bar, on either side.
+    pub fn has(&self, id: &str) -> bool {
+        self.left.iter().chain(&self.right).any(|x| x == id)
+    }
+
+    /// Makes the lists agree with `[dock] workspaces`. Turned on, the workspaces take the place of the apps unless they
+    /// have one already. Turned off, the apps come back, so the bar never loses Start.
+    fn settle_workspaces(&mut self, on: bool) {
+        if self.has(WORKSPACES) == on {
+            return;
+        }
+        let (from, to) = if on { ("apps", WORKSPACES) } else { (WORKSPACES, "apps") };
+        let to = (on || !self.has("apps")).then_some(to);
+        match (self.left.iter_mut().chain(&mut self.right).find(|x| *x == from), to) {
+            (Some(x), Some(to)) => *x = to.into(),
+            (None, Some(to)) => self.left.insert(0, to.into()),
+            (_, None) => {
+                self.left.retain(|x| x != from);
+                self.right.retain(|x| x != from);
+            }
+        }
+    }
+
     pub fn shows(&self, id: &str) -> bool {
         !self.hidden_status.iter().any(|item| item == id)
     }
 }
+
+/// The workspace cluster in `[bar] left` and `right`.
+pub const WORKSPACES: &str = "workspaces";
 
 /// Bộ ô mà bản 0.1.0 và 0.1.1 tự ghi vào file lần đầu chạy.
 const OLD_BAR: (&[&str], &[&str]) = (&["wallpaper", "project", "machine", "quota"], &["apps", "github"]);
@@ -1762,6 +1788,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let mut clusters = std::collections::HashSet::new();
     cfg.bar.right.retain(|id| clusters.insert(id.clone()));
     cfg.bar.left.retain(|id| clusters.insert(id.clone()));
+    cfg.bar.settle_workspaces(cfg.dock.workspaces);
     if cfg.pill.tiles == OLD_TILES {
         cfg.pill.tiles = default_tiles();
     }
@@ -2329,6 +2356,25 @@ mod tests {
         let edited = edit(DEFAULT, &Edit::Put("pill".into(), "notice_seconds".into(), Value::Int(11))).unwrap();
         assert!(edited.contains("notice_seconds = 11"), "{edited}");
         assert_eq!(parse(&edited).unwrap().pill.notice_seconds, 11);
+    }
+
+    #[test]
+    fn the_workspace_switch_and_the_widget_are_one_thing() {
+        let bar = |text: &str| {
+            let b = parse(text).unwrap().bar;
+            (b.left.join(" "), b.right.join(" "))
+        };
+        let is = |l: &str, r: &str| (l.to_string(), r.to_string());
+        // Files from before the widget: the workspaces stand where the apps stood.
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\", \"apps\"]\nright = [\"github\"]"), is("machine workspaces", "github"));
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"machine\"]\nright = [\"apps\"]"), is("machine", "workspaces"));
+        assert_eq!(bar("[dock]\nworkspaces = true"), is("workspaces", ""));
+        // Both can be there at once, in any order.
+        assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"workspaces\", \"apps\"]"), is("workspaces apps", ""));
+        // Turned off, Start and the app icons are never lost.
+        assert_eq!(bar("[bar]\nleft = [\"machine\", \"workspaces\"]"), is("machine apps", ""));
+        assert_eq!(bar("[bar]\nleft = [\"workspaces\", \"apps\"]"), is("apps", ""));
+        assert_eq!(bar("[bar]\nleft = [\"machine\"]"), is("machine", ""), "nothing is added on its own");
     }
 
     #[test]

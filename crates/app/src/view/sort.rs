@@ -1407,7 +1407,7 @@ pub fn settings_page(cx: &Cx, _s: &Settings, body_h: f32) -> N {
             .color(MUTED).pad(0., 18., 0., 0.));
     }
     col(nodes)
-        .pad(26., 4., 26., 20.)
-        .w(Len::Px(684.))
+        .pad(super::settings::side_pad(), 4., super::settings::side_pad(), 20.)
+        .w(Len::Px(super::settings::page_w()))
         .h(Len::Px(body_h))
 }

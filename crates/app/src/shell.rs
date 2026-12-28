@@ -178,6 +178,8 @@ enum Item {
     DisplaySettled,
     OverlayReady,
     GlassCheck,
+    /// The Settings window got another size.
+    SettingsSized,
     ArtReady,
     ArtLoading(pilune_core::artwork::ArtKey),
 }
@@ -1195,7 +1197,7 @@ impl Shell {
                             }
                         }
                     }
-                    Item::GlassCheck => {}
+                    Item::GlassCheck | Item::SettingsSized => {}
                     Item::OverlayReady | Item::ArtReady => {}
                     Item::ArtLoading(key) => {
                         if self.app.artwork.is_pending(&key) {
@@ -2135,7 +2137,9 @@ impl Shell {
     fn anchor(&self, i: MonitorId, place: &Place) -> RectF {
         let m = &self.monitors[i];
         let key = |k: Key| m.bar.rect_of(k);
-        let cluster = |c: Cluster| m.clusters.iter().find(|p| p.0 == c).map(|p| p.1);
+        let find = |c: Cluster| m.clusters.iter().find(|p| p.0 == c).map(|p| p.1);
+        // Without Apps on the bar, the workspace cluster has its place.
+        let cluster = |c: Cluster| find(c).or_else(|| find(Cluster::Workspaces).filter(|_| c == Cluster::Apps));
         let found = match place {
             Place::Card(Card::Tray) => key(ARROW).or_else(|| cluster(Cluster::Status)),
             Place::Card(Card::Notices) => key(BELL).or_else(|| cluster(Cluster::Status)),
@@ -2285,9 +2289,17 @@ impl Shell {
             return;
         };
         if self.settings.is_none() {
-            let queue = self.queue.clone();
-            match Win::window(&self.ui, pilune_core::t!("Cài đặt Pilune", "Pilune settings"), move |x| queue.push(item(x, Role::Settings, 0))) {
-                Ok(win) => self.settings = Some(win),
+            let (queue, sized) = (self.queue.clone(), self.queue.clone());
+            match Win::resizable(&self.ui, pilune_core::t!("Cài đặt Pilune", "Pilune settings"), move |x| queue.push(item(x, Role::Settings, 0))) {
+                Ok(win) => {
+                    win.raw_input(move |msg, how, _| {
+                        if msg == WM_SIZE && how != SIZE_MINIMIZED as usize {
+                            sized.push(Item::SettingsSized);
+                        }
+                        false
+                    });
+                    self.settings = Some(win);
+                }
                 Err(e) => {
                     diagnostics::record(&e);
                     return self.files.log("settings", &e.to_string());
@@ -2298,10 +2310,16 @@ impl Shell {
         let Some(i) = window_monitor(s.monitor, self.monitors.len()) else { return };
         let opening = !win.is_visible();
         let mon = if opening { i } else { self.monitor_of_hwnd(win.hwnd()).unwrap_or(i) };
+        let fitted = (!opening).then(|| view::settings::fit_window(win.client_size(), self.monitors[mon].screen.info.scale));
+        if let Some(s) = self.app.settings.as_mut().filter(|_| opening || !win.is_minimized()) {
+            s.window = fitted.map(|f| f.0);
+        }
+        let Some(s) = &self.app.settings else { return };
         let frames = vec![frames::settings(&self.cx(mon), s)];
         let size = (frames[0].rect.w, frames[0].rect.h);
         let screen = &self.monitors[mon].screen;
-        let (ox, oy, scale) = view::settings::window_placement(usable_rect(screen), screen.info.scale, size);
+        let (ox, oy, placed) = view::settings::window_placement(usable_rect(screen), screen.info.scale, size);
+        let scale = fitted.filter(|_| !win.is_minimized()).map_or(placed, |f| f.1);
         if opening {
             // Giữa màn hình đang mở. Sau đó người dùng kéo đi đâu thì nằm đó.
             win.origin(ox, oy, scale);
@@ -2848,7 +2866,7 @@ impl Shell {
                     let m = &self.monitors[i];
                     // Thanh đang tự ẩn thì không có icon, bay về giữa cụm ứng dụng ở mép màn hình.
                     let spot = self.icon_key(i, &app.id).and_then(|k| m.bar.rect_of(k));
-                    let Some(r) = spot.or_else(|| m.clusters.iter().find(|p| p.0 == Cluster::Apps).map(|p| p.1)) else {
+                    let Some(r) = spot.or_else(|| m.clusters.iter().find(|p| matches!(p.0, Cluster::Apps | Cluster::Workspaces)).map(|p| p.1)) else {
                         continue;
                     };
                     let icon = RectF { x: r.x + (r.w - ICON) * 0.5, y: r.y + (r.h - ICON) * 0.5, w: ICON, h: ICON };
@@ -3309,6 +3327,11 @@ impl Shell {
                     && let Some(win) = &self.settings
                 {
                     win.minimize();
+                }
+                if what == settings::Ask::Maximize
+                    && let Some(win) = &self.settings
+                {
+                    win.toggle_maximize();
                 }
                 self.src.plugins.ask(&what);
             }

@@ -577,7 +577,7 @@ fn gallery(s: &Scene, pic: &dyn Fn(&str) -> Pic) {
             "project" => Some(Card::Project),
             "github" => Some(Card::GitHub),
             "wallpaper" => Some(Card::Walls(pilune_core::data::WallTab::Art)),
-            "apps" | "music" => None,
+            "apps" | "workspaces" | "music" => None,
             id => Some(Card::Widget(id)),
         } {
             let cx = Cx::new(&app, 0, s.ink);

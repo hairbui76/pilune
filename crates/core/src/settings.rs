@@ -151,6 +151,8 @@ pub struct Settings {
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
     pub bar_side: Option<u8>,
+    /// Size of the open window before scaling. `None` is the default size.
+    pub window: Option<(f32, f32)>,
     /// The row with the two gap sliders is open.
     pub spacing: bool,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
@@ -393,6 +395,8 @@ pub enum Do {
     /// `Esc`: thôi gõ, thôi xem chi tiết, rồi mới đóng cửa sổ.
     Escape,
     Minimize,
+    /// Fill the screen, or go back.
+    Maximize,
     Tool(Tool, bool),
     PluginFolder,
     PluginReload,
@@ -498,6 +502,8 @@ pub enum Ask {
     Folder,
     Reload,
     Minimize,
+    /// Fill the screen, or go back.
+    Maximize,
     CopyDiagnostics,
     ExportConfig,
     ImportConfig,
@@ -595,6 +601,7 @@ impl App {
                 self.set_open(None, fx);
                 let old = self.settings.take();
                 let hello = old.as_ref().is_some_and(|s| s.hello);
+                let window = old.as_ref().and_then(|s| s.window);
                 let turn = old.as_ref().map_or(0, |s| s.turn.wrapping_add(1));
                 self.settings = Some(Settings {
                     monitor: old.as_ref().map_or(mon, |s| s.monitor),
@@ -602,6 +609,7 @@ impl App {
                     page_undo: old.filter(|s| s.tab == tab).and_then(|s| s.page_undo),
                     tab,
                     hello,
+                    window,
                     turn,
                     ..Settings::default()
                 });
@@ -887,6 +895,7 @@ impl App {
                 }
             }
             Do::Minimize => fx.push(Effect::Settings(Ask::Minimize)),
+            Do::Maximize => fx.push(Effect::Settings(Ask::Maximize)),
             Do::Typed(text) => {
                 let slot = self.settings.as_mut().and_then(|s| s.editing.take());
                 if let Some(slot) = slot {
@@ -1425,7 +1434,12 @@ impl App {
         }
     }
 
-    fn put_bar(&self, fx: &mut Vec<Effect>) {
+    fn put_bar(&mut self, fx: &mut Vec<Effect>) {
+        // The widget and the switch in Settings > Apps are the same thing.
+        let on = self.config.bar.has(crate::config::WORKSPACES);
+        if std::mem::replace(&mut self.config.dock.workspaces, on) != on {
+            put(fx, "dock", "workspaces", Value::Bool(on));
+        }
         let c = &self.config.bar;
         put(fx, "bar", "left", Value::List(c.left.clone()));
         put(fx, "bar", "right", Value::List(c.right.clone()));
@@ -1992,6 +2006,27 @@ mod tests {
         let fx = run(&mut app, Do::Typed("https://api.example.com/health".into()));
         let [Effect::EditConfig(Edit::Sites(list))] = fx.as_slice() else { panic!("{fx:?}") };
         assert_eq!((list[0].name.as_str(), list.len()), ("api.example.com", 1));
+    }
+
+    #[test]
+    fn adding_and_removing_the_workspace_widget_turns_it_on_and_off() {
+        let mut src = "[bar]\nleft = [\"apps\"]\nright = [\"machine\"]\n".to_string();
+        let mut app = App::new(crate::config::parse(&src).unwrap(), crate::data::Saved::default());
+        let mut step = |app: &mut App, what| {
+            for e in run(app, what) {
+                if let Effect::EditConfig(e) = e {
+                    src = crate::config::edit(&src, &e).unwrap();
+                }
+            }
+            let read = crate::config::parse(&src).unwrap();
+            assert_eq!((&read.bar, read.dock.workspaces), (&app.config.bar, app.config.dock.workspaces), "the file says the same");
+            (app.config.bar.left.join(" "), app.config.bar.right.join(" "), app.config.dock.workspaces)
+        };
+        let is = |l: &str, r: &str, on| (l.to_string(), r.to_string(), on);
+        assert_eq!(step(&mut app, Do::Place("workspaces", Some(Side::Right))), is("apps", "machine workspaces", true));
+        assert_eq!(step(&mut app, Do::Place("apps", None)), is("", "machine workspaces", true));
+        assert_eq!(step(&mut app, Do::Place("workspaces", None)), is("", "machine", false));
+        assert_eq!(step(&mut app, Do::Place("apps", Some(Side::Left))), is("apps", "machine", false));
     }
 
     #[test]

@@ -133,7 +133,7 @@ impl App {
     pub fn spare_tiles(&self) -> Vec<WidgetId> {
         let own = widget::PILL_ONLY.iter().chain(widget::ALL.iter()).map(|i| i.id);
         own.chain(self.widgets.plugins.iter().map(|p| p.id))
-            .filter(|id| !matches!(*id, "wallpaper" | "apps") && self.tile_page(id).is_none())
+            .filter(|id| !matches!(*id, "wallpaper" | "apps" | "workspaces") && self.tile_page(id).is_none())
             .collect()
     }
 

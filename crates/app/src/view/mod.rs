@@ -31,8 +31,8 @@ use pilune_core::msg::Action;
 use pilune_ui::Ink;
 use pilune_ui::node::{Key, Kind, Len, Motion, Node, icon, pic, row, text};
 
-pub(crate) use bar::{bar_wheel, dock_height};
-pub use bar::{ARROW, BELL, Cluster, DOCK_H, apps_limit, bar, cluster, dock_pointer, lyric_room, movable, notch_bar, tray_key};
+pub(crate) use bar::{bar_wheel, boxed, dock_height};
+pub use bar::{ARROW, BELL, Cluster, DOCK_H, apps_limit, bar, cluster, dock_pointer, lyric_room, main_cluster, movable, notch_bar, tray_key};
 pub use cards::{card, menu, quotas};
 pub use control::control;
 pub use panel::{PANEL_RAD, PANEL_W, panel};

@@ -220,6 +220,78 @@ fn picture_of_the_sliders() {
 }
 
 #[test]
+fn the_widget_looks_like_the_old_switch_and_can_stand_beside_the_apps() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let frames = |app: &App| pilune::frames::bar(&Cx::new(app, 0, &ink), 1920.0);
+    app.config.bar.left = vec!["apps".into()];
+    app.config.bar.right = vec!["machine".into()];
+    let old = frames(&app);
+    app.config.bar.left = vec!["workspaces".into()];
+    let new = frames(&app);
+    assert_eq!(old.0.len(), new.0.len());
+    for (a, b) in old.0.iter().zip(&new.0) {
+        assert_eq!((a.rect, a.radius, &a.fill), (b.rect, b.radius, &b.fill));
+    }
+    let start = |app: &App, c| found(&view::cluster(&Cx::new(app, 0, &ink), c)).contains(&Action::StartButton);
+    assert!(start(&app, Cluster::Workspaces), "alone it has Start");
+
+    // Both at once: Start and the icons stay with the apps, in either order.
+    for left in [["workspaces", "apps"], ["apps", "workspaces"]] {
+        app.config.bar.left = left.map(String::from).into();
+        let places = frames(&app).1;
+        let at = |c| places.iter().find(|p| p.0 == c).unwrap_or_else(|| panic!("{c:?}: {places:?}")).1;
+        assert_eq!(at(Cluster::Workspaces).x < at(Cluster::Apps).x, left[0] == "workspaces");
+        assert!(start(&app, Cluster::Apps) && !start(&app, Cluster::Workspaces));
+        assert!(found(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Apps)).iter().any(|a| matches!(a, Action::AppClick(_))));
+    }
+
+    // GlazeWM closed: alone it falls back to the apps, beside them it goes away.
+    app.workspaces = None;
+    assert!(!frames(&app).1.iter().any(|p| p.0 == Cluster::Workspaces));
+    app.config.bar.left = vec!["workspaces".into()];
+    assert!(found(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Workspaces)).iter().any(|a| matches!(a, Action::AppClick(_))));
+}
+
+#[test]
+fn the_gallery_has_the_workspaces_and_installed_plugins() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.left = vec!["workspaces".into()];
+    app.config.bar.right = vec!["machine".into()];
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    app.on(2, Msg::Do(0, Action::Settings(Do::Arrange(true))));
+    app.widgets.plugins.push(pilune_core::widget::Plugin {
+        id: "my-plugin",
+        name: "My plugin".into(),
+        about: String::new(),
+        group: String::new(),
+        icon: None,
+        bundled: false,
+        hosts: vec![],
+        command: String::new(),
+        steps: vec![],
+        fields: vec![],
+        login: None,
+        help: String::new(),
+        key_page: None,
+        state: pilune_core::widget::PluginState::Off,
+        face: Default::default(),
+    });
+    let page = |app: &App| view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+    assert!(has(&page(&app), Key::at("order", "workspaces")) && has(&page(&app), Key::at("order", "machine")));
+    let places = |app: &App, id| found(&page(app)).iter().any(|a| matches!(a, Action::Settings(Do::Place(x, _) | Do::Plugin(Some(x))) if *x == id));
+    assert!(places(&app, "my-plugin"));
+    app.on(3, Msg::Do(0, Action::Settings(Do::Group(Some(pilune_core::widget::Group::Work)))));
+    assert!(places(&app, "workspaces") && places(&app, "apps"));
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    app.settings.as_mut().unwrap().window = Some((1000.0, 760.0));
+    let n = page(&app);
+    let l = layout(&ink, &n, 1000.0, 760.0);
+    save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join("widgets.png")).unwrap();
+}
+
+#[test]
 fn the_bell_counts_and_its_card_marks_all_read() {
     let ink = Ink::new().unwrap();
     let mut app = app(&ink);

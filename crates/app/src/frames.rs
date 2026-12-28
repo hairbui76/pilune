@@ -166,7 +166,7 @@ pub fn desktop_spaces() -> [Key; 3] {
 }
 
 pub fn dock_clip(clusters: &[(Cluster, RectF)]) -> Option<(Key, RectF)> {
-    clusters.iter().find(|(c, _)| *c == Cluster::Apps)
+    clusters.iter().find(|(c, _)| *c == Cluster::Apps).or_else(|| clusters.iter().find(|(c, _)| *c == Cluster::Workspaces))
         .map(|(_, rect)| (Key::of("dock"), *rect))
 }
 
@@ -288,7 +288,7 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         let mut content = view::cluster(cx, c);
         let (fill, radius) = lift(&mut content);
         // Icon phóng to thò ra ngoài cụm, nên hàng icon có khung riêng nằm trên nền của cụm.
-        let dock = (c == Cluster::Apps).then(|| {
+        let dock = (c == view::main_cluster(cx)).then(|| {
             let icons = std::mem::replace(&mut content, view::movable(row([]), c.id()));
             let h = view::dock_height(cx);
             let y = if cx.below() { rect.y + rect.h - h } else { rect.y };
@@ -296,7 +296,7 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
             let follow = |x: Option<f32>| Action::Dock(x.map(|x| x as i32));
             let icons = icons.h(Len::Px(rect.h));
             // Workspaces do not grow under the pointer.
-            let icons = if cx.app.bar_workspaces().is_some() { icons } else { icons.follow(follow) };
+            let icons = if view::boxed(cx).is_some() { icons } else { icons.follow(follow) };
             frame(Key::of("dock"), rect, icons)
         });
         let away = carried.is_some_and(|s| s.away && s.id == c.id());
