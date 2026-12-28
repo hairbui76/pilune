@@ -9,7 +9,7 @@ use pilune_core::config::{
 use pilune_core::data::{GlassBlock, Rect, Tool, WallTab, WallsState, WorkspaceRest};
 use pilune_core::look::{self, CATALOG_FILTERS, CATALOG_PREFIX, CUSTOM_PREFIX, Corners, Material, PRESETS, WALLPAPER_ID};
 use pilune_core::msg::{Action, Sys};
-use pilune_core::settings::{self, Do, LEFT_END, RIGHT_END, Settings, Side, Slot, Tab, ThemeColorSlot};
+use pilune_core::settings::{self, Do, Settings, Side, Zone, zone_mark, Slot, Tab, ThemeColorSlot};
 use pilune_core::update::Update;
 use pilune_core::widget::time::city_now;
 use pilune_core::widget::{ALL, Group, Plugin, PluginState, WidgetId, find, zones};
@@ -1274,14 +1274,28 @@ const GAP: f32 = 10.0;
 fn model(cx: &Cx, s: &Settings) -> N {
     const PILL: f32 = 58.0;
     const STATUS: f32 = 74.0;
-    let (left, right) = cx.app.bar_order();
-    let walls = left.contains(&"wallpaper");
-    let left: Vec<WidgetId> = left.into_iter().filter(|id| *id != "wallpaper").collect();
+    let mut zones = cx.app.bar_order();
+    let walls = zones.iter().flatten().any(|id| *id == "wallpaper");
+    zones.iter_mut().for_each(|z| z.retain(|id| *id != "wallpaper"));
+    // While something is dragged, every empty place shows where it can go.
+    const SLOT: f32 = 34.0;
+    let status_in_corner = cx.app.side_of(settings::STATUS_ID).is_none();
+    let slot = |zone: Zone| cx.app.sorting.is_some() && zones[zone as usize].is_empty() && (zone != Zone::RightEdge || status_in_corner);
     // Đang kéo ra ngoài thì vẫn tính chỗ của nó, để các ô khác không phình ra.
     let out = usize::from(cx.app.sorting.as_ref().is_some_and(|x| x.away));
-    let count = (left.len() + right.len() + out + usize::from(walls)).max(1) as f32;
-    let cell = ((full_w() - 20.0 - PILL - STATUS) / count).clamp(30.0, 84.0);
-    let missing = missing(cx, &left, &right);
+    // The pill stands in the middle as on the bar, so each half has its own room.
+    let inner = full_w() - 16.0;
+    let half = (inner - PILL) * 0.5;
+    let load = |a: Zone, b: Zone| {
+        let slots = [a, b].into_iter().filter(|z| slot(*z)).count() as f32 * SLOT;
+        ((zones[a as usize].len() + zones[b as usize].len() + out) as f32, slots)
+    };
+    let ((n_left, slots_left), (n_right, slots_right)) = (load(Zone::LeftEdge, Zone::Left), load(Zone::Right, Zone::RightEdge));
+    let n_left = n_left + f32::from(u8::from(walls));
+    let fit = ((half - slots_left) / n_left.max(1.0)).min((half - STATUS - slots_right) / n_right.max(1.0));
+    let centered = fit >= 32.0;
+    let cell = if centered { fit } else { (inner - PILL - STATUS - slots_left - slots_right) / (n_left + n_right).max(1.0) }.clamp(32.0, 84.0);
+    let missing = missing(cx, &zones);
 
     let chip = |id: WidgetId| {
         let name = cx.app.cluster_name(id).to_string();
@@ -1312,8 +1326,7 @@ fn model(cx: &Cx, s: &Settings) -> N {
     let label = s.wheel_preview.filter(|_| cx.app.config.bar.wheel)
         .map_or_else(|| "Pill".to_string(), |v| format!("{v}%"));
     let pill = row([text(label, 12.0, 600).color(MUTED)]).size(PILL - 8.0, 30.0).center().radius(15.0).bg(BLACK.alpha(0.55)).hover(CHIP_HOVER)
-        .button(Tab::Pill.name(), act(Do::Open(Tab::Pill))).tip(Tab::Pill.name());
-    let status_in_corner = cx.app.side_of(settings::STATUS_ID).is_none();
+        .button(Tab::Pill.name(), act(Do::Open(Tab::Pill))).tip(Tab::Pill.name()).key(Key::of("order-pill"), Motion::Slide);
     let time = format!("{:02}:{:02}", cx.app.clock.hour, cx.app.clock.minute);
     let corner_slot = if status_in_corner {
         let on = s.picked == Some(settings::STATUS_ID);
@@ -1335,20 +1348,37 @@ fn model(cx: &Cx, s: &Settings) -> N {
             .center()
             .radius(12.0)
             .bg(WHITE.alpha(0.04))
-            .sort(RIGHT_END, None)
+            .sort(zone_mark(Zone::RightEdge), None)
+    };
+    // The same four places as on the bar itself.
+    let place = |zone: Zone| {
+        let mut n: Vec<N> = zones[zone as usize].iter().map(|&id| drag(id)).collect();
+        if slot(zone) {
+            let ring = shape(Shape::Edge { width: 1.5, value: 1.0, color: cx.theme().accent.alpha(0.8) }, Len::Fill(1.0), Len::Fill(1.0)).radius(12.0);
+            let box_ = stack([ring]).size(SLOT - 6.0, 54.0).radius(12.0).bg(BLACK.alpha(0.25)).sort(zone_mark(zone), None).tip(settings::zone_name(zone));
+            n.push(row([box_]).size(SLOT, 54.0).center());
+        }
+        n
     };
     let mut kids: Vec<N> = vec![];
     kids.extend(walls.then(|| chip("wallpaper")));
+    kids.extend(place(Zone::LeftEdge));
     kids.push(blank(Len::Fill(1.0), 1.0));
-    if left.is_empty() {
-        kids.push(row([text(t!("Kéo vào đây", "Drop here"), 12.0, 500).color(MUTED)]).size(92.0, 54.0).center().sort(LEFT_END, None));
+    kids.extend(place(Zone::Left));
+    if centered {
+        kids = vec![row(kids).w(Len::Px(half)).align(Align::Center)];
     }
-    kids.extend(left.iter().map(|&id| drag(id)));
     kids.push(row([pill]).size(PILL, 54.0).center());
-    kids.extend(right.iter().map(|&id| drag(id)));
+    let left_half = kids.len();
+    kids.extend(place(Zone::Right));
     kids.push(blank(Len::Fill(1.0), 1.0));
+    kids.extend(place(Zone::RightEdge));
     kids.push(corner_slot);
-    let strip = row(kids).gap(0.0).align(Align::Center).size(full_w(), 74.0).pad(10.0, 0.0, 6.0, 0.0).radius(18.0).bg(TILE);
+    if centered {
+        let right = kids.split_off(left_half);
+        kids.push(row(right).w(Len::Px(half)).align(Align::Center));
+    }
+    let strip = row(kids).gap(0.0).align(Align::Center).size(full_w(), 74.0).pad(8.0, 0.0, 8.0, 0.0).radius(18.0).bg(TILE);
     let strip = if cx.app.config.bar.wheel {
         strip.wheel(|n| act(Do::PreviewWheel(n)))
     } else { strip };
@@ -1356,10 +1386,10 @@ fn model(cx: &Cx, s: &Settings) -> N {
 }
 
 /// Các cụm có trong hàng mà thanh không hiện, kèm lý do.
-fn missing(cx: &Cx, left: &[WidgetId], right: &[WidgetId]) -> Vec<(WidgetId, &'static str)> {
+fn missing(cx: &Cx, zones: &[Vec<WidgetId>; 4]) -> Vec<(WidgetId, &'static str)> {
     let shown = super::bar(cx, cx.screen_w(), pilune_ui::layout(cx.ink, &super::pill(cx), cx.screen_w(), 100.0).rect.w);
-    left.iter()
-        .chain(right)
+    zones.iter()
+        .flatten()
         .map(|&id| (id, Cluster::of(id)))
         .filter(|(_, c)| !shown.iter().any(|x| x.0 == *c))
         .map(|(id, c)| (id, if c.shows(cx) { t!("đang ẩn vì thanh hết chỗ", "hidden because the bar is full") } else { t!("chưa có gì để hiện", "nothing to show yet") }))
@@ -1369,32 +1399,21 @@ fn missing(cx: &Cx, left: &[WidgetId], right: &[WidgetId]) -> Vec<(WidgetId, &'s
 /// Dòng dưới mô hình: việc làm được với cụm đang chọn, cụm nào đang ẩn, hoặc cách dùng.
 fn about_picked(cx: &Cx, s: &Settings, missing: &[(WidgetId, &'static str)]) -> N {
     let base = |kids: Vec<N>| row(kids).gap(8.0).align(Align::Center).h(Len::Px(52.0)).pad(4.0, 0.0, 0.0, 0.0).w(Len::Px(full_w()));
-    let picked_side = s.picked.and_then(|id| {
-        if id == settings::STATUS_ID {
-            Some((id, cx.app.side_of(id)))
-        } else {
-            cx.app.side_of(id).map(|side| (id, Some(side)))
-        }
-    });
-    let Some((id, side)) = picked_side else {
+    let picked_side = s.picked.and_then(|id| cx.app.zone_of(id).map(|zone| (id, zone)));
+    let Some((id, zone)) = picked_side else {
         let full: Vec<&str> =
             missing.iter().filter(|m| Cluster::of(m.0).shows(cx)).map(|m| cx.app.cluster_name(m.0)).collect();
         let who = if full.len() > 2 { tf!("{} cụm mờ ở trên", "{} dimmed clusters above", full.len()) } else { full.join(t!(" và ", " and ")) };
         return base(vec![if full.is_empty() {
-            ellipsis(t!("Kéo để đổi chỗ, kéo ra ngoài để bỏ. Kéo ngay trên thanh thật cũng được.", "Drag to move, drag out to remove. You can also drag on the bar."), 13.0, 500).color(MUTED)
+            ellipsis(t!("Kéo tới mép, cạnh pill hoặc cạnh cụm trạng thái. Kéo ra ngoài để bỏ. Kéo trên thanh thật cũng được.", "Drag to an edge, the pill or the status icons. Drag out to remove. Works on the bar too."), 13.0, 500).color(MUTED)
         } else {
             ellipsis(tf!("Thanh hết chỗ nên đang ẩn {who}. Bỏ bớt, hoặc kéo lại gần pill.", "Bar full. Remove some items or move {who} closer to the pill."), 13.0, 500).color(WARN)
         }]);
     };
     let why = missing.iter().find(|m| m.0 == id).map(|m| m.1);
-    let place = match side {
-        Some(Side::Left) => t!("bên trái pill", "left of pill"),
-        Some(Side::Right) => t!("bên phải pill", "right of pill"),
-        None => t!("góc phải mặc định", "default right corner"),
-    };
     let mut kids = vec![col([
         ellipsis(cx.app.cluster_name(id), 14.0, 600),
-        ellipsis(why.unwrap_or(place), 13.0, 500).color(if why.is_some() { WARN } else { MUTED }),
+        ellipsis(why.unwrap_or(settings::zone_name(zone)), 13.0, 500).color(if why.is_some() { WARN } else { MUTED }),
     ])
     .grow()];
     let parts = cx.app.bar_parts(id);
@@ -1413,28 +1432,11 @@ fn about_picked(cx: &Cx, s: &Settings, missing: &[(WidgetId, &'static str)]) -> 
         });
         row(chips.collect::<Vec<_>>()).gap(2.0).pad(2.0, 0.0, 2.0, 0.0).h(Len::Px(32.0)).align(Align::Center).radius(11.0).bg(WHITE.alpha(0.07))
     }));
-    if id == settings::STATUS_ID {
-        match side {
-            Some(Side::Left) => {
-                kids.push(button(t!("Sang bên phải", "Move right"), act(Do::Place(id, Some(Side::Right)))));
-                kids.push(button(t!("Về góc phải", "Back to right corner"), act(Do::Place(id, None))));
-            }
-            Some(Side::Right) => {
-                kids.push(button(t!("Sang bên trái", "Move left"), act(Do::Place(id, Some(Side::Left)))));
-                kids.push(button(t!("Về góc phải", "Back to right corner"), act(Do::Place(id, None))));
-            }
-            None => {
-                kids.push(button(t!("Sang bên trái", "Move left"), act(Do::Place(id, Some(Side::Left)))));
-                kids.push(button(t!("Sang bên phải", "Move right"), act(Do::Place(id, Some(Side::Right)))));
-            }
-        }
-    } else {
-        if id != "wallpaper"
-            && let Some(side) = side
-        {
-            let (name, to) = if side == Side::Left { (t!("Sang bên phải", "Move right"), Side::Right) } else { (t!("Sang bên trái", "Move left"), Side::Left) };
-            kids.push(button(name, act(Do::Place(id, Some(to)))));
-        }
+    if id != "wallpaper" {
+        let to = Zone::ALL.map(|z| (settings::zone_name(z), z == zone, act(Do::Zone(id, z))));
+        kids.push(segments(cx, t!("Chỗ trên thanh", "Place on the bar"), &to));
+    }
+    if id != settings::STATUS_ID {
         kids.push(button(t!("Bỏ khỏi thanh", "Remove from bar"), act(Do::Place(id, None))));
     }
     base(kids)
@@ -1592,16 +1594,8 @@ fn tile(cx: &Cx, side: Side, id: WidgetId, name: &str, about: &str) -> N {
 /// Bên còn nhiều chỗ trống hơn, để tiện ích mới thêm không bị ẩn ngay. Phải đo cả thanh nên mỗi trang chỉ hỏi một lần.
 fn roomier(cx: &Cx) -> Side {
     let w = cx.screen_w();
-    let status_in_corner = cx.app.side_of(settings::STATUS_ID).is_none();
-    let shown = super::bar(cx, w, pilune_ui::layout(cx.ink, &super::pill(cx), w, 100.0).rect.w);
-    let inner = || shown.iter().filter(|x| x.0 != Cluster::Walls && (!status_in_corner || x.0 != Cluster::Status));
-    let left = inner().map(|x| x.1.x).fold(w * 0.5, f32::min);
-    let end = if status_in_corner {
-        shown.iter().find(|x| x.0 == Cluster::Status).map_or(w, |x| x.1.x)
-    } else {
-        w
-    };
-    let right = end - inner().map(|x| x.1.x + x.1.w).fold(w * 0.5, f32::max);
+    let pill = pilune_ui::layout(cx.ink, &super::pill(cx), w, 100.0).rect.w;
+    let (left, right) = super::free_sides(cx, &super::bar(cx, w, pill), w, pill * 0.5 + 14.0);
     if left > right { Side::Left } else { Side::Right }
 }
 

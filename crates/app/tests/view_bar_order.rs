@@ -112,7 +112,7 @@ impl Bench {
 
     fn order(&self) -> String {
         let b = &self.app.config.bar;
-        format!("{} | {}", b.left.join(" "), b.right.join(" "))
+        format!("{} | {}", [&b.left_edge[..], &b.left].concat().join(" "), [&b.right[..], &b.right_edge].concat().join(" "))
     }
 }
 
@@ -175,6 +175,37 @@ fn the_workspace_widget_moves_like_any_other() {
     let mut b = Bench::new(&["workspaces"], &["machine"]);
     b.drag("machine", "workspaces", false);
     assert_eq!(b.order(), "machine workspaces | ");
+}
+
+#[test]
+fn a_widget_drops_into_each_of_the_four_places() {
+    let zones = |b: &Bench| b.app.config.bar.zones().map(|z| z.join(" ")).join("|");
+    for bar in [false, true] {
+        for (mark, want) in [
+            (pilune_core::settings::LEFT_END, "workspaces|machine||"),
+            (pilune_core::settings::RIGHT_END, "workspaces||machine|"),
+            (pilune_core::settings::RIGHT_EDGE, "workspaces|||machine"),
+        ] {
+            let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, windows: w.into() };
+            let mut b = Bench::on(bar, &[], &[]);
+            b.app.config.bar.left_edge = vec!["workspaces".into(), "machine".into()];
+            b.app.config.dock.workspaces = true;
+            b.app.workspaces = Some(vec![ws("1", true, &[1]), ws("2", false, &[2])]);
+            b.draw();
+            let from = b.cell("machine");
+            let (mut x, y) = (from.x + from.w * 0.5, from.y + from.h * 0.5);
+            b.send(WM_LBUTTONDOWN, x, y);
+            for _ in 0..600 {
+                x += 4.0;
+                b.send(WM_MOUSEMOVE, x, y);
+                if zones(&b) == want {
+                    break;
+                }
+            }
+            b.send(WM_LBUTTONUP, x, y);
+            assert_eq!(zones(&b), want, "bar {bar}, mark {mark}");
+        }
+    }
 }
 
 #[test]
