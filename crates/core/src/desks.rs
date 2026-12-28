@@ -458,10 +458,7 @@ impl Desks {
     pub fn tile(&mut self, now: Ms, id: WindowId, what: Tile) -> Then {
         match what {
             Tile::Next | Tile::Previous => return self.step(now, what == Tile::Previous),
-            Tile::Renumber => {
-                self.renumber();
-                return Then::default();
-            }
+            Tile::Renumber => return self.renumber(now),
             _ if self.rules.is_none() => return Then::default(),
             _ => {}
         }
@@ -499,23 +496,44 @@ impl Desks {
         then
     }
 
-    /// Every window stays where it is, only the numbers change.
-    fn renumber(&mut self) {
-        let (mut order, free): (Vec<usize>, Vec<usize>) =
-            (0..COUNT).partition(|&n| self.shown_on(n).is_some() || self.windows.iter().any(|w| w.desk == n));
-        order.extend(free);
+    /// Number the workspaces from 1 without a gap, those of the first display first. Windows and tiles stay as they are.
+    /// An empty workspace on screen gives way to the next one, or else to the one before.
+    fn renumber(&mut self, now: Ms) -> Then {
+        let mut then = Then::default();
+        let full: Vec<usize> = (0..COUNT).filter(|&n| self.windows.iter().any(|w| w.desk == n)).collect();
+        for display in 0..self.displays.len() {
+            let shown = self.displays[display].shown;
+            let here = |n: &usize| self.home(*n) == display;
+            let next = full.iter().copied().filter(here).find(|&n| n > shown);
+            let Some(next) = next.or_else(|| full.iter().copied().filter(here).rfind(|&n| n < shown)).filter(|_| !full.contains(&shown)) else {
+                continue;
+            };
+            if display == self.front {
+                let recent = self.recent;
+                then = self.focus(now, next);
+                self.recent = recent.filter(|&n| n != next);
+            } else {
+                self.displays[display].shown = next;
+            }
+        }
+        let used = |n: usize| self.shown_on(n).is_some() || full.contains(&n);
+        let mut order: Vec<usize> = (0..COUNT).filter(|&n| used(n)).collect();
+        order.sort_by_key(|&n| self.home(n));
+        let recent = self.recent.filter(|n| order.contains(n));
+        order.extend((0..COUNT).filter(|&n| !used(n)));
         let mut to = [0; COUNT];
         for (new, &old) in order.iter().enumerate() {
             to[old] = new;
         }
         self.windows.iter_mut().for_each(|w| w.desk = to[w.desk]);
         self.displays.iter_mut().for_each(|d| d.shown = to[d.shown]);
-        self.recent = self.recent.map(|n| to[n]);
+        self.recent = recent.map(|n| to[n]);
         let (mut trees, mut homes) = (std::mem::take(&mut self.trees), std::mem::take(&mut self.homes));
         for (old, new) in to.into_iter().enumerate() {
             self.trees[new] = std::mem::take(&mut trees[old]);
             self.homes[new] = homes[old].take();
         }
+        then
     }
 
     /// The same key again goes back.
@@ -1265,10 +1283,28 @@ mod tests {
         places.sort_by_key(|p| p.0);
         now.sort_by_key(|p| p.0);
         assert_eq!((now, hidden_now, d.front()), (places, hidden, front));
-        assert_eq!([1, 2, 3, 4].map(|n| windows(&d, n)), [vec![4], vec![1], vec![2, 3], vec![]]);
-        assert_eq!(shown(&d), ["1", "3"]);
+        assert_eq!([1, 2, 3, 4].map(|n| windows(&d, n)), [vec![1], vec![2, 3], vec![4], vec![]], "display by display");
+        assert_eq!(shown(&d), ["2", "3"]);
         d.back(5_000);
-        assert_eq!(shown(&d), ["1", "2"], "the workspace before is still the same one");
+        assert_eq!(shown(&d), ["1", "3"], "the workspace before is still the same one");
+    }
+
+    #[test]
+    fn renumbering_leaves_an_empty_workspace_for_the_one_that_takes_its_number() {
+        let mut d = desks(&["a"], &[at(1, 0), at(2, 0), at(3, 0)]);
+        d.send(0, 2, 2);
+        d.send(0, 3, 4);
+        d.focus(0, 1);
+        assert_eq!(d.tile(0, 0, Tile::Renumber).front, Some(2), "3 becomes the new 2");
+        assert_eq!((shown(&d), windows(&d, 1), windows(&d, 2), windows(&d, 3)), (vec!["2".to_owned()], vec![1], vec![2], vec![3]));
+        d.focus(0, 8);
+        assert_eq!(d.tile(0, 0, Tile::Renumber).front, Some(3), "at the end the one before");
+        assert_eq!(shown(&d), ["3"]);
+        assert_eq!(d.tile(0, 0, Tile::Renumber), Then::default());
+        let mut empty = desks(&["a"], &[]);
+        empty.focus(0, 4);
+        empty.tile(0, 0, Tile::Renumber);
+        assert_eq!(shown(&empty), ["1"]);
     }
 
     #[test]
