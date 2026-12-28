@@ -466,7 +466,7 @@ pub fn switch(pic: &dyn Fn(&str) -> Pic) -> App {
     if let Some(w) = app.apps.iter_mut().find(|a| a.id == "ytm").and_then(|a| a.windows.first_mut()) {
         w.minimized = true;
     }
-    app.switch = Some(Switch { hover: None, show_at: 0, monitor: 0, windows: vec![21, 41, 11, 31, 51], picked: 1, filter: String::new() });
+    app.switch = Some(Switch { hover: None, show_at: 0, monitor: 0, windows: vec![21, 41, 11, 31, 51], picked: 1, filter: String::new(), desktop: true });
     app
 }
 

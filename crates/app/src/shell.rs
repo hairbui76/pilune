@@ -4601,7 +4601,8 @@ fn rate_follows_device() {
 fn unplug_cancels_switch() {
     let mut app = App::new(Config::default(), Default::default());
     app.switch = Some(pilune_core::switch::Switch {
-        monitor: 1, hover: None, show_at: 0, windows: vec![1, 2], picked: 1, filter: String::new(),
+        monitor: 1, hover: None, show_at: 0, windows: vec![1, 2], picked: 1, desktop: true,
+        filter: String::new(),
     });
     screens_changed(&mut app, &[Some(0), None], &mut Vec::new(), 100);
     assert!(app.switch.is_none());

@@ -837,6 +837,14 @@ fn workspaces(cx: &Cx, s: &Settings) -> Vec<N> {
                 source("GlazeWM", WorkspaceSource::Glazewm, "glazewm"),
             ]),
         ));
+        rows.push(toggle(
+            cx,
+            t!("Alt+Tab riêng từng workspace", "Alt+Tab within the workspace"),
+            t!("Chỉ liệt kê cửa sổ của workspace đang dùng", "Lists only the windows of the workspace in use"),
+            cx.app.config.start.alt_tab_this_workspace,
+            "start",
+            "alt_tab_this_workspace",
+        ));
         if d.workspace_source != WorkspaceSource::Glazewm {
             let keys = |name, value, key: &str| (name, d.workspace_keys == value, put("dock", "workspace_keys", Value::Text(key.into())));
             rows.push(setting(

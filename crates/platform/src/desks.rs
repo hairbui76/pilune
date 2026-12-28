@@ -742,6 +742,15 @@ impl State {
         self.faces.get(&id).copied().unwrap_or(hwnd(id))
     }
 
+    /// The workspaces with the windows other parts of Pilune know.
+    fn list(&self) -> Vec<Workspace> {
+        let mut all = self.desks.list();
+        for id in all.iter_mut().flat_map(|w| &mut w.windows) {
+            *id = self.face(*id).0 as WindowId;
+        }
+        all
+    }
+
     /// Bring every tile to its place, also in workspaces that are hidden, so a switch shows them in place.
     fn place(&mut self) {
         if self.paused.is_some() {
@@ -942,7 +951,7 @@ impl State {
             }
         }
         self.paint();
-        self.tell(Ok(self.desks.list()));
+        self.tell(Ok(self.list()));
     }
 
     /// The keyboard goes to the workspace on screen.
@@ -1049,7 +1058,7 @@ impl State {
                 self.lift_floating();
             }
             self.paint();
-            return self.tell(Ok(self.desks.list()));
+            return self.tell(Ok(self.list()));
         }
         // It took the keyboard for the switch before the last one.
         if self.quick.get(&main).is_some_and(|at| at.elapsed() < QUICK) {

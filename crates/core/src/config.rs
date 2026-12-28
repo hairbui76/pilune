@@ -1271,6 +1271,8 @@ pub struct StartConfig {
     pub win_key: bool,
     pub alt_tab: bool,
     pub alt_tab_this_screen: bool,
+    /// Only the windows of the workspace in use.
+    pub alt_tab_this_workspace: bool,
     pub alt_tab_delay: u64,
     /// Địa chỉ tìm trên web, `{}` là từ khoá.
     pub web_search: String,
@@ -1319,6 +1321,7 @@ impl Default for StartConfig {
             win_key: true,
             alt_tab: true,
             alt_tab_this_screen: false,
+            alt_tab_this_workspace: false,
             alt_tab_delay: 0,
             search_engines: vec![],
             web_search: "https://www.google.com/search?q={}".into(),
@@ -1792,6 +1795,8 @@ win_key = true
 alt_tab = true
 # List only windows on the screen the pointer is on when Alt+Tab starts.
 alt_tab_this_screen = false
+# Alt+Tab shows only the windows of the workspace in use.
+alt_tab_this_workspace = false
 # Delay before the Alt+Tab panel shows, in milliseconds.
 alt_tab_delay = 0
 # Each line is a prefix, a name and an HTTPS address with {}.

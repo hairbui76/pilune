@@ -1,7 +1,7 @@
 //! Alt+Tab.
 
 use crate::app::App;
-use crate::data::{MonitorId, WindowId};
+use crate::data::{AppWindow, MonitorId, WindowId};
 use crate::msg::{Effect, Hot};
 use crate::search::bare;
 
@@ -15,11 +15,13 @@ pub struct Switch {
     pub picked: usize,
     pub hover: Option<WindowId>,
     pub filter: String,
+    /// Offer the desktop next to a single window.
+    pub desktop: bool,
 }
 
 impl Switch {
     pub fn has_desktop(&self) -> bool {
-        self.filter.is_empty() && self.windows.len() == 1
+        self.desktop && self.filter.is_empty() && self.windows.len() == 1
     }
 
     fn count(&self) -> usize {
@@ -28,6 +30,17 @@ impl Switch {
 }
 
 impl App {
+    /// Alt+Tab stays in the workspace being worked on.
+    fn switch_stays(&self) -> bool {
+        self.config.start.alt_tab_this_workspace && self.workspaces.is_some()
+    }
+
+    /// The user wants to see this window in Alt+Tab. One that is in no workspace is on screen in all of them.
+    fn switch_shows(&self, monitor: MonitorId, w: &AppWindow) -> bool {
+        let away = || self.workspaces.iter().flatten().any(|d| !d.focused && d.windows.contains(&w.id));
+        (!self.config.start.alt_tab_this_screen || w.monitor == monitor) && !(self.switch_stays() && away())
+    }
+
     /// Mọi cửa sổ khớp bộ lọc, dùng gần nhất đứng trước.
     fn switch_windows(&self, monitor: MonitorId, filter: &str) -> Vec<WindowId> {
         let filter = bare(filter);
@@ -35,7 +48,7 @@ impl App {
             .apps
             .iter()
             .flat_map(|a| a.windows.iter().map(move |w| (a, w)))
-            .filter(|(_, w)| !self.config.start.alt_tab_this_screen || w.monitor == monitor)
+            .filter(|(_, w)| self.switch_shows(monitor, w))
             .filter(|(a, w)| filter.is_empty() || bare(&w.title).contains(&filter) || bare(&a.name).contains(&filter))
             .map(|(_, w)| (w.used, w.id))
             .collect();
@@ -110,12 +123,14 @@ impl App {
         let using = self.apps.iter().flat_map(|a| &a.windows).any(|w| {
             w.id == windows[0] && (w.active || (had_panel && !w.minimized))
         });
-        let picked = if back && windows.len() > 1 { windows.len() - 1 } else { usize::from(using) };
+        // Without it a quick press in a workspace with one window would minimize that window.
+        let desktop = !self.switch_stays();
+        let picked = if back && windows.len() > 1 { windows.len() - 1 } else { usize::from(using && (desktop || windows.len() > 1)) };
         // Khi có game, cho cú bấm nhanh đi thẳng tới đích dù độ trễ thường đặt bằng 0.
         // Con trỏ có thể ở màn hình khác với cửa sổ đang nhận phím.
         let minimum = if self.fullscreen.contains(&true) { 100 } else { 0 };
         let show_at = self.now.saturating_add(self.config.start.alt_tab_delay.clamp(minimum, 2000));
-        self.switch = Some(Switch { hover: None, monitor, windows, picked, filter: String::new(), show_at });
+        self.switch = Some(Switch { hover: None, monitor, windows, picked, filter: String::new(), show_at, desktop });
     }
 
     pub fn visible_switch(&self) -> Option<&Switch> {
@@ -147,11 +162,11 @@ impl App {
     /// Danh sách cửa sổ vừa đổi trong lúc đang chọn: bỏ cửa sổ đã đóng, không xếp lại và không thêm cửa sổ mới,
     /// để các ô không nhảy chỗ dưới tay người dùng.
     pub(crate) fn switch_sync(&mut self) {
+        let Some(monitor) = self.switch.as_ref().map(|s| s.monitor) else { return };
+        let shown: Vec<WindowId> =
+            self.apps.iter().flat_map(|a| &a.windows).filter(|w| self.switch_shows(monitor, w)).map(|w| w.id).collect();
         let Some(s) = &mut self.switch else { return };
-        let monitor = s.monitor;
-        let alive = |id: &WindowId| self.apps.iter().any(|a| a.windows.iter().any(|w| {
-            w.id == *id && (!self.config.start.alt_tab_this_screen || w.monitor == monitor)
-        }));
+        let alive = |id: &WindowId| shown.contains(id);
         // Còn lại một cửa sổ thì mới có ô Màn hình nền: người dùng không chọn nó nên đừng nhảy sang.
         let on_desktop = s.picked >= s.windows.len();
         let gone_before = s.windows.iter().take(s.picked).filter(|id| !alive(id)).count();
@@ -234,6 +249,28 @@ mod tests {
         key(&mut app, NEXT);
         app.on(302, Msg::Event(Event::Wake));
         assert!(app.visible_switch().is_some());
+    }
+
+    #[test]
+    fn it_can_stay_in_the_workspace_in_use() {
+        let mut app = app();
+        app.config.start.alt_tab_this_workspace = true;
+        let desk = |name: &str, focused, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused, shown: focused, windows };
+        app.workspaces = Some(vec![desk("1", true, vec![1, 4]), desk("2", false, vec![3])]);
+        key(&mut app, NEXT);
+        assert_eq!(app.switch.as_ref().unwrap().windows, [1, 4, 2], "window 2 is in no workspace");
+        assert!(key(&mut app, Hot::Commit).contains(&Effect::Activate(4)));
+        // Alone in its workspace: nothing to go to, and it is not minimized.
+        app.workspaces = Some(vec![desk("1", true, vec![1]), desk("2", false, vec![2, 3, 4])]);
+        key(&mut app, NEXT);
+        assert_eq!(app.switch.as_ref().unwrap().picked, 0);
+        assert!(key(&mut app, Hot::Commit).contains(&Effect::Activate(1)));
+        app.workspaces = Some(vec![desk("1", false, vec![1, 2, 3, 4]), desk("3", true, vec![])]);
+        key(&mut app, NEXT);
+        assert_eq!(app.switch, None, "nothing to show in an empty workspace");
+        app.workspaces = None;
+        key(&mut app, NEXT);
+        assert_eq!(app.switch.as_ref().unwrap().windows, [1, 3, 4, 2]);
     }
 
     #[test]

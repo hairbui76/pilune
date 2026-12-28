@@ -52,7 +52,7 @@ fn original_literal_config_keys_remain_in_the_settings_view() {
         keys volume ctrl_shift_esc block_win_in_games win_a win_b win_n win_s win_v win_x
         pill hide_banners notice_icon hide_after ignored_apps reserve_space shape notice_seconds stay_for_music edge open_by download_notices
         permissions admin
-        start alt_tab_this_screen alt_tab alt_tab_delay pinned_only search_engines project_folders win_key terminal web_search
+        start alt_tab_this_screen alt_tab_this_workspace alt_tab alt_tab_delay pinned_only search_engines project_folders win_key terminal web_search
         t3code enabled
         task_manager history
         downloads use_hyperdownload folder
