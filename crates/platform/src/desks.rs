@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
+use crate::outline::{Around, Outline};
 use crate::screens::Screen;
 use crate::{apps, arrange, cloak, ignore, raise, screens};
 
@@ -79,6 +80,8 @@ pub struct Options {
     pub rules: Option<Rules>,
     /// Colors for the frame of the window in use and of the others. `None` leaves it to Windows.
     pub borders: [Option<Color>; 2],
+    /// How thick the frame of the window in use is, in pixels at 100%. Windows itself draws one pixel.
+    pub border_width: u16,
 }
 
 enum Cmd {
@@ -425,6 +428,7 @@ struct State {
     told: HashMap<WindowId, Told>,
     /// The frames that have a color now.
     painted: HashMap<WindowId, u32>,
+    outline: Outline,
     drag: Option<Drag>,
     paused: Option<Active>,
     /// The window being resized with the keys.
@@ -465,6 +469,7 @@ impl State {
             ignored: HashMap::new(),
             told: HashMap::new(),
             painted: HashMap::new(),
+            outline: Outline::default(),
             drag: None,
             paused: None,
             resizing: None,
@@ -833,6 +838,31 @@ impl State {
             let _ = border(hwnd(*id), *color);
         }
         self.painted = want;
+        self.outline();
+    }
+
+    /// Draw the thick frame around the window in use, as long as it is on screen and does not fill it.
+    fn outline(&mut self) {
+        let around = || {
+            let color = self.options.borders[0].filter(|_| self.active.is_some() && self.options.border_width > 1)?;
+            let id = root(foreground());
+            let h = self.face(id);
+            // SAFETY: Only reads.
+            let gone = unsafe { IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() };
+            if !self.desks.holds(id) || gone || cloak::is_hidden(h.0 as WindowId) || arrange::zoomed(h) {
+                return None;
+            }
+            let screen = &self.screens[self.display_of(h.0 as WindowId)?];
+            let (at, full) = (arrange::visible(h)?, screen.info.rect);
+            if at.w >= full.w && at.h >= full.h {
+                return None;
+            }
+            Some((Around { window: h, at, room: screen.work, scale: screen.info.scale }, color))
+        };
+        match around() {
+            Some((around, color)) => self.outline.show(around, color, self.options.border_width),
+            None => self.outline.hide(),
+        }
     }
 
     /// Floating windows stay in front of the tiles.
@@ -1000,6 +1030,7 @@ impl State {
     }
 
     fn show_all(&mut self) {
+        self.outline.hide();
         for (id, _) in self.painted.drain() {
             let _ = border(hwnd(id), DWMWA_COLOR_DEFAULT);
         }
@@ -1021,8 +1052,9 @@ impl State {
     }
 
     fn events(&mut self) {
-        let events = EVENTS.take();
-        if self.active.is_none() {
+        let mut events = EVENTS.take();
+        events.retain(|e| !self.outline.is_part(hwnd(e.1)));
+        if self.active.is_none() || events.is_empty() {
             return;
         }
         // Keys pressed in another window are meant for that one.
@@ -1057,6 +1089,8 @@ impl State {
                 _ => self.later(),
             }
         }
+        // At once, so the frame sticks to a window that is dragged or closed.
+        self.outline();
     }
 
     /// Another window came to the front.
@@ -1204,7 +1238,7 @@ mod tests {
     }
 
     /// Windows with a frame on a thread of their own, as other apps have. Nobody sees them and clicks go through.
-    /// GlazeWM leaves them alone too: with this title and class its sample configuration takes them for a floating video.
+    /// GlazeWM and the Pilune in use leave them alone: with this title and class they are taken for a floating video.
     fn frames(count: i32) -> (Vec<WindowId>, u32, JoinHandle<()>) {
         use windows::Win32::UI::WindowsAndMessaging::{
             DefWindowProcW, GetClientRect, LWA_ALPHA, MINMAXINFO, RegisterClassW, SetLayeredWindowAttributes, WM_GETMINMAXINFO, WNDCLASSW,
@@ -1225,13 +1259,13 @@ mod tests {
         let ui = thread::spawn(move || {
             // SAFETY: Windows of this thread, gone when it ends.
             unsafe {
-                let class = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("Pilune.Test.Chrome_WidgetWin_1"), ..Default::default() };
+                let class = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("Chrome_WidgetWin_1.Pilune.Test"), ..Default::default() };
                 RegisterClassW(&class);
                 let all: Vec<WindowId> = (0..count)
                     .map(|i| {
                         let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT;
                         let at = 150 + 40 * i;
-                        let h = CreateWindowExW(ex, w!("Pilune.Test.Chrome_WidgetWin_1"), w!("Picture in picture"), WS_OVERLAPPEDWINDOW, at, at, 500, 400, None, None, None, None).unwrap();
+                        let h = CreateWindowExW(ex, w!("Chrome_WidgetWin_1.Pilune.Test"), w!("Picture in picture"), WS_OVERLAPPEDWINDOW, at, at, 500, 400, None, None, None, None).unwrap();
                         SetLayeredWindowAttributes(h, Default::default(), 0, LWA_ALPHA).unwrap();
                         let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
                         h.0 as WindowId
@@ -1332,6 +1366,14 @@ mod tests {
         assert_eq!(s.painted, all.iter().map(|&id| (id, 0x0027_49f5)).collect());
         s.set_options(Options { borders: [None; 2], ..s.options });
         assert!(s.painted.is_empty());
+        // The keyboard stays where it is, so the thick frame is tried by itself.
+        let around = Around {
+            window: hwnd(all[0]),
+            at: arrange::visible(hwnd(all[0])).unwrap(),
+            room: s.screens[0].work,
+            scale: s.screens[0].info.scale,
+        };
+        assert!(s.outline.try_out(around, color), "right in front of the window");
         // Smaller than the window can be: asked a few times, then left alone.
         step(&mut s, all[2], Tile::Resize(Axis::Column, -900));
         pump(&mut s, 2_000);

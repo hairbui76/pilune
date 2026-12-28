@@ -937,6 +937,11 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
         ));
         let hint = t!("Trống thì theo Windows, ví dụ #ff8800", "Empty follows Windows, e.g. #ff8800");
         rows.push(editable(cx, s, t!("Màu viền cửa sổ đang dùng", "Border of the window in use"), &t.border, hint, Slot::Text("tiling".into(), "border".into())));
+        if !t.border.is_empty() {
+            let wide = [("1 px", 1), ("2 px", 2), ("3 px", 3), ("4 px", 4), ("6 px", 6)]
+                .map(|(label, px)| (label, t.border_width == px, put("tiling", "border_width", Value::Int(px.into()))));
+            rows.push(setting(t!("Độ dày viền", "Border width"), "", segments(cx, t!("Độ dày viền", "Border width"), &wide)));
+        }
         rows.push(editable(cx, s, t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, hint, Slot::Text("tiling".into(), "border_other".into())));
     }
     group(t!("Xếp cửa sổ", "Tiling"), rows)

@@ -500,6 +500,8 @@ pub struct TilingConfig {
     pub border: String,
     /// The same for all other windows.
     pub border_other: String,
+    /// How thick the frame around the window in use is. The others keep the thin one of Windows.
+    pub border_width: u16,
 }
 
 impl Default for TilingConfig {
@@ -515,6 +517,7 @@ impl Default for TilingConfig {
             full_screen: FullScreen::Maximize,
             border: String::new(),
             border_other: String::new(),
+            border_width: 3,
         }
     }
 }
@@ -1678,6 +1681,8 @@ full_screen = \"maximize\"
 # Color of the frame around the window in use and around the others, like \"#8ab4ff\". Empty leaves it to Windows.
 border = \"\"
 border_other = \"\"
+# Pixels, for the window in use. 1 is the thin frame of Windows.
+border_width = 3
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.

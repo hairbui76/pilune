@@ -41,6 +41,7 @@ pub mod notices;
 pub mod banners;
 pub mod picker;
 pub mod oauth;
+mod outline;
 pub mod plugins;
 pub mod procs;
 mod process_names;
