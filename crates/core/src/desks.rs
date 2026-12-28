@@ -1,26 +1,116 @@
 //! Pilune's own workspaces: which window belongs to which one, and which one each display shows.
 //!
 //! Only the bookkeeping lives here. `platform::desks` hides, shows and moves the real windows.
+//!
+//! With tiling on, each workspace also shares its screen between its windows, see [`crate::tiling`]. When a window tiles,
+//! floats or fills the screen follows GlazeWM.
 
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Ms, WindowId, Workspace};
+use crate::data::{Ms, Rect, WindowId, Workspace};
+use crate::tiling::{Axis, Dir, Moved, Slot, Tiling};
 
 pub const COUNT: usize = 9;
 /// A window sent to another display needs time to get there. Until then it does not count as dragged back.
 const MOVING: Ms = 1_500;
+/// A window asked to float or fill the screen has this long to do it. What it shows until then is still the old state.
+const ASKED: Ms = 1_000;
+/// A key does not make a floating window smaller than this.
+const SMALL: (i32, i32) = (250, 140);
+/// A floating window this close to an edge goes all the way.
+const SNAP: i32 = 15;
 
 /// A window as it is on the desktop now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub id: WindowId,
     pub pid: u32,
     /// Position in the list given to [`Desks::displays`].
     pub display: usize,
     pub minimized: bool,
+    pub zoomed: bool,
+    /// The user cannot resize it.
+    pub fixed: bool,
+    /// The part one can see.
+    pub rect: Rect,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A display as Windows has it now.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    pub full: Rect,
+    /// Without the bar.
+    pub work: Rect,
+    pub scale: f32,
+}
+
+/// What the user chose for tiling. Lengths are in pixels at 100%.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rules {
+    pub gap: i32,
+    pub edge: i32,
+    pub edge_top: i32,
+    /// No room at the edges around a single window.
+    pub smart_edges: bool,
+    /// New windows float.
+    pub float_new: bool,
+    /// A window that starts to float goes to the middle.
+    pub center: bool,
+    /// Full screen covers the bar too, where it else maximizes.
+    pub cover: bool,
+}
+
+/// What to do with the window in use, or from there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tile {
+    Focus(Dir),
+    Move(Dir),
+    /// By a share of the room, in thousandths.
+    Resize(Axis, i32),
+    /// The next window opens beside this one, or below it.
+    Turn,
+    Float,
+    Tile,
+    Full,
+    /// Between the tiled and the floating windows.
+    Cycle,
+    /// The next workspace that has windows.
+    Next,
+    Previous,
+    Minimize,
+    Close,
+    /// Put every window back in its place.
+    Redraw,
+    /// Take in a window that is left alone.
+    Manage,
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    #[default]
+    Tile,
+    Float,
+    /// Maximized, or else over the whole display.
+    Full { zoomed: bool },
+}
+
+impl Mode {
+    fn full(self) -> bool {
+        matches!(self, Mode::Full { .. })
+    }
+}
+
+/// Where a window has to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    At(Rect),
+    Zoomed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 struct Held {
     id: WindowId,
     pid: u32,
@@ -33,6 +123,28 @@ struct Held {
     display: usize,
     #[serde(skip)]
     moving: Option<Ms>,
+    /// Tiling has looked at it. The rest only counts from then on.
+    known: bool,
+    mode: Mode,
+    /// The mode it goes back to.
+    back: Mode,
+    /// Its place among the tiles, while it is away from there.
+    slot: Option<Slot>,
+    /// Where it floats.
+    #[serde(skip)]
+    float: Rect,
+    /// Asked to take on its mode or to float somewhere, up to this time.
+    #[serde(skip)]
+    asked: Option<Ms>,
+    /// The mouse holds it.
+    #[serde(skip)]
+    lifted: bool,
+}
+
+impl Held {
+    fn tiled(&self) -> bool {
+        self.known && self.mode == Mode::Tile && !self.minimized && !self.lifted
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +154,7 @@ struct Display {
     shown: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desks {
     displays: Vec<Display>,
@@ -54,6 +166,12 @@ pub struct Desks {
     /// The workspace to go back to.
     recent: Option<usize>,
     clock: u64,
+    trees: [Tiling; COUNT],
+    /// `None` leaves every window where it is.
+    #[serde(skip)]
+    rules: Option<Rules>,
+    #[serde(skip)]
+    areas: Vec<Area>,
 }
 
 /// What a switch asks of the real windows, besides hiding and showing them.
@@ -117,9 +235,9 @@ impl Desks {
             };
             let Some(i) = self.windows.iter().position(|w| w.id == s.id) else {
                 self.clock += 1;
-                self.windows.push(Held {
-                    id: s.id, pid: s.pid, desk: shown, used: self.clock, minimized: s.minimized, display: s.display, moving: None,
-                });
+                let (used, minimized, display) = (self.clock, s.minimized, s.display);
+                self.windows.push(Held { id: s.id, pid: s.pid, desk: shown, used, minimized, display, ..Held::default() });
+                self.look(now, self.windows.len() - 1, s);
                 continue;
             };
             let home = self.shown_on(self.windows[i].desk);
@@ -129,9 +247,363 @@ impl Desks {
                 w.moving = None;
             }
             // Dragged to another display. A hidden or minimized window cannot be dragged.
-            if home.is_some_and(|h| h != s.display) && !s.minimized && w.moving.is_none() {
-                w.desk = shown;
+            if home.is_some_and(|h| h != s.display) && !s.minimized && w.moving.is_none() && !w.lifted {
+                (w.desk, w.slot) = (shown, None);
             }
+            self.look(now, i, s);
+        }
+        self.retile();
+    }
+
+    /// Take note of how a window looks, for tiling.
+    fn look(&mut self, now: Ms, i: usize, s: &Seen) {
+        let (Some(rules), Some(area)) = (self.rules, self.areas.get(s.display).copied()) else { return };
+        let w = &mut self.windows[i];
+        if s.minimized {
+            return;
+        }
+        let covers = !s.zoomed && holds(s.rect, area.full);
+        if !w.known {
+            w.known = true;
+            let max = (area.work.w - 10, area.work.h - 10);
+            let r = Rect { w: s.rect.w.min(max.0), h: s.rect.h.min(max.1), ..s.rect };
+            w.float = if rules.center { centered(r, area.work) } else { r };
+            // A window that comes maximized is tiled.
+            w.mode = match () {
+                () if covers => Mode::Full { zoomed: false },
+                () if s.fixed || rules.float_new => Mode::Float,
+                () => Mode::Tile,
+            };
+            w.back = if s.fixed || rules.float_new { Mode::Float } else { Mode::Tile };
+            if w.mode == Mode::Float {
+                w.asked = Some(now + ASKED);
+            }
+            return;
+        }
+        let full = s.zoomed || covers;
+        if let Some(until) = w.asked {
+            if full != w.mode.full() && now < until {
+                return;
+            }
+            w.asked = None;
+        }
+        if w.lifted {
+            return;
+        }
+        // The app or the user did this without Pilune.
+        match (full, w.mode) {
+            (true, Mode::Full { .. }) => w.mode = Mode::Full { zoomed: s.zoomed },
+            (true, before) => (w.back, w.mode) = (before, Mode::Full { zoomed: s.zoomed }),
+            (false, Mode::Full { .. }) => w.mode = w.back,
+            (false, Mode::Float) => w.float = s.rect,
+            (false, Mode::Tile) => {}
+        }
+    }
+
+    /// Displays in the order given to [`Desks::displays`].
+    pub fn areas(&mut self, areas: Vec<Area>) {
+        self.areas = areas;
+    }
+
+    /// Turn tiling on with these rules, change them, or turn it off.
+    pub fn rules(&mut self, rules: Option<Rules>) {
+        self.rules = rules;
+        if rules.is_none() {
+            self.trees = Default::default();
+            for w in &mut self.windows {
+                (w.known, w.mode, w.back, w.slot, w.asked, w.lifted) = (false, Mode::Tile, Mode::Tile, None, None, false);
+            }
+        }
+    }
+
+    /// Make the trees hold exactly the windows that tile.
+    fn retile(&mut self) {
+        let Self { windows, trees, .. } = self;
+        for (n, tree) in trees.iter_mut().enumerate() {
+            for id in tree.windows() {
+                let held = windows.iter_mut().find(|w| w.id == id);
+                if held.as_ref().is_some_and(|w| w.desk == n && w.tiled()) {
+                    continue;
+                }
+                let slot = tree.remove(id);
+                if let Some(w) = held {
+                    w.slot = slot.filter(|_| w.desk == n);
+                }
+            }
+        }
+        let mut new: Vec<usize> = (0..windows.len()).filter(|&i| windows[i].tiled() && !trees[windows[i].desk].holds(windows[i].id)).collect();
+        new.sort_by_key(|&i| windows[i].used);
+        for i in new {
+            let slot = windows[i].slot.take();
+            trees[windows[i].desk].insert(windows[i].id, slot, &used_in(windows));
+        }
+    }
+
+    /// The room for tiles on this display, and the gap between them.
+    fn room(&self, display: usize, tiles: usize) -> Option<(Rect, i32)> {
+        let (rules, area) = (self.rules?, self.areas.get(display)?);
+        let px = |n: i32| (n as f32 * area.scale).round() as i32;
+        let (edge, top) = if rules.smart_edges && tiles < 2 { (0, 0) } else { (px(rules.edge), px(rules.edge_top)) };
+        let r = area.work;
+        let room = Rect { x: r.x + edge, y: r.y + top, w: (r.w - 2 * edge).max(1), h: (r.h - top - edge).max(1) };
+        Some((room, px(rules.gap)))
+    }
+
+    /// Where windows have to be. A window that is missing here may stay where it is.
+    pub fn places(&self) -> Vec<(WindowId, Place)> {
+        let mut all = vec![];
+        for (n, tree) in self.trees.iter().enumerate() {
+            let tiles = tree.windows().len();
+            if let Some((room, gap)) = self.room(self.home(n), tiles).filter(|_| tiles > 0) {
+                all.extend(tree.rects(room, gap).into_iter().map(|(id, r)| (id, Place::At(r))));
+            }
+        }
+        for w in self.windows.iter().filter(|w| w.known && w.asked.is_some() && !w.minimized && !w.lifted) {
+            let place = match w.mode {
+                Mode::Tile => continue,
+                Mode::Float => Place::At(w.float),
+                Mode::Full { zoomed: true } => Place::Zoomed,
+                Mode::Full { zoomed: false } => match self.areas.get(self.home(w.desk)) {
+                    Some(area) => Place::At(area.full),
+                    None => continue,
+                },
+            };
+            all.push((w.id, place));
+        }
+        all
+    }
+
+    /// Floating windows on screen, the last used one last. They belong in front of the tiles.
+    pub fn floating(&self) -> Vec<WindowId> {
+        let mut all: Vec<&Held> = self
+            .windows
+            .iter()
+            .filter(|w| w.known && w.mode == Mode::Float && !w.minimized && self.shown_on(w.desk).is_some())
+            .collect();
+        all.sort_by_key(|w| w.used);
+        all.iter().map(|w| w.id).collect()
+    }
+
+    pub fn is_tiled(&self, id: WindowId) -> bool {
+        self.windows.iter().any(|w| w.id == id && w.tiled())
+    }
+
+    /// Windows does not let Pilune move this one, so it gets no tile.
+    pub fn refuses(&mut self, id: WindowId) {
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+            (w.mode, w.back, w.asked) = (Mode::Float, Mode::Float, None);
+        }
+        self.retile();
+    }
+
+    /// The display next to this one.
+    fn beside(&self, display: usize, dir: Dir) -> Option<usize> {
+        let from = self.areas.get(display)?.full;
+        let span = |r: Rect, axis| if axis == Axis::Row { (r.x, r.x + r.w) } else { (r.y, r.y + r.h) };
+        let away = |r: Rect| {
+            let (near, far) = (span(from, dir.axis()), span(r, dir.axis()));
+            if dir.back() { near.0 - far.1 } else { far.0 - near.1 }
+        };
+        let level = |r: Rect| {
+            let (a, b) = (span(from, dir.axis().other()), span(r, dir.axis().other()));
+            a.0 < b.1 && b.0 < a.1
+        };
+        (0..self.areas.len().min(self.displays.len()))
+            .filter(|&d| d != display && level(self.areas[d].full) && away(self.areas[d].full) >= 0)
+            .min_by_key(|&d| away(self.areas[d].full))
+    }
+
+    /// Do what a key asks with this window, or with the workspace when it is not in use there.
+    pub fn tile(&mut self, now: Ms, id: WindowId, what: Tile) -> Then {
+        match what {
+            Tile::Next | Tile::Previous => return self.step(now, what == Tile::Previous),
+            _ if self.rules.is_none() => return Then::default(),
+            _ => {}
+        }
+        let desk = self.current();
+        let at = self.windows.iter().position(|w| w.id == id && w.desk == desk && !w.minimized && w.known);
+        let mode = at.map(|i| self.windows[i].mode);
+        let then = match (what, at) {
+            (Tile::Focus(dir), _) => self.go(now, at, dir),
+            (Tile::Turn, _) if mode.is_none_or(|m| m == Mode::Tile) => {
+                self.trees[desk].turn(at.map(|_| id));
+                Then::default()
+            }
+            (Tile::Cycle, Some(_)) => {
+                let want = if mode == Some(Mode::Tile) { Mode::Float } else { Mode::Tile };
+                let next = self.windows.iter().filter(|w| w.desk == desk && w.known && !w.minimized && w.mode == want);
+                Then { front: next.max_by_key(|w| w.used).map(|w| w.id), desktop: false }
+            }
+            (Tile::Move(dir), Some(i)) => self.shift(now, i, dir),
+            (Tile::Resize(axis, by), Some(i)) => {
+                self.resize(now, i, axis, by as f32 / 1000.0);
+                Then::default()
+            }
+            (Tile::Float, Some(i)) => self.set_mode(now, i, Mode::Float),
+            (Tile::Tile, Some(i)) => self.set_mode(now, i, Mode::Tile),
+            (Tile::Full, Some(i)) => {
+                let cover = self.rules.is_some_and(|r| r.cover);
+                self.set_mode(now, i, Mode::Full { zoomed: !cover })
+            }
+            _ => Then::default(),
+        };
+        if let Some(id) = then.front {
+            self.used(id);
+        }
+        self.retile();
+        then
+    }
+
+    /// The same key again goes back.
+    fn set_mode(&mut self, now: Ms, i: usize, mode: Mode) -> Then {
+        let w = &mut self.windows[i];
+        let same = w.mode == mode || w.mode.full() && mode.full();
+        let to = match (same, w.back) {
+            (false, _) => mode,
+            (true, back) if back != mode && !back.full() => back,
+            (true, _) if mode == Mode::Tile => Mode::Float,
+            (true, _) => Mode::Tile,
+        };
+        // Full screen in between does not count, or a window could never leave it.
+        if !w.mode.full() {
+            w.back = w.mode;
+        }
+        (w.mode, w.asked) = (to, Some(now + ASKED));
+        Then::default()
+    }
+
+    fn resize(&mut self, now: Ms, i: usize, axis: Axis, by: f32) {
+        let w = &mut self.windows[i];
+        match w.mode {
+            Mode::Tile => {
+                self.trees[w.desk].grow(w.id, axis, by);
+            }
+            Mode::Float => {
+                let Some(area) = self.areas.get(w.display) else { return };
+                let (now_long, whole, small) = match axis {
+                    Axis::Row => (&mut w.float.w, area.full.w, SMALL.0),
+                    Axis::Column => (&mut w.float.h, area.full.h, SMALL.1),
+                };
+                let want = *now_long + (whole as f32 * by) as i32;
+                *now_long = if want < *now_long { want.max(small.min(*now_long)) } else { want };
+                w.asked = Some(now + ASKED);
+            }
+            Mode::Full { .. } => {}
+        }
+    }
+
+    /// Go to the window in this direction, on the next display if there is none here.
+    fn go(&mut self, now: Ms, at: Option<usize>, dir: Dir) -> Then {
+        let desk = self.current();
+        let here = at.map(|i| &self.windows[i]).and_then(|w| match w.mode {
+            Mode::Tile => self.trees[desk].neighbor(w.id, dir, &used_in(&self.windows)),
+            Mode::Float => {
+                let all: Vec<WindowId> =
+                    self.windows.iter().filter(|o| o.desk == desk && o.known && !o.minimized && o.mode == Mode::Float).map(|o| o.id).collect();
+                let i = all.iter().position(|&id| id == w.id).filter(|_| dir.axis() == Axis::Row && all.len() > 1)?;
+                Some(all[if dir.back() { i + all.len() - 1 } else { i + 1 } % all.len()])
+            }
+            Mode::Full { .. } => None,
+        });
+        if here.is_some() {
+            return Then { front: here, desktop: false };
+        }
+        if at.is_some_and(|i| self.windows[i].mode == Mode::Float) {
+            return Then::default();
+        }
+        let Some(display) = self.beside(self.front, dir) else { return Then::default() };
+        let desk = self.displays[display].shown;
+        let then = self.focus(now, desk);
+        let full = then.front.is_some_and(|id| self.windows.iter().any(|w| w.id == id && w.mode.full()));
+        let near = self.trees[desk].enter(dir, &used_in(&self.windows)).filter(|_| !full);
+        Then { front: near.or(then.front), ..then }
+    }
+
+    fn shift(&mut self, now: Ms, i: usize, dir: Dir) -> Then {
+        let (id, desk, mode) = (self.windows[i].id, self.windows[i].desk, self.windows[i].mode);
+        match mode {
+            Mode::Tile => {
+                let Self { windows, trees, .. } = self;
+                if trees[desk].shift(id, dir, &used_in(windows)) != Moved::Edge {
+                    return Then::default();
+                }
+            }
+            Mode::Float => {
+                let Some(area) = self.areas.get(self.windows[i].display).map(|a| a.work) else { return Then::default() };
+                let w = &mut self.windows[i];
+                if let Some(to) = pushed(w.float, area, dir) {
+                    (w.float, w.asked) = (to, Some(now + ASKED));
+                    return Then::default();
+                }
+            }
+            Mode::Full { .. } => {}
+        }
+        let Some(display) = self.beside(self.home(desk), dir) else { return Then::default() };
+        let to = self.displays[display].shown;
+        self.trees[desk].remove(id);
+        let work = self.areas[display].work;
+        let w = &mut self.windows[i];
+        (w.desk, w.slot) = (to, None);
+        if mode == Mode::Tile {
+            self.trees[to].insert_from(id, dir);
+        } else {
+            (w.float, w.asked) = (centered(w.float, work), Some(now + ASKED));
+        }
+        self.focus(now, to);
+        Then { front: Some(id), desktop: false }
+    }
+
+    /// The next workspace that has windows or is on screen.
+    fn step(&mut self, now: Ms, back: bool) -> Then {
+        let here = self.current();
+        let next = (1..COUNT)
+            .map(|n| if back { (here + COUNT - n) % COUNT } else { (here + n) % COUNT })
+            .find(|&n| self.shown_on(n).is_some() || self.windows.iter().any(|w| w.desk == n));
+        next.map_or_else(Then::default, |n| self.focus(now, n))
+    }
+
+    /// The mouse takes a window out of its tile. `false` when it has none to leave.
+    pub fn lift(&mut self, id: WindowId) -> bool {
+        let Some(w) = self.windows.iter_mut().find(|w| w.id == id && w.known && w.mode != Mode::Float) else { return false };
+        (w.mode, w.lifted, w.asked) = (Mode::Tile, true, None);
+        self.retile();
+        true
+    }
+
+    /// The mouse let go. The window goes to the tile under the pointer, unless it was let go to be maximized.
+    pub fn drop_at(&mut self, now: Ms, id: WindowId, (x, y): (i32, i32), zoomed: bool) {
+        let Some(i) = self.windows.iter().position(|w| w.id == id && w.lifted) else { return };
+        self.windows[i].lifted = false;
+        if zoomed {
+            self.windows[i].mode = Mode::Full { zoomed: true };
+            return self.retile();
+        }
+        let inside = |a: &Area| (a.full.x..a.full.x + a.full.w).contains(&x) && (a.full.y..a.full.y + a.full.h).contains(&y);
+        let display = self.areas.iter().position(inside).filter(|&d| d < self.displays.len()).unwrap_or(self.home(self.windows[i].desk));
+        let Some(desk) = self.displays.get(display).map(|d| d.shown) else { return self.retile() };
+        let w = &mut self.windows[i];
+        (w.desk, w.slot) = (desk, None);
+        w.moving = (w.display != display).then_some(now + MOVING);
+        if let Some((room, gap)) = self.room(display, self.trees[desk].windows().len()) {
+            self.trees[desk].drop_at(id, (x, y), room, gap);
+        }
+        self.used(id);
+        self.retile();
+    }
+
+    /// The mouse pulled a tile to this size.
+    pub fn stretched(&mut self, id: WindowId, to: Rect) {
+        let Some(w) = self.windows.iter().find(|w| w.id == id && w.tiled()) else { return };
+        let desk = w.desk;
+        let Some((room, gap)) = self.room(self.home(desk), self.trees[desk].windows().len()) else { return };
+        let tree = &mut self.trees[desk];
+        let Some((_, was)) = tree.rects(room, gap).into_iter().find(|w| w.0 == id) else { return };
+        // Taken along by one pixel is not pulled.
+        if (to.w - was.w).abs() > 2 {
+            tree.set_length(id, Axis::Row, to.w, room, gap);
+        }
+        if (to.h - was.h).abs() > 2 {
+            tree.set_length(id, Axis::Column, to.h, room, gap);
         }
     }
 
@@ -188,10 +660,19 @@ impl Desks {
         if self.windows[i].desk != desk && !self.windows.iter().any(|w| w.desk == desk) && self.shown_on(desk).is_none() {
             self.homes[desk] = self.displays.get(self.front).map(|d| d.key.clone());
         }
-        self.windows[i].desk = desk;
+        if self.windows[i].desk != desk {
+            (self.windows[i].desk, self.windows[i].slot) = (desk, None);
+        }
+        // Before it counts as used last, so it opens next to the window that was.
+        self.retile();
         self.clock += 1;
         self.windows[i].used = self.clock;
         self.focus(now, desk)
+    }
+
+    /// Go to a workspace. With `toggle`, picking the one in use goes back to the one before.
+    pub fn pick(&mut self, now: Ms, desk: usize, toggle: bool) -> Then {
+        if toggle && desk == self.current() { self.back(now) } else { self.focus(now, desk) }
     }
 
     pub fn back(&mut self, now: Ms) -> Then {
@@ -229,7 +710,7 @@ impl Desks {
     pub fn astray(&self) -> Vec<(WindowId, usize)> {
         self.windows
             .iter()
-            .filter(|w| !w.minimized)
+            .filter(|w| !w.minimized && !w.tiled() && !w.lifted)
             .filter_map(|w| Some((w.id, self.shown_on(w.desk)?, w.display)))
             .filter(|&(_, home, at)| home != at)
             .map(|(id, home, _)| (id, home))
@@ -252,6 +733,7 @@ impl Desks {
     /// Repair what a damaged file could break.
     pub fn checked(mut self) -> Self {
         self.windows.retain(|w| w.desk < COUNT);
+        self.trees = self.trees.map(Tiling::checked);
         self.recent = self.recent.filter(|&n| n < COUNT);
         let shown: Vec<_> = self.displays.iter().map(|d| d.shown).collect();
         if shown.iter().enumerate().any(|(i, n)| *n >= COUNT || shown[..i].contains(n)) {
@@ -264,12 +746,54 @@ impl Desks {
     }
 }
 
+fn used_in(windows: &[Held]) -> impl Fn(WindowId) -> u64 + '_ {
+    |id| windows.iter().find(|w| w.id == id).map_or(0, |w| w.used)
+}
+
+fn holds(outer: Rect, inner: Rect) -> bool {
+    outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h
+}
+
+fn centered(r: Rect, area: Rect) -> Rect {
+    Rect { x: area.x + (area.w - r.w) / 2, y: area.y + (area.h - r.h) / 2, ..r }
+}
+
+/// A floating window one step further. `None` when it is at the edge.
+fn pushed(r: Rect, area: Rect, dir: Dir) -> Option<Rect> {
+    let (at, long, from, room) = match dir.axis() {
+        Axis::Row => (r.x, r.w, area.x, area.w),
+        Axis::Column => (r.y, r.h, area.y, area.h),
+    };
+    let (first, last) = (from, from + room - long);
+    if at == if dir.back() { first } else { last } {
+        return None;
+    }
+    // Small windows go in more steps.
+    let steps = match long as f32 / room as f32 {
+        x if x < 0.2 => 5,
+        x if x < 0.4 => 4,
+        x if x < 0.6 => 3,
+        _ => 2,
+    };
+    let step = (room - long).max(0) / steps;
+    let to = match dir.back() {
+        // From outside the display it first comes in.
+        true if at > last => last,
+        false if at < first => first,
+        true if at - step - SNAP < first => first,
+        false if at + step + SNAP > last => last,
+        true => at - step,
+        false => at + step,
+    };
+    Some(if dir.axis() == Axis::Row { Rect { x: to, ..r } } else { Rect { y: to, ..r } })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(id: WindowId, display: usize) -> Seen {
-        Seen { id, pid: 100, display, minimized: false }
+        Seen { id, pid: 100, display, ..Seen::default() }
     }
 
     fn keys(all: &[&str]) -> Vec<String> {
@@ -430,5 +954,254 @@ mod tests {
         d.displays(&names);
         d.sync(0, &[at(1, 10), at(2, 8)], |_, _| false);
         assert!(!d.holds(1) && d.holds(2), "windows on the extra displays are left alone");
+    }
+
+    const LEFT: Rect = Rect { x: 0, y: 0, w: 1000, h: 800 };
+
+    /// Tiling on displays of 1000 x 800 next to each other, with a bar of 40 on top.
+    fn tiles(displays: &[&str], rules: Rules) -> Desks {
+        let mut d = Desks::default();
+        d.displays(&keys(displays));
+        let area = |i: usize| {
+            let full = Rect { x: i as i32 * 1000, ..LEFT };
+            Area { full, work: Rect { y: 40, h: 760, ..full }, scale: 1.0 }
+        };
+        d.areas((0..displays.len()).map(area).collect());
+        d.rules(Some(rules));
+        d
+    }
+
+    fn win(id: WindowId) -> Seen {
+        Seen { rect: Rect { x: 100, y: 100, w: 400, h: 300 }, ..at(id, 0) }
+    }
+
+    fn see(d: &mut Desks, now: Ms, seen: &[Seen]) {
+        d.sync(now, seen, |_, _| false);
+    }
+
+    fn place(d: &Desks, id: WindowId) -> Option<Place> {
+        d.places().into_iter().find(|p| p.0 == id).map(|p| p.1)
+    }
+
+    fn column(x: i32, w: i32) -> Option<Place> {
+        Some(Place::At(Rect { x, y: 40, w, h: 760 }))
+    }
+
+    #[test]
+    fn tiled_windows_share_the_work_area_with_gaps() {
+        let mut d = tiles(&["a"], Rules { gap: 10, edge: 5, edge_top: 1, ..Rules::default() });
+        see(&mut d, 0, &[win(1), win(2)]);
+        assert_eq!(place(&d, 1), Some(Place::At(Rect { x: 5, y: 41, w: 490, h: 754 })));
+        assert_eq!(place(&d, 2), Some(Place::At(Rect { x: 505, y: 41, w: 490, h: 754 })));
+        d.areas[0].scale = 2.0;
+        assert_eq!(place(&d, 1), Some(Place::At(Rect { x: 10, y: 42, w: 480, h: 748 })));
+        d.rules(Some(Rules { edge: 5, edge_top: 5, smart_edges: true, ..Rules::default() }));
+        see(&mut d, 0, &[win(1)]);
+        assert_eq!(place(&d, 1), column(0, 1000), "alone it fills the area");
+        d.rules(None);
+        assert!(d.places().is_empty());
+    }
+
+    #[test]
+    fn new_windows_tile_unless_they_cannot() {
+        let mut d = tiles(&["a"], Rules { center: true, ..Rules::default() });
+        let fixed = Seen { fixed: true, ..win(2) };
+        let film = Seen { rect: LEFT, ..win(3) };
+        let zoomed = Seen { zoomed: true, rect: Rect { x: -8, y: 32, w: 1016, h: 776 }, ..win(4) };
+        see(&mut d, 0, &[win(1), fixed, film, zoomed]);
+        assert_eq!((place(&d, 1), place(&d, 4)), (column(0, 500), column(500, 500)));
+        assert_eq!(place(&d, 2), Some(Place::At(Rect { x: 300, y: 270, w: 400, h: 300 })), "in the middle once");
+        assert_eq!(place(&d, 3), None, "a film in full screen is left alone");
+        see(&mut d, 10, &[win(1), fixed, film, win(4)]);
+        assert_eq!(place(&d, 2), None, "then the user may move it");
+        assert_eq!(d.floating(), [2]);
+    }
+
+    #[test]
+    fn an_app_that_fills_the_screen_by_itself_gets_its_tile_back() {
+        for full in [Seen { rect: LEFT, ..win(1) }, Seen { zoomed: true, ..win(1) }] {
+            let mut d = tiles(&["a"], Rules::default());
+            see(&mut d, 0, &[win(1), win(2)]);
+            d.tile(0, 1, Tile::Resize(Axis::Row, 100));
+            see(&mut d, 1, &[full, win(2)]);
+            assert_eq!((place(&d, 1), place(&d, 2)), (None, column(0, 1000)));
+            see(&mut d, 2, &[win(1), win(2)]);
+            assert_eq!((place(&d, 1), place(&d, 2)), (column(0, 600), column(600, 400)));
+        }
+    }
+
+    #[test]
+    fn a_key_for_full_screen_is_not_undone_while_the_window_still_changes() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2)]);
+        let zoomed = Seen { zoomed: true, ..win(1) };
+        d.tile(0, 1, Tile::Full);
+        assert_eq!(place(&d, 1), Some(Place::Zoomed));
+        see(&mut d, 100, &[win(1), win(2)]);
+        assert_eq!(place(&d, 1), Some(Place::Zoomed), "not there yet");
+        see(&mut d, 200, &[zoomed, win(2)]);
+        assert_eq!(place(&d, 1), None);
+        d.tile(300, 1, Tile::Full);
+        see(&mut d, 400, &[zoomed, win(2)]);
+        assert_eq!(place(&d, 1), column(0, 500), "still maximized, but on its way back");
+        see(&mut d, 500, &[win(1), win(2)]);
+        assert_eq!(place(&d, 1), column(0, 500));
+        // An app that refuses keeps its tile.
+        d.tile(600, 1, Tile::Full);
+        see(&mut d, 5_000, &[win(1), win(2)]);
+        assert_eq!(place(&d, 1), column(0, 500));
+    }
+
+    #[test]
+    fn floating_and_back_keeps_the_tile_and_its_size() {
+        let mut d = tiles(&["a"], Rules { center: true, ..Rules::default() });
+        see(&mut d, 0, &[win(1), win(2)]);
+        d.tile(0, 1, Tile::Resize(Axis::Row, 100));
+        d.tile(0, 1, Tile::Float);
+        let middle = Rect { x: 300, y: 270, w: 400, h: 300 };
+        assert_eq!((place(&d, 1), place(&d, 2)), (Some(Place::At(middle)), column(0, 1000)));
+        d.tile(0, 1, Tile::Resize(Axis::Row, -500));
+        assert_eq!(place(&d, 1), Some(Place::At(Rect { w: 250, ..middle })));
+        d.tile(0, 1, Tile::Float);
+        assert_eq!(place(&d, 1), column(0, 600));
+        d.tile(0, 1, Tile::Tile);
+        assert!(!d.is_tiled(1), "the tile key turns tiling off for a tile");
+        d.tile(0, 1, Tile::Full);
+        d.tile(0, 1, Tile::Full);
+        assert!(!d.is_tiled(1), "it floated before full screen");
+        d.tile(0, 1, Tile::Tile);
+        assert!(d.is_tiled(1));
+    }
+
+    #[test]
+    fn a_minimized_window_leaves_its_tile_and_returns_to_it() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2), win(3)]);
+        let small = Seen { minimized: true, rect: Rect::default(), ..win(2) };
+        see(&mut d, 1, &[win(1), small, win(3)]);
+        assert_eq!((place(&d, 2), place(&d, 3)), (None, column(500, 500)));
+        see(&mut d, 2, &[win(1), win(2), win(3)]);
+        assert_eq!(place(&d, 2), column(333, 334));
+    }
+
+    #[test]
+    fn a_window_taken_along_leaves_no_hole_and_opens_next_to_the_last_used() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2)]);
+        d.focus(0, 1);
+        see(&mut d, 1, &[win(1), win(2), win(3), win(4)]);
+        d.used(3);
+        d.focus(1, 0);
+        d.send(1, 1, 1);
+        assert_eq!(place(&d, 2), column(0, 1000));
+        assert_eq!((place(&d, 3), place(&d, 1), place(&d, 4)), (column(0, 333), column(333, 334), column(667, 333)));
+        assert_eq!(hidden(&d), [2]);
+    }
+
+    #[test]
+    fn focus_and_moves_cross_to_the_next_display() {
+        let mut d = tiles(&["a", "b"], Rules::default());
+        let right = |id| Seen { display: 1, rect: Rect { x: 1100, y: 100, w: 400, h: 300 }, ..win(id) };
+        see(&mut d, 0, &[win(1), win(2), right(3), right(4)]);
+        d.used(1);
+        assert_eq!(d.tile(0, 1, Tile::Focus(Dir::Right)).front, Some(2));
+        assert_eq!(d.tile(0, 2, Tile::Focus(Dir::Right)).front, Some(3), "the near side of the next display");
+        assert_eq!(d.tile(0, 3, Tile::Focus(Dir::Left)).front, Some(2));
+        assert_eq!(d.tile(0, 2, Tile::Focus(Dir::Up)), Then::default());
+        assert_eq!(d.tile(0, 2, Tile::Move(Dir::Left)), Then::default());
+        assert_eq!(place(&d, 2), column(0, 500));
+        d.tile(0, 2, Tile::Move(Dir::Right));
+        assert_eq!(d.tile(0, 2, Tile::Move(Dir::Right)).front, Some(2));
+        assert_eq!((windows(&d, 1), windows(&d, 2)), (vec![1], vec![2, 3, 4]));
+        assert_eq!((place(&d, 1), place(&d, 2)), (column(0, 1000), column(1000, 333)));
+        assert!(d.astray().is_empty(), "its tile brings it there");
+        see(&mut d, 10, &[win(1), win(2), right(3), right(4)]);
+        assert_eq!(windows(&d, 2), [2, 3, 4], "on its way");
+    }
+
+    #[test]
+    fn floating_windows_move_in_steps_and_stop_at_the_edge() {
+        let area = Rect { x: 0, y: 40, w: 1000, h: 760 };
+        let r = Rect { x: 300, y: 270, w: 400, h: 300 };
+        assert_eq!(pushed(r, area, Dir::Left), Some(Rect { x: 100, ..r }));
+        assert_eq!(pushed(Rect { x: 100, ..r }, area, Dir::Left), Some(Rect { x: 0, ..r }));
+        assert_eq!(pushed(Rect { x: 0, ..r }, area, Dir::Left), None);
+        assert_eq!(pushed(r, area, Dir::Down), Some(Rect { y: 385, ..r }));
+        assert_eq!(pushed(Rect { x: 900, ..r }, area, Dir::Left), Some(Rect { x: 600, ..r }), "first back onto the display");
+    }
+
+    #[test]
+    fn dragging_takes_a_tile_out_and_drops_it_under_the_pointer() {
+        let mut d = tiles(&["a", "b"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2), win(3)]);
+        assert!(d.lift(1));
+        assert_eq!((place(&d, 1), place(&d, 2)), (None, column(0, 500)));
+        see(&mut d, 1, &[win(1), win(2), win(3)]);
+        assert_eq!(place(&d, 1), None, "the hand holds it");
+        d.drop_at(2, 1, (990, 400), false);
+        assert_eq!(place(&d, 1), column(667, 333));
+        d.lift(1);
+        d.drop_at(3, 1, (1500, 400), false);
+        assert_eq!((windows(&d, 2), place(&d, 1)), (vec![1], column(1000, 1000)));
+        see(&mut d, 4, &[win(1), win(2), win(3)]);
+        assert_eq!(windows(&d, 2), [1], "its place follows a moment later");
+        d.lift(2);
+        d.drop_at(5, 2, (500, 0), true);
+        assert_eq!((place(&d, 2), place(&d, 3)), (None, column(0, 1000)));
+        d.stretched(3, Rect { w: 10, ..LEFT });
+        assert_eq!(place(&d, 3), column(0, 1000), "nothing to share with");
+    }
+
+    #[test]
+    fn pulling_an_edge_resizes_the_tile() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2)]);
+        d.stretched(1, Rect { x: 0, y: 40, w: 700, h: 500 });
+        assert_eq!((place(&d, 1), place(&d, 2)), (column(0, 700), column(700, 300)));
+    }
+
+    #[test]
+    fn next_and_previous_skip_empty_workspaces() {
+        let mut d = desks(&["a"], &[at(1, 0)]);
+        d.send(0, 1, 4);
+        see(&mut d, 0, &[at(1, 0)]);
+        d.focus(0, 1);
+        see(&mut d, 0, &[at(1, 0), at(2, 0)]);
+        d.tile(0, 0, Tile::Next);
+        assert_eq!(shown(&d), ["5"]);
+        d.tile(0, 0, Tile::Next);
+        assert_eq!(shown(&d), ["2"], "around the end");
+        d.tile(0, 0, Tile::Previous);
+        assert_eq!(shown(&d), ["5"]);
+        d.pick(0, 4, false);
+        assert_eq!(shown(&d), ["5"]);
+        d.pick(0, 4, true);
+        assert_eq!(shown(&d), ["2"], "the same number again goes back");
+    }
+
+    #[test]
+    fn a_window_windows_does_not_let_go_gets_no_tile() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2)]);
+        d.refuses(1);
+        assert_eq!((place(&d, 1), place(&d, 2)), (None, column(0, 1000)));
+        see(&mut d, 1, &[win(1), win(2)]);
+        assert_eq!(place(&d, 1), None);
+    }
+
+    #[test]
+    fn tiles_survive_a_restart() {
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2), win(3)]);
+        d.tile(0, 3, Tile::Turn);
+        d.tile(0, 1, Tile::Resize(Axis::Row, 200));
+        d.tile(0, 2, Tile::Float);
+        see(&mut d, 5_000, &[win(1), win(2), win(3)]);
+        let mut back = serde_json::from_str::<Desks>(&serde_json::to_string(&d).unwrap()).unwrap().checked();
+        back.areas(d.areas.clone());
+        back.rules(d.rules);
+        see(&mut back, 0, &[win(1), win(2), win(3)]);
+        assert_eq!(back.places(), d.places());
+        assert_eq!(back.floating(), [2]);
     }
 }
