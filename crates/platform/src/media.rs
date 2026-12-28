@@ -242,6 +242,9 @@ fn run(
     );
 
     loop {
+        if let Some((at, _)) = state.retry {
+            coal.at(at);
+        }
         let msg = match coal.remaining(Instant::now()) {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(cmd) => Some(cmd),
@@ -302,6 +305,7 @@ fn run(
         }
 
         if coal.take_if_due(Instant::now()) {
+            dirty.props |= state.retry_due(Instant::now());
             // Nhạc đang dừng có thể vừa hết lượt giữ chỗ.
             state.refresh_apps |= state.paused_since.is_some();
             flush(
@@ -358,9 +362,10 @@ fn press_session(session: &Session, key: MediaKey) {
 fn is_web(app: &str) -> bool {
     let app = app.to_ascii_lowercase();
     [
-        "chrome", "msedge", "microsoftedge", "firefox", "brave", "opera", "coccoc", "vivaldi", "zen", "thorium",
+        "chrome", "chromium", "msedge", "microsoftedge", "firefox", "brave", "opera", "coccoc", "vivaldi", "zen", "thorium",
         "librewolf", "waterfox", "arc.", "facebook", "twitter", "tiktok", "instagram",
     ].iter().any(|name| app.contains(name))
+        || matches!(app.as_str(), "edge" | "arc")
         || app.len() == 16 && app.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -630,6 +635,14 @@ fn flush(
         can_next,
         can_seek,
         has_cover: thumb.is_some(),
+        source_icon: if thumb.is_some() && is_web(&m.app_id) {
+            crate::icons::icon_of(&m.app_id, 64).or_else(|| {
+                use windows::{ApplicationModel::AppInfo, Foundation::Size, core::Interface};
+                let info = AppInfo::GetFromAppUserModelId(&windows::core::HSTRING::from(&m.app_id)).ok()?;
+                let logo = info.DisplayInfo().ok()?.GetLogo(Size { Width: 64., Height: 64. }).ok()?;
+                decode(&read_stream_bytes(&logo.cast().ok()?)?, 64)
+            })
+        } else { None },
     };
     let cover_px = if thumb.is_some() { max_cover_px() } else { 65 };
     if let Some(out) = state.apply(
@@ -768,6 +781,29 @@ struct RawMedia {
     can_next: bool,
     can_seek: bool,
     has_cover: bool,
+    source_icon: Option<Pic>,
+}
+
+// Shell icons have premultiplied alpha. SMTC may flatten the same icon on black or white.
+fn source_logo(pic: &Pic, icon: &Pic) -> bool {
+    if [pic, icon].iter().any(|p| p.0.w != p.0.h || p.0.w < 16
+        || p.0.px.len() != p.0.w as usize * p.0.h as usize * 4) {
+        return false;
+    }
+    let (pic, icon) = (pic.0.shrunk(16), icon.0.shrunk(16));
+    let mut error = [0u32; 3];
+    for (p, i) in pic.0.px.as_chunks::<4>().0.iter().zip(icon.0.px.as_chunks::<4>().0) {
+        error[0] += u32::from(p[3].abs_diff(i[3])).pow(2);
+        for c in 0..3 {
+            let delta = u32::from(p[c].abs_diff(i[c])).pow(2);
+            error[0] += delta;
+            error[1] += delta;
+            error[2] += u32::from(p[c].abs_diff(i[c].saturating_add(255 - i[3]))).pow(2);
+        }
+    }
+    let limit = 12 * 12 * 16 * 16 * 3;
+    error[0] <= limit || (pic.0.px.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+        && error[1].min(error[2]) <= limit)
 }
 
 #[derive(Default)]
@@ -775,6 +811,7 @@ struct MediaState {
     apps: Vec<(String, bool)>,
     refresh_apps: bool,
     other_players: Vec<PlaybackWatch>,
+    retry: Option<(Instant, usize)>,
     emitted: Option<Media>,
     /// App, tên bài, ca sĩ, album. Album có thể đổi sau tên bài một nhịp.
     track_key: Option<(String, String, String, String)>,
@@ -787,6 +824,13 @@ struct MediaState {
 }
 
 impl MediaState {
+    fn retry_due(&mut self, now: Instant) -> bool {
+        let Some((at, step)) = self.retry else { return false };
+        if now < at { return false; }
+        self.retry = [1200, 3000].get(step).map(|&ms| (now + Duration::from_millis(ms), step + 1));
+        true
+    }
+
     fn seeked(&mut self, at: Ms, now: Ms) {
         if let Some(m) = &mut self.emitted {
             (m.position, m.at) = (at, now);
@@ -809,17 +853,20 @@ impl MediaState {
         decode: fn(&[u8], u32) -> Option<Pic>,
     ) -> Option<Option<Media>> {
         let Some(r) = raw else {
+            self.retry = None;
             self.track_key = None;
             self.cover = None;
             self.backdrop = None;
             return self.emitted.take().map(|_| None);
         };
 
+        let web = is_web(&r.app_id);
         let key = (r.app_id, r.title.clone(), r.artist.clone(), r.album.clone());
         let same_track = self.track_key.as_ref() == Some(&key);
         if !same_track {
             // Không có ca sĩ thì tên album chung chưa đủ để coi là cùng bìa.
-            let same_album = !r.album.is_empty() && !r.artist.is_empty()
+            self.retry = web.then(|| (Instant::now() + Duration::from_millis(450), 0));
+            let same_album = !web && !r.album.is_empty() && !r.artist.is_empty()
                 && self.track_key.as_ref().is_some_and(|k| (&k.0, &k.2, &k.3) == (&key.0, &key.2, &key.3));
             self.track_key = Some(key);
             if !same_album {
@@ -827,13 +874,23 @@ impl MediaState {
                 self.backdrop = None;
             }
         }
-        if self.cover.is_none() && r.has_cover {
-            // Cùng bài nhưng bìa tới trễ hơn tên bài: giải mã rồi gửi lại.
-            let bytes = fetch_cover();
-            self.cover = bytes.as_ref().and_then(|b| decode(b, cover_px));
-            // 548 là chiều cao trang lời, còn ô nhạc vẽ `cover_px` cho 65.
-            self.backdrop = bytes.as_ref().and_then(|b| decode(b, (cover_px * 548).div_ceil(130)))
-                .filter(|p| p.0.w.min(p.0.h) > cover_px);
+        if same_track && let (Some(old), Some(icon)) = (&self.cover, &r.source_icon)
+            && source_logo(old, icon)
+        {
+            self.cover = None;
+            self.backdrop = None;
+        }
+        if r.has_cover && (web || self.cover.is_none())
+            && let Some(bytes) = fetch_cover()
+            && let Some(pic) = decode(&bytes, cover_px)
+            && !r.source_icon.as_ref().is_some_and(|icon| source_logo(&pic, icon))
+        {
+            self.retry = None;
+            if self.cover.as_ref().is_none_or(|old| old.0.w != pic.0.w || old.0.h != pic.0.h || old.0.px != pic.0.px) {
+                self.cover = Some(pic);
+                self.backdrop = decode(&bytes, (cover_px * 548).div_ceil(130))
+                    .filter(|p| p.0.w.min(p.0.h) > cover_px);
+            }
         }
 
         let settling = same_track
@@ -847,7 +904,7 @@ impl MediaState {
             Some(p) if settling => p.position,
             _ => resolve_position(r.raw_pos_ms, r.last_updated_ft, now_ft, r.playing, r.length),
         };
-        let video = is_web(self.track_key.as_ref().map_or("", |k| k.0.as_str())) && r.album.is_empty();
+        let video = web && r.album.is_empty();
         let next = Media {
             title: r.title,
             artist: r.artist,
@@ -869,6 +926,7 @@ impl MediaState {
             let same_meta = prev.title == next.title
                 && prev.artist == next.artist
                 && prev.album == next.album
+                && prev.video == next.video
                 && prev.cover == next.cover
                 && prev.playing == next.playing
                 && prev.length == next.length
@@ -958,6 +1016,7 @@ mod tests {
             can_prev: true,
             can_next: true,
             can_seek: true,
+            source_icon: None,
             has_cover,
         }
     }
@@ -1073,6 +1132,64 @@ mod tests {
         assert_eq!(tell("Hai", "A", "Mới"), 2);
         assert_eq!(tell("Ba", "", "Chung"), 3);
         assert_eq!(tell("Bốn", "", "Chung"), 4);
+    }
+
+    #[test]
+    fn browser_ignores_logo_and_accepts_late_or_updated_art() {
+        fn decode(bytes: &[u8], side: u32) -> Option<Pic> {
+            let mut px = [bytes[0], 80, 20, 255].repeat((side * side) as usize);
+            if bytes[0] == 1 { px[..(side * side) as usize].fill(0); }
+            Some(Pic(Arc::new(Bitmap { w: side, h: side, px })))
+        }
+        for id in ["Chrome", "MSEdge", "Brave", "Opera", "Vivaldi", "308046B0AF4A39CB", "Firefox", "Waterfox"] {
+            let mut state = MediaState::default();
+            let mut read = |data: Option<u8>, has_cover| {
+                let r = RawMedia {
+                    app_id: id.into(), source_icon: decode(&[1], 64),
+                    ..sample_raw("Chrome", 0, 0, has_cover)
+                };
+                state.apply(Some(r), 1, 0, 80, || data.map(|v| vec![v]), decode);
+                state.emitted.clone().unwrap()
+            };
+            let missing = read(None, false);
+            assert!(missing.cover.is_none() && missing.backdrop.is_none());
+            let logo = read(Some(1), true);
+            assert!(logo.cover.is_none() && logo.backdrop.is_none());
+            assert!(read(None, true).cover.is_none());
+            let art = read(Some(150), true);
+            assert!(art.cover.is_some() && art.backdrop.is_some());
+            assert_eq!(read(Some(1), true).cover, art.cover);
+            assert_eq!(read(None, true).cover, art.cover);
+            assert_eq!(read(Some(220), true).cover.unwrap().0.px[0], 220);
+            assert!(state.retry.is_none());
+        }
+    }
+
+    #[test]
+    fn missing_browser_art_retries_only_three_times() {
+        let mut state = MediaState::default();
+        for n in 0..=3 {
+            let r = RawMedia { app_id: "Chrome".into(), ..sample_raw("A", 0, 0, true) };
+            state.apply(Some(r), n, 0, 65, || None, counting_decode);
+            if n < 3 {
+                let (at, _) = state.retry.unwrap();
+                assert!(!state.retry_due(at - Duration::from_millis(1)));
+                assert!(state.retry_due(at));
+            }
+        }
+        assert!(state.retry.is_none());
+    }
+
+    #[test]
+    fn browser_drops_cover_for_next_song_in_same_album() {
+        let mut state = MediaState::default();
+        let track = |title, has_cover| RawMedia {
+            app_id: "Chrome".into(), album: "Playlist".into(),
+            ..sample_raw(title, 0, 0, has_cover)
+        };
+        state.apply(Some(track("A", true)), 1, 0, 130, || Some(vec![1]), counting_decode);
+        let next = state.apply(Some(track("B", false)), 2, 0, 130, || None, counting_decode).flatten().unwrap();
+        assert!(next.cover.is_none() && next.backdrop.is_none());
     }
 
     #[test]

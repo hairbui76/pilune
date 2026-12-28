@@ -584,7 +584,7 @@ fn refresh(
     }
     state.app_ids = live_ids;
     state.raw.clone_from(&raw);
-    let (toasts, updated_list) = state.tracker.update(raw);
+    let (toasts, updated_list) = state.tracker.update_with_quiet(raw, crate::control::power::quiet);
     state.tracker.mark_seen(ids);
     for notice in toasts {
         emit(Event::Notice(notice));
@@ -1128,6 +1128,17 @@ impl NoticeTracker {
         }
     }
 
+    // Read Windows DND only on arrival. The control panel cache can be stale when closed.
+    fn update_with_quiet(&mut self, raw: Vec<Notice>, quiet: impl FnOnce() -> Option<bool>)
+        -> (Vec<Notice>, Option<Vec<Notice>>)
+    {
+        let (mut toasts, list) = self.update(raw);
+        if !toasts.is_empty() && quiet() == Some(true) {
+            toasts.clear();
+        }
+        (toasts, list)
+    }
+
     fn update(&mut self, mut raw: Vec<Notice>) -> (Vec<Notice>, Option<Vec<Notice>>) {
         raw.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
 
@@ -1268,6 +1279,16 @@ mod tests {
         assert_eq!(tracker.seen.len(), 2);
         assert!(!tracker.should_load(MAX_NOTICES, 0));
         assert!(tracker.update(vec![fake_notice(0, 0)]).0.is_empty());
+    }
+
+    #[test]
+    fn quiet_hours_keep_history_without_replaying_toasts() {
+        let mut tracker = NoticeTracker::default();
+        tracker.update_with_quiet(vec![], || panic!());
+        let (toasts, list) = tracker.update_with_quiet(vec![fake_notice(1, 1)], || Some(true));
+        assert!(toasts.is_empty());
+        assert_eq!(list.unwrap().len(), 1);
+        assert!(tracker.update_with_quiet(vec![fake_notice(1, 1)], || panic!()).0.is_empty());
     }
 
     #[test]

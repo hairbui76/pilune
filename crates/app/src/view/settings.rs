@@ -1005,6 +1005,7 @@ fn hello(cx: &Cx, s: &Settings) -> Vec<N> {
 
     let mut out = vec![
         screen_map(cx),
+        group("", vec![update_row(app)]),
         title(t!("Bạn muốn chỉnh gì?", "What do you want to change?")).pad(4.0, 0.0, 0.0, 8.0),
         tiles(vec![
             goal("k-clock-alarm", t!("Dáng pill hoặc notch", "Pill or notch shape"), t!("Nổi, dính mép, vị trí", "Floating, attached, position"), Do::Open(Tab::Pill)),
@@ -2606,7 +2607,9 @@ const PREVIEW_TILE_RAD: f32 = 17.0 * PREVIEW_SCALE;
 /// Nửa đường qua khe giữa pill giả lập và cột kho để kéo trong kho không tự nhảy vào pill.
 const PREVIEW_AWAY: f32 = 22.0;
 const SPARE_GAP: f32 = 8.0;
-const SPARE_CELL: (f32, f32) = ((SPARE_W - SPARE_GAP) * 0.5, 36.0);
+// Leave the thumb and its hit area outside both columns of draggable cards.
+const SPARE_SCROLL_GUTTER: f32 = 10.0;
+const SPARE_CELL: (f32, f32) = ((SPARE_W - SPARE_GAP - SPARE_SCROLL_GUTTER) * 0.5, 36.0);
 const SPARE_HEAD_H: f32 = 26.0;
 const ABOUT_TILE_H: f32 = 52.0;
 
@@ -4107,7 +4110,32 @@ fn update_row(app: &pilune_core::app::App) -> N {
         state if state.busy() => blank(Len::Px(1.0), 1.0),
         _ => button(t!("Tìm bản mới", "Check for updates"), Action::CheckUpdate),
     };
-    setting(t!("Bản mới", "Updates"), &app.update.text(), right)
+    let version = env!("CARGO_PKG_VERSION");
+    if app.update == Update::NotInstalled {
+        return setting(&format!("Pilune {version}"), &app.update.text(), right);
+    }
+    let auto = if app.config.updates.auto {
+        t!("Tự động cập nhật", "Automatic updates on")
+    } else {
+        t!("Đã tắt tự cập nhật", "Automatic updates off")
+    };
+    let now = app.unix();
+    let checked = match app.update_checked.filter(|&at| at <= now) {
+        Some(at) => tf!("Đã kiểm tra {}", "Last checked {}", pilune_core::fmt::ago(at, now)),
+        None => t!("Chưa kiểm tra", "Not checked yet").into(),
+    };
+    let status = if let Some(at) = app.update_retry.filter(|&at| at > now) {
+        let time = pilune_core::fmt::reset(&app.clock, at.saturating_add(59));
+        tf!("GitHub giới hạn yêu cầu. Thử lại lúc {time}", "GitHub rate limit. Try again at {time}")
+    } else {
+        app.update.text()
+    };
+    let info = col([
+        ellipsis(format!("Pilune {version} · {auto}"), 14.0, 600),
+        ellipsis(&status, 13.0, 500),
+        ellipsis(&checked, 13.0, 500).color(MUTED),
+    ]).grow();
+    line(vec![info, right]).h(Len::Px(74.0))
 }
 
 fn about(cx: &Cx, s: &Settings) -> Vec<N> {
@@ -4353,5 +4381,25 @@ fn focus_pictures() {
         draw(super::pill::pill_body(&Cx::new(&app, 0, &ink)), "blocked");
         app.on(app.now + 1_500_000, Msg::Event(pilune_core::msg::Event::Wake));
         draw(super::pill::pill_body(&Cx::new(&app, 0, &ink)), "done");
+    }
+}
+
+#[test]
+fn update_panels() {
+    use pilune_ui::{Ink, layout, paint, save_png, sample_pic};
+    let Some(dir) = std::env::var_os("PILUNE_UPDATE_IMAGES") else { return };
+    let ink = Ink::new().unwrap();
+    let mut app = pilune_core::sample::app(&|name| sample_pic(&ink, name));
+    for (name, state) in [("latest", Update::Latest), ("ready", Update::Ready("0.2.0".into()))] {
+        app.update_checked = Some(app.unix() - 900);
+        app.update = state;
+        let cx = Cx::new(&app, 0, &ink);
+        for tab in [Tab::Hello, Tab::About] {
+            let page = settings(&cx, &Settings { tab, ..Default::default() });
+            let (w, h) = window_size(&cx);
+            let laid = layout(&ink, &page, w, h);
+            let path = std::path::Path::new(&dir).join(format!("{tab:?}-{name}.png"));
+            save_png(&paint(&ink, &page, &laid, 1.), &path).unwrap();
+        }
     }
 }

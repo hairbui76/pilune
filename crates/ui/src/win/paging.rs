@@ -205,6 +205,7 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
             self.inner.glide(&mut st, index);
         }
         place(&mut st);
+        self.inner.sync_region(&mut st);
         Ok(())
     }
 }

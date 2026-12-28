@@ -12,7 +12,7 @@ use pilune_core::data::{
 use pilune_core::fmt;
 use pilune_core::msg::{Action, Menu, Page, Place};
 use pilune_ui::node::{
-    Align, Fill, Gesture, Key, Kind, Len, Motion, Node, Shape, TextStyle, icon, pic, row, shape,
+    Align, Fill, Gesture, Key, Kind, Len, Motion, Node, Shape, TextStyle, col, icon, pic, row, shape,
     stack, text,
 };
 
@@ -22,7 +22,10 @@ use super::{Cx, digits, ellipsis, single_line, speaker_icon, tool_logo};
 
 /// Chiều cao viên pill ở trạng thái thu gọn: luôn khớp với chiều cao thanh đang đặt (Nổi và Notch).
 fn pill_h(cx: &Cx) -> f32 {
-    f32::from(cx.app.bar_size(true))
+    let h = f32::from(cx.app.bar_size(true));
+    if cx.app.terminal_alert.is_none() && cx.app.pill_visible_on(cx.monitor) && matches!(cx.app.pill, Pill::Notice(_)) {
+        h.max(60.)
+    } else { h }
 }
 const MAX_PILL_W: f32 = 440.0;
 /// Bề rộng của pill nhạc. Bài có câu hát dài thì rộng thêm, nhiều nhất tới [`LYRIC_MAX_W`], dài nữa thì xuống hai dòng.
@@ -109,7 +112,10 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
             ("focus-block", content, Some(max_w), None)
         }
         Pill::Said(msg) => ("said", pill_said(msg, h), None, None),
-        Pill::Notice(notice) => ("notice", pill_notice(notice, h), None, None),
+        Pill::Notice(notice) => {
+            let w = max_w.min((cx.screen_w() * 0.5).max(180.));
+            ("notice", pill_notice(notice, w, h), Some(w), None)
+        }
         Pill::Ci(pull) => ("ci", pill_ci(pull, h), None, None),
         Pill::Site(site) => ("site", pill_site(site, h), None, None),
         Pill::Code { code, ends, .. } => ("code", pill_code(cx, code, *ends, h), Some(226.0), None),
@@ -157,8 +163,18 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
         );
     }
 
+    if !pill.is_news() && !drop_file && cx.app.pill_unread(cx.monitor) {
+        let dot = Node::new(Kind::Space).size(6., 6.).bg(cx.theme().accent).radius(3.);
+        layers.push(row([dot]).w(Len::Fill(1.)).h(Len::Fill(1.))
+            .justify(Align::End).align(Align::End).pad(0., 0., 7., 6.));
+    }
+
     let mut body = if layers.len() == 1 { layers.pop().unwrap() } else { stack(layers) };
-    body = body.h(Len::Px(h)).max_w(max_w).key(Key::at("pill", name), Motion::Slide);
+    let (key, motion) = match pill {
+        Pill::Notice(n) => (Key::at("pill-notice", n.id), Motion::PageForward),
+        _ => (Key::at("pill", name), Motion::Slide),
+    };
+    body = body.h(Len::Px(h)).max_w(max_w).key(key, motion);
     if let Some(w) = fixed_w {
         body = body.w(Len::Px(w));
     }
@@ -214,9 +230,9 @@ pub(crate) fn wave_height(level: f32) -> f32 {
 
 fn pill_media(cx: &Cx, media: &Media, show_wait: bool, w: f32, h: f32) -> Node<Action> {
     let theme = cx.theme();
-    let cover = match &media.cover {
+    let cover = match media.cover.as_ref().or_else(|| cx.app.current_cover()) {
         Some(p) => pic(p, 23.0, 23.0).radius(6.5),
-        None => Node::new(Kind::Space).size(23.0, 23.0).radius(6.5),
+        None => row([text("♪", 17., 600).color(MUTED)]).size(23., 23.).center(),
     };
     let bars: Vec<Node<Action>> = cx
         .wave
@@ -479,18 +495,19 @@ fn build_pill_battery_shell(color: Color) -> Pic {
     Pic(Arc::new(Bitmap { w: W, h: H, px }))
 }
 
-fn pill_notice(notice: &Notice, h: f32) -> Node<Action> {
-    let app_pic = match &notice.icon {
-        Some(p) => pic(p, 16.0, 16.0),
-        None => Node::new(Kind::Space).size(16.0, 16.0),
+fn pill_notice(notice: &Notice, w: f32, h: f32) -> Node<Action> {
+    let mark = match &notice.icon {
+        Some(p) => pic(p, 32., 32.),
+        None => icon("f-alert", 24.).color(MUTED),
     };
-    let title = if notice.title.is_empty() { &notice.app } else { &notice.title };
-    let body = single_line(&notice.body);
-    let mut kids = vec![app_pic, ellipsis(title, 14.5, 600).color(WHITE)];
-    if !body.is_empty() {
-        kids.push(ellipsis(body, 14.5, 500).color(MUTED));
+    let title = if notice.title.trim().is_empty() { &notice.app } else { &notice.title };
+    let mut lines = vec![ellipsis(title, 15., 650).color(WHITE)];
+    let body = if notice.body.trim().is_empty() { &notice.app } else { &notice.body };
+    if !body.is_empty() && body != title {
+        lines.push(ellipsis(body, 14.5, 500).color(WHITE.alpha(0.84)));
     }
-    row(kids).h(Len::Px(h)).pad(14.0, 0.0, 14.0, 0.0).gap(9.0)
+    row([row([mark]).size(36., 36.).center(), col(lines).gap(2.).grow().align(Align::Start)])
+        .size(w, h).pad(14., 0., 22., 0.).gap(10.).align(Align::Center)
 }
 
 /// Tin hỏng: icon, việc gì, ở đâu, rồi chấm đỏ.

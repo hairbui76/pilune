@@ -1713,6 +1713,11 @@ pub fn parse(text: &str) -> Result<Config, String> {
         let new = BarConfig::default();
         (cfg.bar.left, cfg.bar.right) = (new.left, new.right);
     }
+    // Mỗi cụm chỉ có một khoá khung. Bên phải được ưu tiên vì bên trái
+    // mặc định đã có "apps" khi người dùng chỉ khai báo danh sách bên phải.
+    let mut clusters = std::collections::HashSet::new();
+    cfg.bar.right.retain(|id| clusters.insert(id.clone()));
+    cfg.bar.left.retain(|id| clusters.insert(id.clone()));
     if cfg.pill.tiles == OLD_TILES {
         cfg.pill.tiles = default_tiles();
     }

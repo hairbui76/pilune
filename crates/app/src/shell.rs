@@ -103,6 +103,7 @@ const TIMER_TASKMGR_VIS: usize = 9;
 const TIMER_ART_IDLE: usize = 10;
 const TIMER_SWITCH: usize = 11;
 const TIMER_DISPLAY: usize = 12;
+const TIMER_BAR_NEAR: usize = 13;
 /// Đóng bảng quá 10 giây thì bỏ hẳn bộ phát bìa động để trả RAM.
 const ART_IDLE_MS: u32 = 10_000;
 /// Chu kỳ kiểm tra cửa sổ Trình quản lý tác vụ có bị thu nhỏ hay che kín không (chỉ chạy khi cửa sổ đang mở).
@@ -115,6 +116,8 @@ const TRAY_MENU_OPENS: Ms = 3_000;
 const WAVE_MS: u32 = 100;
 /// Chỉ chạy khi có app toàn màn hình ở chế độ `cham_mep`.
 const FS_EDGE_MS: u32 = 50;
+/// Chỉ chạy khi thanh tự ẩn đang trượt ra.
+const BAR_NEAR_MS: u32 = 100;
 
 /// Cửa sổ nào của Pilune: thanh không bao giờ nhận phím, còn pill và thẻ thì có khi mở bằng cách bấm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,6 +359,9 @@ struct Shell {
     wave_step: usize,
     wave_on: bool,
     fs_edge_on: bool,
+    watch_edge: bool,
+    /// Monitor of the revealed bar, and the one whose bar the cursor is on.
+    edge_near: Option<(usize, Option<usize>)>,
     art_player: Option<ArtPlayer>,
     art_surface_id: u64,
     art_idle: ArtIdle,
@@ -683,6 +689,8 @@ fn start(opt: Options) -> windows::core::Result<()> {
         wave_step: 0,
         wave_on: false,
         fs_edge_on: false,
+        watch_edge: false,
+        edge_near: None,
         art_player: None,
         art_surface_id: 0,
         art_idle: ArtIdle::default(),
@@ -1599,6 +1607,7 @@ impl Shell {
                 let queue = self.queue.clone();
                 let bar = Win::new(&self.ui, false, move |x| queue.push(item(x, Role::Pill(i), i)))?;
                 // Thanh dưới cùng không cần một HWND cao từ đỉnh đến đáy màn hình.
+                bar.desktop_strip(frames::desktop_spaces())?;
                 bar.compact_overlay(true);
                 bar.drag_room(320.0);
                 let queue = self.queue.clone();
@@ -1729,6 +1738,43 @@ impl Shell {
         }
     }
 
+    // A revealed bar has gaps that belong to the app below, so leaving an island is not leaving the bar.
+    // Ask for the cursor only while the bar is out, never while it is tucked.
+    fn watch_bar_edge(&mut self) {
+        let want = !self.app.away && self.app.config.bar.auto_hide.enabled() && self.app.bar_up.is_some();
+        if want != self.watch_edge {
+            self.watch_edge = want;
+            self.edge_near = None;
+            self.timer(TIMER_BAR_NEAR, want.then_some(BAR_NEAR_MS));
+        }
+    }
+
+    fn mouse_at_bar(&mut self) {
+        let Some(up) = self.app.bar_up.filter(|_| self.watch_edge) else { return };
+        let mut p = POINT::default();
+        // SAFETY: Read only.
+        if unsafe { GetCursorPos(&mut p) }.is_err() { return; }
+        let near = self.monitors.iter().position(|m| {
+            let info = &m.screen.info;
+            let x = (p.x - info.rect.x) as f32 / info.scale;
+            let y = (p.y - info.rect.y) as f32 / info.scale;
+            frames::near_bar(&m.bar_frames, x, y) || (self.app.dock.is_some_and(|d| d.x.is_some())
+                && m.bar_frames.iter().any(|f| f.id == Key::of("dock")
+                    && x >= f.rect.x && x < f.rect.x + f.rect.w && y >= f.rect.y && y < f.rect.y + f.rect.h))
+        });
+        let before = self.edge_near.replace((up, near));
+        if before == Some((up, near)) { return; }
+        // Another screen's bar may have been the last one under the cursor. Only the current holder reacts.
+        for left in [Some(up), before.and_then(|b| b.1)].into_iter().flatten() {
+            if near != Some(left) {
+                self.queue.push(Item::Msg(Msg::Do(left, Action::BarNear(false))));
+            }
+        }
+        if let Some(i) = near {
+            self.queue.push(Item::Msg(Msg::Do(i, Action::BarNear(true))));
+        }
+    }
+
     fn fs_edge_tick(&mut self) {
         if self.app.config.bar.fullscreen != FullscreenBar::EdgeTouch || self.app.away {
             self.set_fs_edge();
@@ -1790,6 +1836,7 @@ impl Shell {
 
     fn render_once(&mut self) {
         self.set_fs_edge();
+        self.watch_bar_edge();
         // Trả tiêu điểm trước khi ẩn cửa sổ, lúc Windows vẫn biết bảng nào đang ở trước.
         let typing = self.wants_typing();
         let entering = self.typing != typing;
@@ -1830,7 +1877,7 @@ impl Shell {
                     m.lyric_room = frames::steady_room(m.lyric_room, room);
                 }
                 let busy = self.app.sorting.is_some() || self.app.open.is_some();
-                let bar = if layout_bar(self.app.bar_tucked(i), busy, !self.monitors[i].clusters.is_empty()) {
+                let mut bar = if layout_bar(self.app.bar_tucked(i), busy, !self.monitors[i].clusters.is_empty()) {
                     let (bar, clusters) = frames::bar(&self.cx(i), w);
                     self.monitors[i].clusters = clusters;
                     bar
@@ -1838,10 +1885,23 @@ impl Shell {
                     vec![frames::tucked_strip(&self.cx(i), w)]
                 };
                 let m = &mut self.monitors[i];
+                if self.watch_edge && !self.app.bar_tucked(i) {
+                    // Crossing a gap generates WM_MOUSELEAVE on the visible
+                    // island. Only the actual screen position ends a hover.
+                    for f in &mut bar {
+                        if f.enter == Some(Action::BarNear(true)) { f.enter = None; }
+                        if f.leave == Some(Action::BarNear(false)) { f.leave = None; }
+                    }
+                }
                 if m.bar_frames != bar {
+                    let crossing = !self.app.config.pill_apart() && crosses_pill(&m.bar_frames, &bar, w);
                     m.bar_frames.clone_from(&bar);
+                    m.bar.clip_to_cluster(frames::dock_clip(&m.clusters));
                     let tucked = self.app.bar_tucked(i);
-                    if std::mem::replace(&mut m.bar_tucked, tucked) != tucked {
+                    let changed = std::mem::replace(&mut m.bar_tucked, tucked) != tucked;
+                    if crossing {
+                        m.bar.set_slide(bar, 0);
+                    } else if changed {
                         m.bar.set_slide(bar, self.app.config.bar.slide);
                     } else {
                         m.bar.set(bar);
@@ -3555,6 +3615,7 @@ impl Shell {
             }
             TIMER_CHECK => self.check_step(),
             TIMER_FS_EDGE => self.fs_edge_tick(),
+            TIMER_BAR_NEAR => self.mouse_at_bar(),
             TIMER_TRAY => self.tray_menu_tick(),
             TIMER_HOP => self.hop_tick(),
             TIMER_TASKMGR_VIS => self.taskmgr_vis_tick(),
@@ -4358,6 +4419,19 @@ fn perf_sample() {
     app.sample.gpu = Some(0);
     assert!(sample_dirty(&app, old, true));
 }
+
+// Khi đổi bên, đặt ngay cả nền và hàng icon vào vị trí mới để không trượt xuyên qua pill.
+fn crosses_pill(old: &[Frame<Action>], new: &[Frame<Action>], width: f32) -> bool {
+    let middle = width * 0.5;
+    new.iter().any(|next| old.iter().any(|prev| {
+        let (r, p) = (next.rect, prev.rect);
+        next.id == prev.id && ((p.x + p.w <= middle && r.x >= middle) || (r.x + r.w <= middle && p.x >= middle))
+    }))
+}
+
+#[cfg(test)]
+#[path = "bar_overlap.rs"]
+mod bar_overlap;
 
 fn layout_bar(tucked: bool, busy: bool, cached: bool) -> bool {
     !tucked || busy || !cached

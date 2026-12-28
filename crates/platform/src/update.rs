@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+use crate::tokens::now_unix;
 
 use pilune_core::msg::{Emit, Event};
 use pilune_core::update::{self, Release, Update};
@@ -24,7 +25,7 @@ use crate::worker::{self, PollHandle, Worker};
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const SETUP: &str = "Pilune-Setup.exe";
-const DAY: Duration = Duration::from_secs(24 * 3600);
+const DAY: i64 = 24 * 3600;
 /// Nhịp xem đã tới giờ hỏi chưa, tính theo nhịp 2 giây của [`Worker`].
 const HOUR: u32 = 1800;
 /// Để máy mở xong xuôi rồi mới ra mạng.
@@ -77,7 +78,7 @@ impl Kept {
 
     fn write(&self, dir: &Path) -> io::Result<()> {
         let v = serde_json::json!({ "version": self.version, "sha256": self.sha256, "tried": self.tried });
-        fs::write(dir.join("ready.json"), v.to_string())
+        crate::files::write_atomic(&dir.join("ready.json"), v.to_string().as_bytes())
     }
 
     /// Bộ cài đang chờ, mới hơn bản `current`.
@@ -96,6 +97,12 @@ impl Kept {
             }
         }
         if sha.hex()? == self.sha256 { Ok(path) } else { Err(damaged()) }
+    }
+}
+
+fn discard_setup(dir: &Path) {
+    for name in ["ready.json", SETUP, "Pilune-Setup.part"] {
+        let _ = fs::remove_file(dir.join(name));
     }
 }
 
@@ -135,7 +142,7 @@ fn install_from(dir: &Path, current: &str, auto: impl Fn() -> bool, run: impl Fn
         return false;
     }
     let Ok(setup) = kept.setup(dir) else {
-        let _ = fs::remove_dir_all(dir);
+        discard_setup(dir);
         return false;
     };
     kept.tried = true;
@@ -143,29 +150,117 @@ fn install_from(dir: &Path, current: &str, auto: impl Fn() -> bool, run: impl Fn
     kept.write(dir).is_ok() && run(&setup).is_ok()
 }
 
-/// `None` là chưa có bản phát hành nào.
-fn latest(url: &str) -> io::Result<Option<Release>> {
-    let headers = [("Accept", "application/vnd.github+json")];
-    let reply = http::send("GET", url, &headers, None, 1 << 20, Duration::from_secs(20), Redirects::SameHost)?;
-    match reply.status {
-        404 => Ok(None),
-        200 => update::parse(&reply.body)
-            .map(Some)
-            .ok_or_else(|| io::Error::other(t!("bản phát hành thiếu bộ cài", "The release has no usable installer"))),
-        status => Err(io::Error::other(tf!("GitHub trả mã {status}", "GitHub returned HTTP {status}"))),
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Checks {
+    checked: Option<i64>,
+    retry: Option<i64>,
+    limited_at: Option<i64>,
+    wait_seconds: Option<i64>,
+    etag: Option<String>,
+    release: Option<Release>,
+}
+
+impl Checks {
+    fn read(dir: &Path, now: i64) -> Self {
+        let mut state: Self = File::open(dir.join("check.json")).ok()
+            .and_then(|f| serde_json::from_reader(f.take(64 << 10)).ok()).unwrap_or_default();
+        if state.release.as_ref().is_some_and(|r| !r.valid()) {
+            state.release = None;
+            state.checked = None;
+        }
+        state.checked = state.checked.filter(|&t| t > 0 && t <= now);
+        state.retry = state.retry.filter(|&until| {
+            until > now && state.limited_at.is_some_and(|at| at > 0 && at <= now && Some(until - at) == state.wait_seconds)
+        });
+        state.etag = state.etag.filter(|s| state.release.is_some() && valid_etag(s));
+        state
+    }
+
+    fn save(&self, dir: &Path) -> io::Result<()> {
+        crate::files::write_atomic(&dir.join("check.json"), &serde_json::to_vec(self)?)
+    }
+
+    fn recent(&self, now: i64) -> bool {
+        self.checked.is_some_and(|at| (0..DAY).contains(&(now - at)))
     }
 }
 
+fn valid_etag(value: &str) -> bool {
+    let tag = value.strip_prefix("W/").unwrap_or(value);
+    tag.len() >= 2 && tag.starts_with('"') && tag.ends_with('"')
+        && tag[1..tag.len()-1].bytes().all(|b| b.is_ascii_graphic() && b != b'"')
+}
+
+fn retry_time(value: &str, now: i64) -> Option<i64> {
+    if let Ok(seconds) = value.parse::<i64>() {
+        return now.checked_add(seconds);
+    }
+    use windows::Win32::{Foundation::{FILETIME, SYSTEMTIME}, Networking::WinHttp::WinHttpTimeToSystemTime, System::Time::SystemTimeToFileTime};
+    let mut st = SYSTEMTIME::default();
+    let mut ft = FILETIME::default();
+    // SAFETY: HSTRING sống suốt lời gọi, hai vùng đích đúng kiểu và ghi được.
+    unsafe {
+        WinHttpTimeToSystemTime(&windows::core::HSTRING::from(value), &mut st).ok()?;
+        SystemTimeToFileTime(&st, &mut ft).ok()?;
+    }
+    Some(crate::procs::filetime_to_unix((u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime)))
+}
+
+fn latest(url: &str, checks: &mut Checks) -> io::Result<()> {
+    let mut headers = vec![("Accept", "application/vnd.github+json")];
+    if let Some(tag) = checks.etag.as_deref() {
+        headers.push(("If-None-Match", tag));
+    }
+    let reply = http::send("GET", url, &headers, None, 1 << 20, Duration::from_secs(20), Redirects::SameHost)?;
+    let now = now_unix();
+    match reply.status {
+        404 => {
+            checks.release = None;
+            checks.etag = None;
+        }
+        200 => {
+            let release = update::parse(&reply.body)
+                .ok_or_else(|| io::Error::other(t!("bản phát hành thiếu bộ cài", "The release has no usable installer")))?;
+            checks.release = Some(release);
+            checks.etag = reply.etag.filter(|s| valid_etag(s));
+        }
+        304 if checks.etag.is_some() && checks.release.is_some() => {}
+        status => {
+            if matches!(status, 403 | 429) {
+                checks.limited_at = Some(now);
+                checks.retry = [reply.retry_after.as_deref().and_then(|s| retry_time(s, now)),
+                    reply.rate_reset.and_then(|s| s.parse().ok())]
+                    .into_iter().flatten().filter(|&t| t > now && t < 253_402_300_800).max().or(Some(now + 60));
+                checks.wait_seconds = checks.retry.map(|until| until - now);
+            }
+            return Err(io::Error::other(tf!("GitHub trả mã {status}", "GitHub returned HTTP {status}")));
+        }
+    }
+    checks.checked = Some(now);
+    checks.retry = None;
+    checks.limited_at = None;
+    checks.wait_seconds = None;
+    Ok(())
+}
+
 fn download(r: &Release, dir: &Path, percent: impl Fn(u8)) -> io::Result<()> {
-    let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir)?;
     let part = dir.join("Pilune-Setup.part");
+    let result = stage(r, &part, percent).and_then(|()| fs::rename(&part, dir.join(SETUP)));
+    if let Err(e) = result {
+        let _ = fs::remove_file(part);
+        return Err(e);
+    }
+    Kept { version: r.version.clone(), sha256: r.sha256.clone(), tried: false }.write(dir)
+}
+
+fn stage(r: &Release, part: &Path, percent: impl Fn(u8)) -> io::Result<()> {
     let cancel = AtomicBool::new(false);
     let mut from = crate::dl::net::open_stream(&r.url, None, &cancel)?;
     if from.status != 200 {
         return Err(io::Error::other(tf!("GitHub trả mã {}", "GitHub returned HTTP {}", from.status)));
     }
-    let (mut file, mut sha, mut buf) = (File::create(&part)?, Sha::new()?, vec![0; 64 << 10]);
+    let (mut file, mut sha, mut buf) = (File::create(part)?, Sha::new()?, vec![0; 64 << 10]);
     let (mut got, mut told) = (0u64, 0);
     loop {
         let n = from.read_chunk(&mut buf, &cancel)?;
@@ -187,11 +282,9 @@ fn download(r: &Release, dir: &Path, percent: impl Fn(u8)) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     if got != r.size || sha.hex()? != r.sha256 {
-        let _ = fs::remove_file(&part);
         return Err(damaged());
     }
-    fs::rename(&part, dir.join(SETUP))?;
-    Kept { version: r.version.clone(), sha256: r.sha256.clone(), tried: false }.write(dir)
+    Ok(())
 }
 
 type Log = Box<dyn Fn(&str, &str) + Send + Sync>;
@@ -200,8 +293,8 @@ struct Inner {
     dir: PathBuf,
     auto: AtomicBool,
     busy: AtomicBool,
-    /// Lần cuối hỏi được GitHub.
-    asked: Mutex<Option<SystemTime>>,
+    // Vẫn tôn trọng thời gian chờ nếu không ghi được cache.
+    unsaved_wait: Mutex<Option<(i64, i64)>>,
     emit: Emit,
     log: Log,
 }
@@ -211,18 +304,22 @@ impl Inner {
         (self.emit)(Event::Update(state));
     }
 
-    /// Người dùng tự bấm thì báo từng bước, còn chạy ngầm thì chỉ lên tiếng khi có bản mới.
+    fn timing(&self, checks: &Checks) {
+        (self.emit)(Event::UpdateTiming { checked: checks.checked, retry: checks.retry });
+    }
+
     fn check(&self, asked: bool) {
+        self.check_from(asked, update::LATEST, |r, percent| download(r, &self.dir, percent));
+    }
+
+    fn check_from(&self, asked: bool, url: &str, fetch: impl FnOnce(&Release, &dyn Fn(u8)) -> io::Result<()>) {
         if self.busy.swap(true, Ordering::AcqRel) {
             return;
         }
-        let done = self.look(asked);
-        self.busy.store(false, Ordering::Release);
-        match done {
-            Ok(state) => {
-                *self.asked.lock().unwrap() = Some(SystemTime::now());
-                self.tell(state);
-            }
+        let result = self.look(asked, url, fetch);
+        match result {
+            Ok(Some(state)) => self.tell(state),
+            Ok(None) => {}
             Err(e) => {
                 (self.log)("cap-nhat", &e.to_string());
                 self.tell(match Kept::waiting(&self.dir, CURRENT) {
@@ -232,20 +329,43 @@ impl Inner {
                 });
             }
         }
+        self.busy.store(false, Ordering::Release);
     }
 
-    fn look(&self, asked: bool) -> io::Result<Update> {
-        if asked {
-            self.tell(Update::Checking);
+    fn look(&self, asked: bool, url: &str, fetch: impl FnOnce(&Release, &dyn Fn(u8)) -> io::Result<()>) -> io::Result<Option<Update>> {
+        let now = now_unix();
+        let mut checks = Checks::read(&self.dir, now);
+        if let Some((start, until)) = *self.unsaved_wait.lock().unwrap() && (start..until).contains(&now) {
+            checks.retry = Some(until);
         }
-        let Some(r) = latest(update::LATEST)? else { return Ok(Update::NoRelease) };
+        let waiting = Kept::waiting(&self.dir, CURRENT);
+        if checks.retry.is_some() || !asked && !self.auto.load(Ordering::Acquire) {
+            self.timing(&checks);
+            return Ok(None);
+        }
+        if asked || !checks.recent(now) {
+            if asked {
+                self.tell(Update::Checking);
+            }
+            let result = latest(url, &mut checks);
+            if (result.is_ok() || checks.retry.is_some()) && let Err(e) = checks.save(&self.dir) {
+                *self.unsaved_wait.lock().unwrap() = checks.limited_at.zip(checks.retry);
+                (self.log)("cap-nhat", &e.to_string());
+            }
+            self.timing(&checks);
+            result?;
+        }
+        if let Some(k) = waiting && checks.release.as_ref().is_none_or(|r| {
+            update::newer(&k.version, &r.version) || k.version == r.version && k.sha256 == r.sha256
+        }) {
+            return Ok(Some(Update::Ready(k.version)));
+        }
+        let Some(r) = checks.release else { return Ok(Some(Update::NoRelease)) };
         if !update::newer(&r.version, CURRENT) {
-            return Ok(Update::Latest);
+            return Ok(Some(Update::Latest));
         }
-        if Kept::waiting(&self.dir, CURRENT).is_none_or(|k| k.sha256 != r.sha256) {
-            download(&r, &self.dir, |percent| self.tell(Update::Getting { version: r.version.clone(), percent }))?;
-        }
-        Ok(Update::Ready(r.version))
+        fetch(&r, &|percent| self.tell(Update::Getting { version: r.version.clone(), percent }))?;
+        Ok(Some(Update::Ready(r.version)))
     }
 }
 
@@ -265,7 +385,7 @@ impl Updater {
             dir: folder(&target.local_dir),
             auto: auto.into(),
             busy: false.into(),
-            asked: Mutex::default(),
+            unsaved_wait: Mutex::default(),
             emit,
             log: Box::new(log),
         });
@@ -274,27 +394,34 @@ impl Updater {
             let inner = inner.clone();
             worker.every(HOUR, move || {
                 let wait = if std::mem::take(&mut first) {
+                    let now = now_unix();
+                    let checks = Checks::read(&inner.dir, now);
+                    inner.timing(&checks);
                     match Kept::waiting(&inner.dir, CURRENT) {
                         Some(k) => inner.tell(Update::Ready(k.version)),
                         None if Kept::read(&inner.dir).is_some_and(|k| k.version == CURRENT) => {
                             (inner.emit)(Event::Say(tf!("Đã cập nhật lên Pilune {CURRENT}", "Updated to Pilune {CURRENT}")));
                         }
+                        None if checks.recent(now) => match checks.release {
+                            None => inner.tell(Update::NoRelease),
+                            Some(r) if !update::newer(&r.version, CURRENT) => inner.tell(Update::Latest),
+                            _ => {}
+                        },
                         None => {}
                     }
                     FIRST
                 } else {
                     Duration::ZERO
                 };
-                let due = inner.asked.lock().unwrap().is_none_or(|at| at.elapsed().is_ok_and(|e| e >= DAY));
-                if !due {
-                    return;
-                }
                 let inner = inner.clone();
                 worker::aside(move || {
                     std::thread::sleep(wait);
                     // Bộ cài của bản đang chạy đã xong việc.
-                    if Kept::waiting(&inner.dir, CURRENT).is_none() && !inner.busy.load(Ordering::Acquire) {
-                        let _ = fs::remove_dir_all(&inner.dir);
+                    if wait == FIRST && !inner.busy.swap(true, Ordering::AcqRel) {
+                        if Kept::waiting(&inner.dir, CURRENT).is_none() {
+                            discard_setup(&inner.dir);
+                        }
+                        inner.busy.store(false, Ordering::Release);
                     }
                     if inner.auto.load(Ordering::Acquire) {
                         inner.check(false);
@@ -321,15 +448,19 @@ impl Updater {
     pub fn install(&self) {
         if let Some(inner) = self.inner.clone() {
             worker::aside(move || {
+                if inner.busy.swap(true, Ordering::AcqRel) {
+                    return;
+                }
                 let opened = Kept::waiting(&inner.dir, CURRENT)
                     .ok_or_else(damaged)
                     .and_then(|k| k.setup(&inner.dir))
                     .and_then(|setup| run_setup(&setup, "--update"));
                 if let Err(e) = opened {
                     (inner.log)("cap-nhat", &e.to_string());
-                    let _ = fs::remove_dir_all(&inner.dir);
+                    discard_setup(&inner.dir);
                     inner.tell(Update::Failed(e.to_string()));
                 }
+                inner.busy.store(false, Ordering::Release);
             });
         }
     }
@@ -357,7 +488,8 @@ mod tests {
     }
 
     /// Trả lời đúng một lần rồi đóng.
-    fn serve(status: &'static str, body: Vec<u8>) -> String {
+    fn serve(status: &str, body: Vec<u8>) -> String {
+        let status = status.to_owned();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/ban-moi", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -368,6 +500,128 @@ mod tests {
             let _ = s.write_all(&body);
         });
         url
+    }
+
+    #[test]
+    fn portable_copy_never_starts_an_update() {
+        let worker = Worker::start();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let updater = Updater::start(&worker, true, Arc::new(move |e| tx.send(e).unwrap()), |_, _| {});
+        assert!(updater.inner.is_none());
+        updater.check();
+        assert!(matches!(rx.try_recv(), Ok(Event::Update(Update::NotInstalled))));
+    }
+
+    fn fake(dir: &Dir, emit: Emit) -> Inner {
+        Inner { dir: dir.0.clone(), auto: true.into(), busy: false.into(), unsaved_wait: Mutex::default(), emit, log: Box::new(|_, _| {}) }
+    }
+
+    fn metadata(version: &str, bytes: &[u8]) -> String {
+        let mut sha = Sha::new().unwrap();
+        sha.add(bytes).unwrap();
+        let body = serde_json::json!({"tag_name": version, "assets": [{
+            "name": SETUP, "size": bytes.len(), "digest": format!("sha256:{}", sha.hex().unwrap()),
+            "browser_download_url": format!("https://github.com/JunnDung/pilune/releases/download/v{version}/{SETUP}")
+        }]});
+        serve("200 OK\r\nETag: W/\"abc\"", body.to_string().into_bytes())
+    }
+
+    fn local_download(dir: &Path, r: &Release, bytes: &[u8], progress: &dyn Fn(u8)) -> io::Result<()> {
+        assert!(r.valid());
+        let mut local = r.clone();
+        local.url = serve("200 OK", bytes.to_vec());
+        download(&local, dir, progress)
+    }
+
+    #[test]
+    fn updates_reach_the_pill_and_install_only_the_newest_verified_copy() {
+        use pilune_core::{app::{App, Pill}, msg::Msg};
+        let dir = Dir::new("flow");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inner = fake(&dir, Arc::new(move |e| tx.send(e).unwrap()));
+        let run = |version, bytes: &[u8], sent: &[u8]| {
+            inner.check_from(false, &metadata(version, bytes), |r, progress| local_download(&dir.0, r, sent, progress));
+        };
+        inner.auto.store(false, Ordering::Release);
+        inner.check_from(false, "invalid", |_, _| panic!());
+        assert!(!dir.0.exists());
+        inner.auto.store(true, Ordering::Release);
+        run("9.0.0", b"one", b"one");
+        let mut app = App::new(Default::default(), Default::default());
+        for e in rx.try_iter() {
+            app.on(10, Msg::Event(e));
+        }
+        assert_eq!(app.pill, Pill::Said(update::ready_notice("9.0.0")));
+        assert!(app.update_checked.is_some());
+        let mut restarted = fake(&dir, Arc::new(|_| {}));
+        restarted.log = Box::new(|_, _| panic!("fresh cache should skip the network"));
+        restarted.check_from(false, "invalid", |_, _| panic!());
+        assert_eq!(Checks::read(&dir.0, now_unix()).etag.as_deref(), Some("W/\"abc\""));
+        restarted.log = Box::new(|_, _| {});
+        let next = |sent: &[u8]| {
+            restarted.check_from(true, &metadata("9.1.0", b"two"), |r, p| local_download(&dir.0, r, sent, p));
+        };
+        for bad in [b"tw".as_slice(), b"bad"] {
+            next(bad);
+            assert_eq!(fs::read(dir.0.join(SETUP)).unwrap(), b"one");
+        }
+        next(b"two");
+        assert_eq!(Kept::read(&dir.0).unwrap().version, "9.1.0");
+        assert!(!install_from(&dir.0, CURRENT, || false, |_| panic!()));
+        assert!(install_from(&dir.0, CURRENT, || true, |path| {
+            assert_eq!(fs::read(path)?, b"two");
+            Ok(())
+        }));
+    }
+
+    #[test]
+    fn conditional_request_reuses_validated_release_after_restart() {
+        let dir = Dir::new("conditional");
+        let mut state = Checks::default();
+        latest(&metadata("9.0.0", b"one"), &mut state).unwrap();
+        state.save(&dir.0).unwrap();
+        let mut restored = Checks::read(&dir.0, now_unix());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/latest", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let lines = BufReader::new(s.try_clone().unwrap()).lines().map(Result::unwrap)
+                .take_while(|l| !l.is_empty()).collect::<Vec<_>>();
+            write!(s, "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n").unwrap();
+            assert!(lines.iter().any(|l| l.eq_ignore_ascii_case("If-None-Match: W/\"abc\"")));
+        });
+        latest(&url, &mut restored).unwrap();
+        server.join().unwrap();
+        assert_eq!(restored.release, state.release);
+        state.release.as_mut().unwrap().url = "https://example.org/".into();
+        state.save(&dir.0).unwrap();
+        assert!(Checks::read(&dir.0, now_unix()).etag.is_none());
+    }
+
+    #[test]
+    fn server_waits_survive_restart_and_clock_or_file_errors_recover() {
+        let dir = Dir::new("limits");
+        let now = now_unix();
+        assert_eq!(retry_time("Wed, 21 Oct 2015 07:28:00 GMT", now), Some(1445412480));
+        for status in ["429 Too Many Requests\r\nRetry-After: 691200", "403 Forbidden\r\nRetry-After: 120", "429 Too Many Requests\r\nX-RateLimit-Reset: 1999999999"] {
+            let status = status.replace("1999999999", &(now + 180).to_string());
+            fake(&dir, Arc::new(|_| {})).check_from(true, &serve(&status, vec![]), |_, _| panic!());
+            let wait = Checks::read(&dir.0, now_unix()).retry.unwrap();
+            assert!(wait >= now + if status.contains("691200") { 8 * DAY } else { 120 });
+            let mut restarted = fake(&dir, Arc::new(|_| {}));
+            restarted.log = Box::new(|_, _| panic!("unexpected request"));
+            for manual in [false, true] {
+                restarted.check_from(manual, "invalid", |_, _| panic!());
+            }
+            assert!(Checks::read(&dir.0, wait).retry.is_none());
+            assert!(Checks::read(&dir.0, now - 1).retry.is_none());
+            fs::write(dir.0.join("check.json"), b"{").unwrap();
+        }
+        let inner = fake(&dir, Arc::new(|_| {}));
+        inner.check_from(false, "invalid", |_, _| panic!());
+        inner.check_from(false, &serve("404 Not Found", vec![]), |_, _| panic!());
+        assert!(Checks::read(&dir.0, now_unix()).recent(now_unix()));
+        assert!(!Checks::read(&dir.0, now - 1).recent(now - 1));
     }
 
     fn release(body: &[u8]) -> Release {
@@ -391,9 +645,11 @@ mod tests {
 
     #[test]
     fn missing_release_is_not_an_error() {
-        assert_eq!(latest(&serve("404 Not Found", b"{}".to_vec())).unwrap(), None);
-        assert!(latest(&serve("403 Forbidden", b"{}".to_vec())).is_err());
-        assert!(latest(&serve("200 OK", b"{}".to_vec())).is_err());
+        let mut checks = Checks::default();
+        latest(&serve("404 Not Found", b"{}".to_vec()), &mut checks).unwrap();
+        assert!(checks.release.is_none());
+        assert!(latest(&serve("403 Forbidden", b"{}".to_vec()), &mut checks).is_err());
+        assert!(latest(&serve("200 OK", b"{}".to_vec()), &mut checks).is_err());
     }
 
     #[test]
@@ -417,6 +673,16 @@ mod tests {
         assert!(!install_from(&dir.0, "0.1.0", || true, run), "đã thử một lần thì chờ người dùng bấm");
         assert_eq!(runs.get(), 1);
         assert!(Kept::waiting(&dir.0, "0.1.0").is_some_and(|k| k.tried));
+    }
+
+    #[test]
+    fn failed_replacement_keeps_the_verified_installer() {
+        let dir = Dir::new("replacement");
+        download(&release(b"previous"), &dir.0, |_| {}).unwrap();
+        let mut next = release(b"truncated");
+        next.size += 1;
+        assert!(download(&next, &dir.0, |_| {}).is_err());
+        assert!(Kept::waiting(&dir.0, CURRENT).unwrap().setup(&dir.0).is_ok());
     }
 
     #[test]

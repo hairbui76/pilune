@@ -144,6 +144,7 @@ const TIMER_TYPED: usize = 5;
 /// Tự cuộn vùng cuộn chứa các mốc khi đang kéo một món sát mép trên hoặc dưới.
 const TIMER_SORT_SCROLL: usize = 6;
 mod paging;
+mod region;
 const TIMER_PAGE: usize = 7;
 const FIRST_FRAME_WAIT: Duration = Duration::from_millis(2);
 const TIMER_TRIM: usize = 10;
@@ -1092,13 +1093,46 @@ fn build_shadow_mask(
     })
 }
 
+// Hit testing already clamps each viewport. Use the same offset for painting,
+// virtualized layers and subsequent wheel events when a list gets shorter.
+fn clamp_scrolls<A>(hit: &hit::HitTree<A>, scrolls: &mut HashMap<Key, f32>) {
+    if scrolls.is_empty() { return; }
+    for t in &hit.targets {
+        if let Some(y) = t.scroll_key.and_then(|key| scrolls.get_mut(&key)) {
+            *y = y.clamp(0., t.scroll_max);
+        }
+    }
+}
+
 impl<A: Clone + PartialEq> FrameVisual<A> {
+    // A scrollable list can reflow while its cards are still sliding. Sample once per
+    // press, including in gaps where there is no target in the destination layout.
+    fn press_target(&self, x: f32, y: f32, now: Instant) -> Option<hit::Target<A>> {
+        let target = hit::at(&self.hit, x, y);
+        let card = |t: &hit::Target<A>| {
+            t.clip.is_some() && t.key.is_some() && t.sort.as_ref().is_some_and(|s| s.make.is_some())
+        };
+        if target.is_some_and(|t| !card(t)) {
+            return target.cloned();
+        }
+        let mut best = None;
+        for t in self.hit.targets.iter().filter(|t| card(t)) {
+            let key = t.key?;
+            if !hit::rect_contains(t.clip?, x, y) { continue; }
+            let Some(rect) = self.view.scrolled_rect(key, self.frame.rect, now) else { continue };
+            if hit::rect_contains(rect, x, y) && best.is_none_or(|(prev, _, _)| self.view.above(key, prev)) {
+                best = Some((key, t, rect));
+            }
+        }
+        best.map(|(_, t, rect)| hit::Target { rect, ..t.clone() })
+    }
+
     fn new(
         ui: &Ui,
         parent: &ContainerVisual,
         frame: Frame<A>,
         scale: f32,
-        scrolls: &HashMap<Key, f32>,
+        scrolls: &mut HashMap<Key, f32>,
     ) -> windows::core::Result<Self> {
         let comp = ui.compositor();
         let now = Instant::now();
@@ -1113,6 +1147,7 @@ impl<A: Clone + PartialEq> FrameVisual<A> {
             scrolls,
         );
 
+        clamp_scrolls(&hit, scrolls);
         let start_rect = if !reduced {
             frame.from.unwrap_or(frame.rect)
         } else {
@@ -1324,7 +1359,7 @@ impl<A: Clone + PartialEq> FrameVisual<A> {
         scale: f32,
         scale_changed: bool,
         revived: bool,
-        scrolls: &HashMap<Key, f32>,
+        scrolls: &mut HashMap<Key, f32>,
     ) -> windows::core::Result<bool> {
         let comp = ui.compositor();
         let now = Instant::now();
@@ -1340,6 +1375,7 @@ impl<A: Clone + PartialEq> FrameVisual<A> {
         let new_laid = layout(ui.ink(), &next.content, next.rect.w, next.rect.h);
         let new_hit =
             hit::build_with_root(next.id, &next.content, &new_laid, (next.rect.x, next.rect.y), scrolls);
+        clamp_scrolls(&new_hit, scrolls);
 
         // Khung đang bị kéo thì đứng nguyên dưới chuột, chỉ cỡ và nội dung đổi theo.
         let at = self.held.map_or((next.rect.x, next.rect.y), |h| (h.x, h.y));
@@ -2072,8 +2108,8 @@ struct Want {
     y1: f32,
     view_h: f32,
     max: f32,
-    /// Trong nút có ảnh cửa sổ. Ảnh không trượt theo lò xo được nên cả nút phải nhảy tới nơi.
-    live: bool,
+    /// Keep window thumbnails and draggable items in sync with the hit tree.
+    instant: bool,
 }
 
 impl Want {
@@ -2109,7 +2145,7 @@ fn find_scrolls<A>(n: &Node<A>, l: &Laid, out: &mut Vec<(Key, Option<Want>)>) {
                 y1: at.y + at.h - top,
                 view_h,
                 max: (bottom - top - view_h).max(0.0),
-                live: has_window(n),
+                instant: needs_instant_reveal(n),
             })
         });
         out.push((key, want));
@@ -2121,10 +2157,12 @@ fn find_scrolls<A>(n: &Node<A>, l: &Laid, out: &mut Vec<(Key, Option<Want>)>) {
     }
 }
 
-fn has_window<A>(n: &Node<A>) -> bool {
+fn needs_instant_reveal<A>(n: &Node<A>) -> bool {
+    // Scroll animations have no position tracker for a press during reveal.
+    if n.sort.is_some() { return true; }
     match &n.kind {
         Kind::Window(_) => true,
-        Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(has_window),
+        Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(needs_instant_reveal),
         _ => false,
     }
 }
@@ -2934,6 +2972,7 @@ struct SortPress<A> {
     nest: bool,
     away: f32,
     down: (f32, f32),
+    grab: (f32, f32),
     /// Các khung đi theo chuột và chỗ của chúng lúc bắt đầu kéo. Trống là dùng bóng.
     held: Vec<(Key, RectF)>,
     /// Bước báo gần nhất. `None` là chưa kéo đủ xa.
@@ -2984,6 +3023,10 @@ struct WinState<A> {
     first_commit: Option<Arc<FirstFrame>>,
     discarded_while_hidden: bool,
     saved_frames: Vec<Frame<A>>,
+    #[cfg(test)]
+    region_calls: usize,
+    region: Option<Vec<region::Shape>>,
+    desktop: Option<region::DesktopStrip>,
     hwnd_rect: RECT,
     /// Phần cửa sổ được vẽ và nhận chuột, theo toạ độ màn hình. Ngoài phần này thì chuột rơi xuống app bên dưới.
     area: RECT,
@@ -3039,7 +3082,7 @@ struct WinInner<A> {
 
 /// Khối lưu trong `GWLP_USERDATA` để định tuyến WndProc về đúng `WinInner<A>` mà không dính kiểu tĩnh.
 struct WndDispatch {
-    target: DesktopWindowTarget,
+    target: Option<DesktopWindowTarget>,
     handle: Box<dyn Fn(HWND, u32, WPARAM, LPARAM) -> Option<LRESULT>>,
 }
 
@@ -3207,6 +3250,10 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
                 first_commit: None,
                 discarded_while_hidden: false,
                 saved_frames: Vec::new(),
+                #[cfg(test)]
+                region_calls: 0,
+                region: None,
+                desktop: None,
                 hwnd_rect: RECT {
                     left: 0,
                     top: 0,
@@ -3246,7 +3293,7 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
 
         let weak: Weak<WinInner<A>> = Rc::downgrade(&inner);
         let dispatch = Rc::new(WndDispatch {
-            target,
+            target: Some(target),
             handle: Box::new(move |hwnd, msg, wparam, lparam| {
                 let inner = weak.upgrade()?;
                 inner.on_msg(hwnd, msg, wparam, lparam)
@@ -3453,6 +3500,7 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
             st.compact = compact;
             let area = st.area;
             self.inner.apply_area(&mut st, area);
+            self.inner.sync_region(&mut st);
         }
     }
 
@@ -3510,6 +3558,8 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
                 (SW_SHOWNOACTIVATE, saved)
             } else {
                 st.visible = false;
+                if let Some(d) = &mut st.desktop { d.sync(None); }
+                for f in st.exiting_frames.drain(..) { f.close(&self.inner.host_root); }
                 // Dọn trạng thái tương tác tạm và hẹn bỏ mặt vẽ sau 15 giây nếu vẫn ẩn.
                 self.inner.reset_pages(&mut st);
                 st.thumbs.clear();
@@ -3553,6 +3603,7 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
             let mut st = self.inner.state.borrow_mut();
             self.inner.sync_hwnd_bounds(&mut st, true);
             st.visible = true;
+            self.inner.sync_region(&mut st);
             self.inner.sync_thumbs(&mut st);
         }
         // Gọi ShowWindow ngoài `borrow_mut` để tránh tái nhập WndProc.
@@ -3724,7 +3775,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         // Xoá ngay các khung đang rời đã hết hạn.
         let mut keep_exit = Vec::new();
         for ef in st.exiting_frames.drain(..) {
-            if ef.exiting_until.is_none_or(|t| now >= t) {
+            if reduced || ef.exiting_until.is_none_or(|t| now >= t) {
                 ef.close(&self.host_root);
                 discarded = true;
             } else {
@@ -3785,19 +3836,18 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         // 3. Tạo mới, khôi phục khung cùng `id` đang đóng dở (giữ đà), hoặc cập nhật khung hiện có.
         let mut next_frames = Vec::with_capacity(frames.len());
         let mut added = Vec::new();
-        let scrolls_snapshot = st.scrolls.clone();
         for f in frames {
             let id = f.id;
             if let Some(mut fv) = existing.remove(&id) {
-                discarded |= updated(fv.update(&self.ui, f, scale, force_scale_refresh, false, &scrolls_snapshot));
+                discarded |= updated(fv.update(&self.ui, f, scale, force_scale_refresh, false, &mut st.scrolls));
                 next_frames.push(fv);
             } else if let Some(pos) = st.exiting_frames.iter().position(|ef| ef.id == id) {
                 let mut fv = st.exiting_frames.remove(pos);
                 fv.exiting_until = None;
-                discarded |= updated(fv.update(&self.ui, f, scale, force_scale_refresh, true, &scrolls_snapshot));
+                discarded |= updated(fv.update(&self.ui, f, scale, force_scale_refresh, true, &mut st.scrolls));
                 next_frames.push(fv);
             } else if let Ok(fv) =
-                FrameVisual::new(&self.ui, &self.host_root, f, scale, &scrolls_snapshot)
+                FrameVisual::new(&self.ui, &self.host_root, f, scale, &mut st.scrolls)
             {
                 added.push(next_frames.len());
                 next_frames.push(fv);
@@ -3848,6 +3898,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                 let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
             }
         } else {
+            self.sync_region(&mut st);
             self.arm_settle_timer(&st, now);
         }
 
@@ -3897,7 +3948,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                     w.scroll_from(cur)
                 };
                 if (next - cur).abs() > 0.1 {
-                    self.scroll(st, i, key, next, !w.live && !w.follow_end);
+                    self.scroll(st, i, key, next, !w.instant && !w.follow_end);
                 }
             }
         }
@@ -4045,6 +4096,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         if next != st.area {
             self.apply_area(st, next);
         }
+        self.sync_region(st);
     }
 
     fn logical_to_screen_rect(&self, origin: (i32, i32), scale: f32, r: RectF) -> RECT {
@@ -4091,16 +4143,6 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
             // SAFETY: Đổi vị trí/cỡ cửa sổ thuộc tiến trình hiện tại mà không cướp tiêu điểm.
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), left, top, w, h, flags);
-            }
-        }
-        // Cửa sổ thường luôn vừa khít khung của nó, và đặt vùng thì Windows bỏ mất bóng.
-        if !self.framed {
-            // SAFETY: Cửa sổ của tiến trình hiện tại. Đặt được thì Windows giữ vùng và tự huỷ.
-            unsafe {
-                let shape = CreateRectRgn(area.left - left, area.top - top, area.right - left, area.bottom - top);
-                if SetWindowRgn(self.hwnd, Some(shape), false) == 0 {
-                    let _ = DeleteObject(shape.into());
-                }
             }
         }
         if !st.thumbs.is_empty() {
@@ -4183,7 +4225,8 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
     fn client_to_logical(&self, st: &WinState<A>, cx: i32, cy: i32) -> (f32, f32) {
         let px = cx + (st.hwnd_rect.left - st.origin.0);
         let py = cy + (st.hwnd_rect.top - st.origin.1);
-        (px as f32 / st.scale, py as f32 / st.scale)
+        let (x, y) = (px as f32 / st.scale, py as f32 / st.scale);
+        (x, st.desktop.as_ref().map_or(y, |d| d.edge_y(st, x, y)))
     }
 
     /// Có khung nào ở toạ độ màn hình này không, không kể bóng đổ.
@@ -4631,6 +4674,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         }
         if let Some(tip) = st.tip_overlay.take() {
             tip.close(&self.host_root);
+            self.sync_region(st);
             self.ui.schedule_trim();
         }
     }
@@ -4653,6 +4697,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         }
         if let Some(g) = st.ghost.take() {
             g.close(&self.host_root);
+            self.sync_region(st);
             self.ui.schedule_trim();
         }
     }
@@ -4764,6 +4809,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                     let grect = g.rect_at((lx, ly));
                     st.ghost = Some(g);
                     self.expand_hwnd_to_include(&mut st, grect);
+                    self.sync_region(&mut st);
                 }
                 return out;
             }
@@ -4772,6 +4818,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                     g.move_to((lx, ly), scale);
                     let grect = g.rect_at((lx, ly));
                     self.expand_hwnd_to_include(&mut st, grect);
+                    self.sync_region(&mut st);
                 }
                 return out;
             }
@@ -4858,6 +4905,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                             st.tip_overlay = TipOverlay::show(
                                 &self.ui, &self.host_root, &label, t.rect, scale, f.frame.rect,
                             ).ok();
+                            self.sync_region(&mut st);
                         }
                     } else {
                         st.tip_pending = Some((tr, label, t.rect));
@@ -4986,7 +5034,8 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                 return out;
             }
 
-            let found = self.find_target_at(&st, lx, ly).map(|(f, t)| (f, t.clone()));
+            let found = self.find_frame_at(&st, lx, ly)
+                .and_then(|f| f.press_target(lx, ly, Instant::now()).map(|t| (f.id, t)));
             st.pan = self.find_frame_at(&st, lx, ly)
                 .and_then(|f| hit::at_wheel(&f.hit, lx, ly))
                 .and_then(|t| paging::Pan::new(t.wheel.as_ref()?, lx, ly));
@@ -5060,7 +5109,8 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                 let own = target.drag.is_some() || target.carry.is_some();
                 let sort = st.frames.iter().find(|f| f.id == fid).filter(|_| !own).and_then(|f| {
                     let movable = |t: &hit::Target<A>| t.sort.as_ref().is_some_and(|s| s.make.is_some());
-                    let s = hit::holding(&f.hit, lx, ly, movable)?.sort.as_ref()?;
+                    let item = if movable(&target) { &target } else { hit::holding(&f.hit, lx, ly, movable)? };
+                    let s = item.sort.as_ref()?;
                     Some(SortPress {
                         id: s.id,
                         group: s.group,
@@ -5068,6 +5118,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                         nest: s.nest,
                         away: if s.away > 0.0 { s.away } else { SORT_AWAY },
                         down: (lx, ly),
+                        grab: (lx - item.rect.x, ly - item.rect.y),
                         held: vec![],
                         last: None,
                     })
@@ -5115,7 +5166,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         let comp = self.ui.compositor();
         let press = st.active_press.as_mut()?;
         let sort = press.sort.as_mut()?;
-        let (id, group, make, down) = (sort.id, sort.group, sort.make, sort.down);
+        let (id, group, make, down, grab) = (sort.id, sort.group, sort.make, sort.down, sort.grab);
         let mut out = vec![];
         if sort.last.is_none() {
             if (lx - down.0).hypot(ly - down.1) < CARRY_THRESHOLD_PX {
@@ -5146,12 +5197,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
             }
             if held.is_empty() {
                 let f = st.frames.iter().find(|f| f.id == pressed)?;
-                let at = hit::holding(&f.hit, down.0, down.1, |t| {
-                    t.sort.as_ref().is_some_and(|s| s.id == id && s.group == group)
-                })?
-                .rect;
                 let (node, laid, color) = find_sort(&f.frame.content, &f.laid, id, group, INK)?;
-                let grab = (down.0 - at.x, down.1 - at.y);
                 st.ghost = GhostOverlay::show(&self.ui, &self.host_root, node, laid, color, grab, (lx, ly), scale).ok();
             }
             st.active_press.as_mut()?.sort.as_mut()?.held = held;
@@ -5180,6 +5226,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                 f.hold_at(at.x, at.y, scale);
             }
         }
+        self.sync_region(st);
         let bounded_x = held.is_empty() && group != 0;
         let near = sort_near(st, id, group, lx, ly, bounded_x);
         let sort = st.active_press.as_mut()?.sort.as_mut()?;
@@ -5288,9 +5335,14 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         }
         if let Some(g) = st.ghost.take() {
             g.close(&self.host_root);
+            self.sync_region(st);
             self.ui.schedule_trim();
         }
-        self.arm_settle_timer(st, Instant::now());
+        if reduced {
+            self.sync_hwnd_bounds(st, true);
+        } else {
+            self.arm_settle_timer(st, Instant::now());
+        }
         Some(Input::Do((sort.make)(sort.id, how)))
     }
 
@@ -5333,6 +5385,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
 
                 if let Some(g) = st.ghost.take() {
                     g.close(&self.host_root);
+                    self.sync_region(&mut st);
                     self.ui.schedule_trim();
                 }
 
@@ -6060,6 +6113,8 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                 self.emit(dropped.into_iter().collect());
                 Some(LRESULT(isize::from(taken)))
             }
+            // Windows also reports a repeated `SetCapture` by the window that already holds the capture.
+            WM_CAPTURECHANGED if lparam.0 == self.hwnd.0 as isize => Some(LRESULT(0)),
             WM_CAPTURECHANGED => {
                 let cancelled = self.state.try_borrow_mut().ok().and_then(|mut st| {
                     st.pan = None;
@@ -6185,6 +6240,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                             }
                             self.sync_hwnd_bounds(&mut st, true);
                         } else {
+                            self.sync_region(&mut st);
                             self.arm_settle_timer(&st, now);
                         }
                     }
@@ -6230,6 +6286,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                                 };
                                 st.tip_overlay = Some(tip);
                                 self.expand_hwnd_to_include(&mut st, tr_pad);
+                                self.sync_region(&mut st);
                             }
                         }
                     }
@@ -6273,7 +6330,7 @@ unsafe extern "system" fn win_wnd_proc(
             if !ptr.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let disp = Rc::from_raw(ptr);
-                let _ = disp.target.Close();
+                if let Some(target) = &disp.target { let _ = target.Close(); }
             }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
@@ -7085,6 +7142,90 @@ mod tests {
         Click(u64),
         Sort(u64, Sorted),
         Menu(u64),
+    }
+
+    fn tile_list_test(run: impl FnOnce(&Win<Row>, Key, &RefCell<Vec<Input<Row>>>)) {
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+        // SAFETY: Only the test thread uses this desktop. Never switch the input desktop.
+        unsafe {
+            let name = HSTRING::from(format!("PiluneTileList{:?}", std::thread::current().id()));
+            let desk = CreateDesktopW(&name, None, None, Default::default(), 0x1ff, None).unwrap();
+            SetThreadDesktop(desk).unwrap();
+        }
+        let ui = Ui::new().unwrap();
+        let events = Rc::new(RefCell::new(vec![]));
+        let received = events.clone();
+        let win = Win::new(&ui, false, move |event| received.borrow_mut().push(event)).unwrap();
+        win.origin(0, 0, 1.0);
+        run(&win, Key::of("tile-list"), &events);
+    }
+
+    fn tile_list(key: Key, ids: &[u64]) -> Frame<Row> {
+        let items = ids.iter().map(|&id| {
+            Node::new(Kind::Space).size(120., 40.).bg(OK)
+                .sort_in(2, id, Some(Row::Sort)).key(Key::at("tile", id), Motion::Slide)
+        }).collect::<Vec<_>>();
+        at_origin(col(items).size(120., 80.).scroll().key(key, Motion::Slide), 120., 80.)
+    }
+
+    #[test]
+    fn tile_list_shrinking_at_bottom_keeps_paint_and_press_aligned() {
+        tile_list_test(|win, key, _| {
+            win.set(vec![tile_list(key, &[1, 2, 3, 4])]);
+            win.inner.handle_wheel(30, 20, -240);
+            assert_eq!(win.inner.state.borrow().scrolls[&key], 80.);
+            win.set(vec![tile_list(key, &[1, 2, 3])]);
+            let st = win.inner.state.borrow();
+            let hit = hit::at(&st.frames[0].hit, 30., 20.).unwrap();
+            assert_eq!(hit.sort.as_ref().unwrap().id, 2);
+            assert_eq!(st.scrolls[&key], 40., "paint must start at tile 2 too");
+        });
+    }
+
+    #[test]
+    fn tile_list_press_follows_visible_reorder() {
+        tile_list_test(|win, key, _| {
+            win.set(vec![tile_list(key, &[1, 2])]);
+            win.set(vec![tile_list(key, &[2, 1])]);
+            win.inner.handle_lbutton_down(30, 20);
+            let st = win.inner.state.borrow();
+            assert_eq!(st.active_press.as_ref().unwrap().sort.as_ref().unwrap().id, 1);
+        });
+    }
+
+    #[test]
+    fn tile_list_reorder_between_press_and_threshold_keeps_start() {
+        tile_list_test(|win, key, _| {
+            win.set(vec![tile_list(key, &[1, 2])]);
+            win.inner.handle_lbutton_down(30, 20);
+            win.set(vec![tile_list(key, &[2, 1])]);
+            let events = win.inner.handle_mouse_move(40, 20);
+            assert_eq!(events.first(), Some(&Input::Do(Row::Sort(1, Sorted::Start))));
+        });
+    }
+
+    #[test]
+    fn tile_list_edges_drop_escape_and_lost_capture() {
+        tile_list_test(|win, key, events| {
+            win.set(vec![tile_list(key, &[1, 2, 3, 4])]);
+            win.inner.handle_wheel(30, 20, -240);
+            let event = |step| Input::Do(Row::Sort(3, step));
+            for end in 0..3 {
+                win.inner.handle_lbutton_down(1, 1);
+                assert_eq!(win.inner.handle_mouse_move(200, 20), [event(Sorted::Start), event(Sorted::Away)]);
+                assert_eq!(win.inner.handle_mouse_move(119, 79), [event(Sorted::Near(4, true))]);
+                match end {
+                    0 => assert_eq!(win.inner.handle_lbutton_up(119, 79), [event(Sorted::Drop)]),
+                    1 => assert_eq!(win.inner.handle_key_down_inner(VK_ESCAPE.0, false, false), [event(Sorted::Cancel)]),
+                    _ => {
+                        // SAFETY: Send only to our test window on the hidden desktop.
+                        unsafe { SendMessageW(win.hwnd(), WM_CAPTURECHANGED, None, None); }
+                        assert!(events.borrow().contains(&event(Sorted::Cancel)));
+                    }
+                }
+                assert!(win.inner.state.borrow().active_press.is_none());
+            }
+        });
     }
 
     /// Ba khung cạnh nhau như các cụm trên thanh: món `order[i]` rộng `40 + 20 * mã`, cách nhau 10.
@@ -8758,6 +8899,111 @@ mod tests {
     }
 
     /// Windows dời cửa sổ và dời hình trong cửa sổ ở hai lúc khác nhau, nên dời góc là cả thẻ nhảy lệch một khung hình.
+    #[test]
+    fn gaps_reach_another_thread() {
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+        use windows::Win32::UI::WindowsAndMessaging::{WindowFromPoint, WS_VISIBLE};
+        // SAFETY: Both threads use the same private desktop, never the input desktop.
+        let desk = unsafe {
+            let d = CreateDesktopW(w!("PiluneRegionTest"), None, None, Default::default(), 0x1ff, None).unwrap();
+            SetThreadDesktop(d).unwrap();
+            d.0 as usize
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stop, until) = std::sync::mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            // SAFETY: Private desktop stays open until both threads finish.
+            unsafe {
+                SetThreadDesktop(windows::Win32::System::StationsAndDesktops::HDESK(desk as _)).unwrap();
+                let app = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP | WS_VISIBLE,
+                    0, 0, 800, 600, None, None, None, None).unwrap();
+                tx.send(app.0 as usize).unwrap();
+                let _ = until.recv();
+                DestroyWindow(app).unwrap();
+            }
+        });
+        let app = HWND(rx.recv().unwrap() as _);
+        let ui = Ui::new().unwrap();
+        ui.reduced_motion(true);
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let seen = actions.clone();
+        let win: Win<()> = Win::new(&ui, false, move |input| seen.borrow_mut().push(input)).unwrap();
+        win.origin(0, 0, 1.);
+        let island = |name: &str, x| Frame {
+            id: Key::of(name), rect: RectF { x, y: 24., w: 64., h: 32. },
+            shadow: Shadow::Small, ..at_origin(row([]), 64., 32.)
+        };
+        win.set(vec![island("left", 20.), island("right", 240.)]);
+        win.visible(true);
+        let before = win.inner.state.borrow().region_calls;
+        for _ in 0..120 {
+            win.set(vec![island("left", 20.), island("right", 240.)]);
+        }
+        eprintln!("SetWindowRgn: initial {before}, 120 repeats {}", win.inner.state.borrow().region_calls - before);
+        // SAFETY: Only queries windows on this thread's desktop.
+        let at = |x, y| unsafe { WindowFromPoint(windows::Win32::Foundation::POINT { x, y }) };
+        assert_eq!(at(40, 40), win.hwnd());
+        assert_eq!(at(150, 40), app);
+        assert_eq!(at(40, 65), app);
+        assert_eq!(win.inner.state.borrow().region_calls, before);
+        ui.reduced_motion(false);
+        for i in 0..120 {
+            let mut left = island("left", 20.);
+            left.opacity = 0.5 + i as f32 / 240.;
+            win.set(vec![left, island("right", 240.)]);
+        }
+        assert_eq!(win.inner.state.borrow().region_calls, before);
+        // A moving piece inside the same outer bounds must invalidate the
+        // region. Closing it must not leave a stale hit target.
+        for name in ["panel", "card", "menu", "toast"] {
+            for reduced in [true, false] {
+                ui.reduced_motion(reduced);
+                win.set(vec![island("left", 20.), island(name, 110.), island("right", 240.)]);
+                assert_eq!(at(150, 40), win.hwnd());
+                win.set(vec![island("left", 20.), island("right", 240.)]);
+                if !reduced {
+                    if name == "card" {
+                        std::thread::sleep(Duration::from_millis(900));
+                        win.inner.on_msg(win.hwnd(), WM_TIMER, WPARAM(TIMER_SETTLE), LPARAM(0));
+                    } else {
+                        win.visible(false);
+                        win.visible(true);
+                    }
+                }
+                assert_eq!(at(150, 40), app, "{name} {reduced}");
+            }
+        }
+        ui.reduced_motion(true);
+        let mut anchor = island("left", 20.);
+        anchor.content = row([]).size(64., 32.).tip("Details");
+        win.set(vec![anchor]);
+        win.inner.handle_mouse_move(40, 40);
+        win.inner.on_msg(win.hwnd(), WM_TIMER, WPARAM(TIMER_TIP), LPARAM(0));
+        let tip = win.inner.state.borrow().tip_overlay.as_ref().unwrap().rect;
+        let x = (tip.x + tip.w / 2.) as i32;
+        let y = (tip.y + tip.h / 2.) as i32;
+        assert_eq!(at(x, y), win.hwnd());
+        win.inner.handle_mouse_leave();
+        assert_eq!(at(x, y), app);
+        win.desktop_strip(["space", "edge", "corner"].map(Key::of)).unwrap();
+        let mut blank = island("space", 0.);
+        blank.rect = RectF { x: 0., y: 0., w: 340., h: 56. };
+        blank.content = row([]).size(340., 56.).on(Gesture::Right, ());
+        win.set(vec![blank, island("left", 20.), island("right", 240.)]);
+        assert_eq!(at(150, 40), app);
+        drop(stop);
+        other.join().unwrap();
+        let strip = at(150, 40);
+        assert_ne!(strip, win.hwnd());
+        assert!(!strip.is_invalid());
+        // SAFETY: A private test window, no real pointer messages are injected.
+        unsafe { SendMessageW(strip, WM_RBUTTONUP, None, Some(LPARAM(150 | (40 << 16)))); }
+        assert_eq!(win.pointer_on(Key::of("space")).unwrap().x, 150.);
+        assert!(actions.borrow().contains(&Input::Do(())));
+        win.visible(false);
+        assert_ne!(at(150, 40), strip);
+    }
+
     #[test]
     fn window_corner_stays_put_and_clicks_pass_around_the_card() {
         use windows::Win32::Graphics::Gdi::GetWindowRgnBox;

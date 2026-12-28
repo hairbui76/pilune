@@ -175,8 +175,11 @@ fn at_edge(r: RECT, monitor: RECT, height: i32) -> bool {
     if height < 0 { r.bottom == monitor.bottom } else { r.top == monitor.top }
 }
 
-fn occupied(m: RECT, work: RECT, auto: bool) -> bool {
-    work.top > m.top || auto
+fn occupied(m: RECT, work: RECT, foreign_auto: bool, trays: &[RECT]) -> bool {
+    // Trừ dải Explorer đang giữ trên màn hình này, kể cả khi taskbar cao hơn phần chừa vài px. Thanh xếp thêm vẫn là xung đột.
+    foreign_auto || (work.top > m.top && !trays.iter().any(|r| {
+        r.left <= work.left && r.right >= work.right && r.top == m.top && r.bottom >= work.top
+    }))
 }
 
 fn matching_area(m: RECT, saved: &[(RECT, RECT)]) -> Option<RECT> {
@@ -580,6 +583,11 @@ fn flip(r: RECT, monitor: RECT) -> RECT {
     RECT { top: sum - r.bottom, bottom: sum - r.top, ..r }
 }
 
+fn foreign_bar(h: HWND, bars: &[HWND], own: &[HWND], is_taskbar: impl Fn(HWND) -> bool) -> Option<HWND> {
+    // Explorer có thể vừa tạo thanh phụ sau lượt liệt kê.
+    (!h.0.is_null() && !bars.contains(&h) && !own.contains(&h) && !is_taskbar(h)).then_some(h)
+}
+
 fn foreign_autohide_top(monitor: RECT, bars: &[HWND], own: &[HWND]) -> Option<HWND> {
     let mut d = APPBARDATA {
         rc: monitor,
@@ -587,14 +595,7 @@ fn foreign_autohide_top(monitor: RECT, bars: &[HWND], own: &[HWND]) -> Option<HW
         ..Default::default()
     };
     let h = shell(ABM_GETAUTOHIDEBAREX, &mut d);
-    if h == 0 {
-        return None;
-    }
-    let hwnd = HWND(h as *mut c_void);
-    if bars.contains(&hwnd) || own.contains(&hwnd) {
-        return None;
-    }
-    Some(hwnd)
+    foreign_bar(HWND(h as *mut c_void), bars, own, taskbar)
 }
 
 /// App đang chiếm dải giữa mép màn hình và `work`, ở mép dưới nếu `below`.
@@ -759,11 +760,19 @@ fn set_work_area(mut area: RECT) -> Result<(), String> {
     .map_err(|e| format!("SPI_SETWORKAREA: {e}"))
 }
 
-fn detect_conflict(ms: &[MONITORINFO], bars: &[HWND], own: &[HWND]) -> Option<String> {
+fn detect_conflict(ms: &[MONITORINFO], bars: &[HWND], targets: &[(RECT, i32)]) -> Option<String> {
+    let trays: Vec<_> = bars.iter().filter_map(|&h| {
+        let mut r = RECT::default();
+        // SAFETY: Chỉ đọc khung của taskbar đã xác minh, bỏ qua cửa sổ vừa đóng.
+        unsafe { GetWindowRect(h, &mut r) }.ok().map(|_| r)
+    }).collect();
     for m in ms {
-        let auto_hwnd = foreign_autohide_top(m.rcMonitor, bars, own);
-        if occupied(m.rcMonitor, m.rcWork, auto_hwnd.is_some()) {
-            let app = find_occupying_app(m.rcMonitor, m.rcWork, false, auto_hwnd, own);
+        if !targets.iter().any(|&(r, height)| r == m.rcMonitor && height > 0) {
+            continue;
+        }
+        let auto_hwnd = foreign_autohide_top(m.rcMonitor, bars, &[]);
+        if occupied(m.rcMonitor, m.rcWork, auto_hwnd.is_some(), &trays) {
+            let app = find_occupying_app(m.rcMonitor, m.rcWork, false, auto_hwnd, &[]);
             return Some(busy_reason(app.as_deref()));
         }
     }
@@ -899,7 +908,8 @@ fn hide_verified(h: HWND) {
     // SAFETY: Bên gọi vừa xác minh chủ cửa sổ. Không kích hoạt cửa sổ kế tiếp khi ẩn.
     unsafe {
         let flags = SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-        if SetWindowPos(h, None, 0, 0, 0, 0, flags).is_err() {
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, flags);
+        if visible(h) {
             let _ = ShowWindow(h, SW_HIDE);
         }
     }
@@ -1669,14 +1679,6 @@ fn run_hidden_thread(
         let _ = ready_tx.send(Err(t!("Không tìm thấy taskbar của Windows", "Windows taskbar not found").into()));
         return;
     }
-    // Ở mép dưới thì taskbar của Windows đang chiếm chỗ, nên chỉ biết có thanh khác hay không sau khi đã ẩn nó.
-    if heights.iter().any(|h| *h > 0.0)
-        && let Some(reason) = detect_conflict(&ms, &tb, &[])
-    {
-        let _ = ready_tx.send(Err(reason));
-        return;
-    }
-
     let targets = match targets_from_screens(&initial_screens, &heights) {
         Ok(t) => t,
         Err(e) => {
@@ -1684,6 +1686,11 @@ fn run_hidden_thread(
             return;
         }
     };
+
+    if let Some(reason) = detect_conflict(&ms, &tb, &targets) {
+        let _ = ready_tx.send(Err(reason));
+        return;
+    }
 
     if let Some(parent) = path.parent()
         && let Err(e) = fs::create_dir_all(parent)
@@ -2449,6 +2456,54 @@ mod tests {
     }
 
     #[test]
+    fn explorer_top_is_not_a_foreign_reservation() {
+        let main = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+        let left = RECT { left: -1920, top: -400, right: 0, bottom: 680 };
+        let right = RECT { left: 3840, top: 0, right: 5760, bottom: 1080 };
+        let trays = [strip(main, 60), strip(left, 48), strip(right, -48)];
+        for (i, m) in [main, left, right].into_iter().enumerate() {
+            let work = if i == 2 { RECT { bottom: trays[i].top, ..m } } else { RECT { top: trays[i].bottom, ..m } };
+            assert!(!occupied(m, work, false, &trays[..=i]));
+            assert!(!occupied(m, RECT { top: (work.top - 2).max(m.top), ..work }, false, &trays));
+            assert!(occupied(m, work, true, &trays));
+            assert!(occupied(m, RECT { top: work.top + 32, ..work }, false, &trays));
+        }
+        assert!(occupied(left, RECT { top: left.top + 48, ..left }, false, &trays[..1]));
+    }
+
+    #[test]
+    fn late_secondary_is_not_a_foreign_autohide_bar() {
+        let [main, left, right, own, dock] = [1usize, 2, 3, 4, 5].map(|n| HWND(n as *mut c_void));
+        let foreign = |h| foreign_bar(h, &[main, left], &[own], |candidate| candidate == right);
+        for h in [main, left, right, own, HWND::default()] {
+            assert_eq!(foreign(h), None);
+        }
+        assert_eq!(foreign(dock), Some(dock));
+    }
+
+    #[test]
+    #[ignore = "requires Windows taskbars at the top on all displays and Pilune stopped"]
+    fn hide_and_restore_real_top_taskbars() {
+        screens::ensure_dpi_aware();
+        let before = monitors().unwrap();
+        assert!(before.len() >= 2 && before.iter().all(|m| m.rcWork.top > m.rcMonitor.top));
+        assert!(!auto() && taskbars().unwrap().len() == before.len());
+        let targets: Vec<_> = before.iter().map(|m| (m.rcMonitor, 32)).collect();
+        assert_eq!(detect_conflict(&before, &taskbars().unwrap(), &targets), None);
+        // Không chạy tiến trình giữ chỗ trong bản test để đo riêng phần Explorer trả lại.
+        let hidden = Hidden::start(&[], &[], Arc::new(|_| {})).unwrap();
+        assert!(wait_explorer(|| {
+            let bars = taskbars().unwrap();
+            bars.len() == before.len() && bars.into_iter().all(|h| !visible(h))
+                && monitors().unwrap().iter().all(|m| m.rcWork.top == m.rcMonitor.top)
+        }, Duration::from_secs(3)));
+        drop(hidden);
+        assert!(!auto() && taskbars().unwrap().into_iter().all(visible));
+        let after = monitors().unwrap();
+        assert!(before.iter().all(|m| after.iter().any(|a| a.rcMonitor == m.rcMonitor && a.rcWork == m.rcWork)));
+    }
+
+    #[test]
     fn bottom_taskbar_leaves_room() {
         assert_eq!(matching_area(MAIN, &[(MAIN, WORK)]), Some(WORK));
     }
@@ -2462,10 +2517,10 @@ mod tests {
             bottom: 680,
         };
         let mut work = m;
-        assert!(!occupied(m, work, false));
+        assert!(!occupied(m, work, false, &[]));
         work.top += 48;
-        assert!(occupied(m, work, false));
-        assert!(occupied(m, m, true));
+        assert!(occupied(m, work, false, &[]));
+        assert!(occupied(m, m, true, &[]));
         assert_eq!(strip(m, 48).bottom, -352);
     }
 

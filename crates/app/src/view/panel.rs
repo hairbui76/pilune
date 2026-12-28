@@ -741,7 +741,7 @@ pub(super) fn home_header(cx: &Cx) -> Node<Action> {
 pub(super) fn home_media(cx: &Cx, media: &Media, lyrics: bool) -> Node<Action> {
     let cover_base = match cx.app.current_cover() {
         Some(p) => pic(p, 65.0, 65.0).radius(14.0),
-        None => Node::new(Kind::Space).size(65.0, 65.0).bg(TILE).radius(14.0),
+        None => row([text("♪", 30., 600).color(MUTED)]).size(65., 65.).center().bg(TILE).radius(14.),
     };
     // Giữ nguyên lớp ảnh dưới video trong suốt 300 ms chuyển cảnh.
     let mut layers = vec![cover_base];

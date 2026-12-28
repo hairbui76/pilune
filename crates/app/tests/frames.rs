@@ -820,3 +820,153 @@ fn floating_gap_and_shadow_follow_config() {
     assert!(frames.iter().all(|f| f.shadow == pilune_ui::Shadow::None));
     assert_eq!(app.config.bar_height_reserved(), app.bar_height() + 22.);
 }
+
+#[test]
+fn empty_bar_space_yields_to_apps_on_both_edges() {
+    use pilune_core::config::{AutoHide, FullscreenBar};
+    use pilune_core::msg::{Event, Msg};
+    use pilune_ui::{Ui, Win};
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion};
+    use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::w;
+
+    // SAFETY: All test windows live on this private, non-input desktop.
+    let desktop = unsafe {
+        let d = CreateDesktopW(w!("PiluneBarGaps"), None, None, Default::default(), 0x1ff, None).unwrap();
+        SetThreadDesktop(d).unwrap();
+        d.0 as usize
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop, until) = std::sync::mpsc::channel::<()>();
+    let other = std::thread::spawn(move || {
+        // SAFETY: Same hidden desktop, distinct UI thread, no activation.
+        unsafe {
+            SetThreadDesktop(windows::Win32::System::StationsAndDesktops::HDESK(desktop as _)).unwrap();
+            let app = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP | WS_VISIBLE,
+                0, 0, 800, 600, None, None, None, None).unwrap();
+            tx.send(app.0 as usize).unwrap();
+            let _ = until.recv();
+            DestroyWindow(app).unwrap();
+        }
+    });
+    let behind = rx.recv().unwrap();
+    let ui = Ui::new().unwrap();
+    ui.reduced_motion(true);
+    let mut app = app(ui.ink());
+    app.open = None;
+    let bar = Win::new(&ui, false, |_| {}).unwrap();
+    bar.desktop_strip(frames::desktop_spaces()).unwrap();
+    bar.compact_overlay(true);
+    bar.drag_room(320.);
+    let pill = Win::new(&ui, false, |_| {}).unwrap();
+    let inside = |win: &Win<Action>, x, y| {
+        let mut r = RECT::default();
+        // SAFETY: Query a live window; the region copy is ours.
+        unsafe {
+            GetWindowRect(win.hwnd(), &mut r).unwrap();
+            let shape = CreateRectRgn(0, 0, 0, 0);
+            assert_ne!(GetWindowRgn(win.hwnd(), shape).0, 0);
+            let yes = PtInRegion(shape, x - r.left, y - r.top).as_bool();
+            let _ = DeleteObject(shape.into());
+            yes
+        }
+    };
+    let mut clock = 0;
+    for (index, scale) in [1., 1.25, 1.5, 2.].into_iter().enumerate() {
+        let mon = index % 2;
+        app.monitors.resize(2, app.monitors[0].clone());
+        app.fullscreen = vec![false; 2];
+        let info = &mut app.monitors[mon];
+        info.scale = scale;
+        info.rect.w = (W * scale) as i32;
+        info.rect.h = (1080. * scale) as i32;
+        info.rect.x = if mon == 0 { 0 } else { -info.rect.w };
+        let screen = info.rect;
+        for edge in [Edge::Top, Edge::Bottom] {
+            app.config.bar.position = edge;
+            let below = edge == Edge::Bottom;
+            app.config.pill.edge = if below { PillEdge::Top } else { PillEdge::Bottom };
+            // Map the outer bar gap onto the other thread's window.
+            let x = 399;
+            let y = if below { 500 - screen.h } else { 100 };
+            bar.origin(x, y, scale);
+            pill.origin(x, y, scale);
+            let outer = if below { 499 } else { 100 };
+            let middle = if below { 480 } else { 120 };
+            for shape in [Shape::Floating, Shape::Notch] {
+                app.config.pill.shape = shape;
+                for mode in [AutoHide::Never, AutoHide::Always, AutoHide::Maximized, AutoHide::Touching] {
+                    app.config.bar.auto_hide = mode;
+                    clock += 1000;
+                    app.on(clock, Msg::Event(Event::BarWindows(vec![(mon, true, screen)])));
+                    app.on(clock + 200, Msg::Event(Event::Wake));
+                    for up in [false, true, false] {
+                        app.bar_up = up.then_some(mon);
+                        let tucked = !up && mode != AutoHide::Never;
+                        assert_eq!(app.bar_tucked(mon), tucked, "{mode:?} {mon}");
+                        let (frames, clusters) = frames::bar(&Cx::new(&app, mon, ui.ink()), W);
+                        let dock = clusters.iter().find(|(c, _)| *c == Cluster::Apps).map(|p| p.1);
+                        bar.clip_to_cluster(frames::dock_clip(&clusters));
+                        if mode != AutoHide::Never {
+                            assert_eq!(frames::near_bar(&frames, 1., (outer - y) as f32 / scale), up);
+                            assert_eq!(frames::near_bar(&frames, 1., (middle - y) as f32 / scale), up);
+                        }
+                        bar.set_slide(frames, 0);
+                        bar.visible(true);
+                        let band = shape == Shape::Notch && !tucked;
+                        for py in [outer, middle] {
+                            // SAFETY: Read-only query on the private desktop.
+                            let hit = unsafe { WindowFromPoint(POINT { x: 400, y: py }) };
+                            assert_eq!(hit.0 as usize, if band || tucked && py == outer { bar.hwnd().0 as usize } else { behind },
+                                "{shape:?} {edge:?} {mode:?} {up} {scale} {py} host {} clusters {clusters:?}", bar.hwnd().0 as usize);
+                        }
+                        if let Some(r) = dock.filter(|_| !tucked) {
+                            let px = x + ((r.x + r.w / 2.) * scale) as i32;
+                            assert!(inside(&bar, px, outer));
+                            let beyond = if below { r.y - 6. } else { r.y + r.h + 6. };
+                            assert!(!inside(&bar, px, y + (beyond * scale) as i32));
+                            if mode == AutoHide::Never && shape == Shape::Floating && up {
+                                app.dock = Some(pilune_core::dock::Dock { monitor: mon, x: Some((r.x + r.w / 2.) as i32) });
+                                let (zoom, places) = frames::bar(&Cx::new(&app, mon, ui.ink()), W);
+                                bar.clip_to_cluster(frames::dock_clip(&places));
+                                bar.set(zoom);
+                                assert!(inside(&bar, px, y + (beyond * scale) as i32), "zoom {edge:?} {scale}");
+                                app.dock = None;
+                            }
+                        }
+                    }
+                }
+                app.fullscreen[mon] = true;
+                for policy in [FullscreenBar::Hidden, FullscreenBar::EdgeTouch] {
+                    app.config.bar.fullscreen = policy;
+                    bar.visible(false);
+                    bar.set(vec![]);
+                    // SAFETY: Queries a point on the private desktop.
+                    assert_eq!(unsafe { WindowFromPoint(POINT { x: 400, y: outer }) }.0 as usize, behind);
+                    if policy == FullscreenBar::EdgeTouch {
+                        bar.set(frames::bar(&Cx::new(&app, mon, ui.ink()), W).0);
+                        bar.visible(true);
+                        assert_eq!(inside(&bar, 400, middle), shape == Shape::Notch);
+                    }
+                }
+                app.fullscreen[mon] = false;
+                bar.visible(false);
+                for tucked in [true, false] {
+                    app.tucked = tucked;
+                    let frames = frames::pill(&Cx::new(&app, mon, ui.ink()), W);
+                    let r = frames[0].rect;
+                    pill.set(frames);
+                    pill.visible(true);
+                    let py = y + ((r.y + r.h / 2.) * scale) as i32;
+                    assert!(inside(&pill, x + screen.w / 2, py));
+                    assert!(!inside(&pill, x + 4, py));
+                    pill.visible(false);
+                }
+            }
+        }
+    }
+    drop(stop);
+    other.join().unwrap();
+}

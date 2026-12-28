@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 (2026-12-28)
 
 - The bar can show GlazeWM workspaces, with the apps in each one, instead of the app icons. Turn it on in Settings > Apps.
 - The scrollbar of a long card, such as Messages, no longer runs over the text.
+- Clicks in empty space around the bar and pill now reach the app underneath, including after the bar hides.
+- New notifications expand the pill to two lines and leave an unread dot until you view them.
+- Browser music now retries late artwork and uses a music note instead of a browser logo or the previous song’s cover.
+- Arrange tiles keeps the last rows visible when a scrolled list gets shorter.
+- Dragging a tile during rearrangement now picks up the tile under the pointer at mouse-down.
+- The Outside pill scrollbar no longer covers the right edge of draggable tiles.
+- Overview and About now show the current version, automatic update status, last check and update action.
+- Update checks remember GitHub responses and rate-limit waits across restarts.
+- A failed download no longer discards an earlier verified installer.
+- Pilune now hides the Windows taskbar on secondary displays too when Windows places it at the top.
+- Bar widgets appear only once, even when the right-hand list repeats the default apps widget.
+- Widgets that switch sides no longer slide through the center pill.
 
 ## 0.1.2 (2026-12-28)
 

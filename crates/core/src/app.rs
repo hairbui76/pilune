@@ -292,6 +292,8 @@ pub struct App {
     /// Có thời gian dùng app chưa ghi ra file, xem `App::code_save`.
     pub(crate) unsaved: bool,
     pub autostart: bool,
+    pub update_checked: Option<i64>,
+    pub update_retry: Option<i64>,
     pub update: crate::update::Update,
     /// Taskbar của Windows đang hiện. `app` đặt, vì chỉ nơi ẩn taskbar mới biết.
     pub taskbar_shown: bool,
@@ -480,6 +482,7 @@ pub(crate) struct State {
     app_kill_until: Ms,
     app_menu_poll: Option<Ms>,
     recent_notices: Vec<RecentNotice>,
+    pill_unseen: Vec<(u32, Unix)>,
     download_since: Option<Ms>,
 }
 
@@ -509,6 +512,8 @@ impl App {
             idle: false,
             unsaved: false,
             autostart: false,
+            update_checked: None,
+            update_retry: None,
             update: Default::default(),
             taskbar_shown: false,
             workspaces: None,
@@ -631,6 +636,7 @@ impl App {
                 app_kill_until: 0,
                 app_menu_poll: None,
                 recent_notices: Vec::new(),
+                pill_unseen: Vec::new(),
                 download_since: None,
             },
         };
@@ -2237,6 +2243,7 @@ impl App {
                 if let Some(id) = self.reply_id() && !self.notices.iter().any(|n| n.id == id && live(n)) {
                     self.set_open(None, fx);
                 }
+                self.state.pill_unseen.retain(|key| list.iter().any(|n| (n.id, n.at) == *key));
                 self.notices = list;
             }
             Event::TaskbarBusy(reason) => {
@@ -2244,6 +2251,10 @@ impl App {
             }
             Event::Autostart(on) => {
                 self.autostart = on;
+            }
+            Event::UpdateTiming { checked, retry } => {
+                self.update_checked = checked;
+                self.update_retry = retry;
             }
             Event::Update(state) => {
                 if let crate::update::Update::Ready(version) = &state && self.update != state {
@@ -3050,10 +3061,12 @@ impl App {
                 fx.push(Effect::CloseNotice(Some(id)));
             }
             Action::NoticesRead => {
+                self.state.pill_unseen.clear();
                 self.saved.notices_read = self.notices.iter().map(|n| n.at).max().unwrap_or_default();
                 fx.push(Effect::Save(Box::new(self.saved.clone())));
             }
             Action::NoticesClear => {
+                self.state.pill_unseen.clear();
                 self.state.pill.retain_notices(|_| false);
                 self.notices.clear();
                 fx.push(Effect::CloseNotice(None));
@@ -3285,6 +3298,9 @@ impl App {
     }
 
     pub(crate) fn set_open(&mut self, next: Option<Open>, fx: &mut Vec<Effect>) {
+        if matches!(next, Some(Open { place: Place::Panel(Page::Notices), .. })) {
+            self.state.pill_unseen.clear();
+        }
         if !matches!(next,Some(Open{place:Place::Panel(Page::Image),..})){ self.image=None; }
         self.new_todo = None;
         self.direct = None;
@@ -4512,7 +4528,14 @@ impl App {
         self.notices.iter().filter(|n| self.is_unread(n)).count()
     }
 
+    pub fn pill_unread(&self, monitor: MonitorId) -> bool {
+        !self.state.pill_unseen.is_empty() && !self.is_focus() && self.notice_on(monitor)
+            && !self.fullscreen.get(monitor).copied().unwrap_or(false)
+            && self.notices.iter().any(|n| self.is_unread(n) && self.state.pill_unseen.contains(&(n.id, n.at)))
+    }
+
     fn on_notice(&mut self, now: Ms, notice: Notice) {
+        self.state.pill_unseen.retain(|&(id, _)| id != notice.id);
         let pl = notice.is_phone_link();
         let norm_title = normalize_notice_text(&notice.title);
         let norm_body = normalize_notice_text(&notice.body);
@@ -4584,6 +4607,11 @@ impl App {
                 focus,
             );
         } else {
+            if !focus && self.is_unread(&notice)
+                && !matches!(self.open, Some(Open { place: Place::Panel(Page::Notices), .. }))
+            {
+                self.state.pill_unseen.push((notice.id, notice.at));
+            }
             self.state.pill.push(now, News::Notice(notice), focus);
         }
     }
@@ -5761,6 +5789,23 @@ mod tests {
         );
         assert_eq!(app.notices.len(), 1);
         assert_eq!(app.notices[0].id, 11);
+    }
+
+    #[test]
+    fn pill_dot_tracks_unseen_notifications_only() {
+        let mut app = mk_app();
+        app.config.pill.ignored_apps.push("Chat".into());
+        app.on(0, Msg::Event(Event::Notice(mk_notice(1, "Chat", "Hello", "World"))));
+        assert_eq!(app.notices.len(), 1);
+        assert!(!app.pill_unread(0));
+        for id in 2..=3 {
+            app.on(1, Msg::Event(Event::Notice(mk_notice(id, "Mail", "Hello", "World"))));
+        }
+        app.on(2, Msg::Do(0, Action::NoticeClose(3)));
+        assert!(app.pill_unread(0));
+        app.on(3, Msg::Do(0, Action::Open(Place::Panel(Page::Notices))));
+        assert!(!app.pill_unread(0));
+        assert_eq!(app.unread(), 2);
     }
 
     #[test]

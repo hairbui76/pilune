@@ -50,13 +50,23 @@ pub fn ready_notice(version: &str) -> String {
     tf!("Có Pilune {version}, bấm để cập nhật", "Pilune {version} is ready. Click to update")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Release {
     pub version: String,
     pub url: String,
     pub size: u64,
     /// SHA-256 dạng hex chữ thường, do GitHub tính khi nhận file.
     pub sha256: String,
+}
+
+impl Release {
+    pub fn valid(&self) -> bool {
+        numbers(&self.version).is_some()
+            && self.url.starts_with(DOWNLOADS)
+            && (1..=MAX_SIZE).contains(&self.size)
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    }
 }
 
 /// `v1.2.3` hoặc `1.2.3`. Bản thử (`1.2.3-beta`) không được tự cài nên coi như không đọc được.
@@ -76,11 +86,11 @@ pub fn parse(json: &[u8]) -> Option<Release> {
     let v: serde_json::Value = serde_json::from_slice(json).ok()?;
     let version = numbers(v["tag_name"].as_str()?)?.map(|n| n.to_string()).join(".");
     let asset = v["assets"].as_array()?.iter().find(|a| a["name"] == ASSET)?;
-    let url = asset["browser_download_url"].as_str().filter(|u| u.starts_with(DOWNLOADS))?;
-    let size = asset["size"].as_u64().filter(|n| (1..=MAX_SIZE).contains(n))?;
+    let url = asset["browser_download_url"].as_str()?;
+    let size = asset["size"].as_u64()?;
     let sha256 = asset["digest"].as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-    (sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| Release { version, url: url.into(), size, sha256 })
+    let release = Release { version, url: url.into(), size, sha256 };
+    release.valid().then_some(release)
 }
 
 #[cfg(test)]

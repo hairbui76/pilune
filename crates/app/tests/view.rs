@@ -639,6 +639,7 @@ fn pill_follows_bar_height_across_states_and_shapes() {
                         }
                         _ => unreachable!(),
                     }
+                    let want_h = if state == "notice" { 60. } else { want_h };
                     let cx = Cx::new(&app, 0, &ink);
                     let pill_node = view::pill(&cx);
                     let pill_laid = layout(&ink, &pill_node, 800.0, 100.0);
@@ -652,7 +653,11 @@ fn pill_follows_bar_height_across_states_and_shapes() {
                         pf.rect.h, want_h,
                         "frames::pill sai chiều cao: h={height} {shape:?} {edge:?} {state}"
                     );
-                    if shape == Shape::Floating {
+                    if state == "notice" {
+                        for (_, r) in &places {
+                            assert!(r.x + r.w <= pf.rect.x || r.x >= pf.rect.x + pf.rect.w);
+                        }
+                    } else if shape == Shape::Floating {
                         for (c, r) in &places {
                             assert_eq!(
                                 (pf.rect.y, pf.rect.h),
@@ -756,6 +761,61 @@ fn mockup_bars_match() {
 }
 
 #[test]
+fn notice_expands_and_leaves_a_dot() {
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    let mut n = app.notices[0].clone();
+    n.title = "Minh Anh".into();
+    n.body = "Mình đã gửi bản thiết kế. Bạn xem giúp nhé!".into();
+    app.pill = Pill::Notice(n);
+    for shape in [Shape::Floating, Shape::Notch] {
+        app.config.pill.shape = shape;
+        let (_, bmp) = render_pill(&ink, &app);
+        eprintln!("{shape:?} {}x{}", bmp.w, bmp.h);
+        if let Some(dir) = std::env::var_os("NOTICE_IMAGES") {
+            save_png(&render_bar(&ink, &app, 1440.), &std::path::Path::new(&dir).join(format!("bar-{shape:?}.png"))).unwrap();
+            pilune_ui::save_png(&bmp, &std::path::Path::new(&dir).join(format!("{shape:?}.png"))).unwrap();
+        }
+    }
+    let expanded = pilune::frames::pill(&Cx::new(&app, 0, &ink), 1920.);
+    assert_eq!(expanded[0].content.motion, Motion::PageForward);
+    let height = render_pill(&ink, &app).1.h;
+    app.pill = Pill::Date;
+    let mut n = app.notices[0].clone();
+    n.at = app.saved.notices_read + 1;
+    app.on(0, Msg::Event(Event::Notice(n)));
+    app.on(16000, Msg::Event(Event::Wake));
+    if let Some(dir) = std::env::var_os("NOTICE_IMAGES") {
+        save_png(&render_pill(&ink, &app).1, &std::path::Path::new(&dir).join("unread.png")).unwrap();
+    }
+    let collapsed = pilune::frames::pill(&Cx::new(&app, 0, &ink), 1920.);
+    assert_eq!(expanded[0].id, collapsed[0].id);
+    assert_eq!(collapsed[0].rect.h, f32::from(app.bar_size(true)));
+    assert_eq!(height, 60);
+    assert!(app.pill_unread(0));
+    app.on(16001, Msg::Do(0, Action::NoticesRead));
+    assert!(!app.pill_unread(0));
+}
+
+#[test]
+fn missing_cover_uses_music_note() {
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    let m = app.media.as_mut().unwrap();
+    m.cover = None;
+    m.backdrop = None;
+    app.pill = Pill::Media(m.clone());
+    let cx = Cx::new(&app, 0, &ink);
+    for (name, node) in [("music", view::pill(&cx)), ("home", view::panel(&cx, Page::Home))] {
+        let l = layout(&ink, &node, 440., 1100.);
+        if let Some(dir) = std::env::var_os("NOTICE_IMAGES") {
+            save_png(&paint(&ink, &node, &l, 1.), &std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+        assert!(collect_text(&node).contains("♪"));
+    }
+}
+
+#[test]
 fn mockup_pills_match() {
     let ink = Ink::new().unwrap();
     let base = sample_app(&ink);
@@ -830,7 +890,8 @@ fn mockup_pills_match() {
     let mut a_msg = sample_app(&ink);
     let msg = a_msg.notices[0].clone();
     a_msg.pill = Pill::Notice(msg);
-    edge_strict(&a_msg, "pill-msg", 6.5);
+    let (notice, _) = render_pill(&ink, &a_msg);
+    assert_eq!((notice.rect.w, notice.rect.h), (440., 60.));
 
     // pill-timer: trạng thái đứng yên (48/60 giây).
     // Lưu ảnh so sánh và kiểm tra số đo thực tế vì Timer không có nhãn "Nghỉ mắt" và Shape::Edge bắt đầu từ đỉnh giữa.

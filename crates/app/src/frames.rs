@@ -152,11 +152,29 @@ fn edge_strip(cx: &Cx, screen_w: f32, tucked: bool) -> Frame<Action> {
     let h = if tucked { 2.0 } else { bar_strip(&cx.app.config).abs() + 6.0 };
     let area = row([]).size(screen_w, h);
     let area = if tucked { area.button(t!("Hiện thanh", "Show bar"), Action::BarShow) } else { blank_area(cx, area) };
-    frame(Key::of("bar-edge"), at_edge(cx, RectF { x: 0.0, y: 0.0, w: screen_w, h }), area)
+    // The tucked line stays above apps, like the one Windows keeps for its own hidden taskbar.
+    let id = if tucked { "bar-reveal" } else { BAR_SPACE[2] };
+    frame(Key::of(id), at_edge(cx, RectF { x: 0.0, y: 0.0, w: screen_w, h }), area)
 }
 
 /// The frames that hold the empty parts of the bar: floating, notch and auto-hiding.
 pub const BAR_SPACE: [&str; 3] = ["bar-space", "notch-band", "bar-edge"];
+
+/// Empty gestures belong below app windows. The painted notch band stays on top.
+pub fn desktop_spaces() -> [Key; 3] {
+    [BAR_SPACE[0], BAR_SPACE[2], "desktop-corner"].map(Key::of)
+}
+
+pub fn dock_clip(clusters: &[(Cluster, RectF)]) -> Option<(Key, RectF)> {
+    clusters.iter().find(|(c, _)| *c == Cluster::Apps)
+        .map(|(_, rect)| (Key::of("dock"), *rect))
+}
+
+pub fn near_bar(frames: &[Frame<Action>], x: f32, y: f32) -> bool {
+    let Some(strip) = frames.first().filter(|f| f.id == Key::of(BAR_SPACE[2])) else { return false };
+    let r = strip.rect;
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
 
 fn blank_area(cx: &Cx, mut n: Node<Action>) -> Node<Action> {
     use pilune_core::config::BlankAction;

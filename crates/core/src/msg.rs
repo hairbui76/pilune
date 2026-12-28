@@ -88,6 +88,7 @@ pub enum Event {
     /// Không ẩn được taskbar, kèm lý do để hiện.
     TaskbarBusy(String),
     Autostart(bool),
+    UpdateTiming { checked: Option<i64>, retry: Option<i64> },
     Update(crate::update::Update),
     /// Mọi app trên máy, xếp theo tên. Gửi lại khi có app cài thêm hoặc gỡ đi.
     Installed(Vec<Installed>),

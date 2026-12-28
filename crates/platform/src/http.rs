@@ -29,6 +29,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Dấu của nội dung, gửi lại bằng `If-None-Match` để hỏi có gì mới không.
     pub etag: Option<String>,
+    pub retry_after: Option<String>,
+    pub rate_reset: Option<String>,
     pub mcp_session: Option<String>,
 }
 
@@ -338,7 +340,7 @@ fn stream_checked(
         }
 
         if limit == 0 {
-            return Ok(Reply { status, body: Vec::new(), etag: None, mcp_session: None });
+            return Ok(Reply { status, body: Vec::new(), etag: None, mcp_session: None, retry_after: None, rate_reset: None });
         }
 
         let mut resp_body = Vec::new();
@@ -378,7 +380,14 @@ fn stream_checked(
         } else {
             None
         };
-        return Ok(Reply { status, body: resp_body, etag: query_text(req.0, WINHTTP_QUERY_ETAG), mcp_session });
+        let (retry_after, rate_reset) = if matches!(status, 403 | 429) {
+            use windows::Win32::Networking::WinHttp::WINHTTP_QUERY_CUSTOM;
+            let header = |name| query_named(req.0, WINHTTP_QUERY_CUSTOM, name);
+            (header(windows::core::w!("Retry-After")), header(windows::core::w!("X-RateLimit-Reset")))
+        } else {
+            (None, None)
+        };
+        return Ok(Reply { status, body: resp_body, etag: query_text(req.0, WINHTTP_QUERY_ETAG), mcp_session, retry_after, rate_reset });
     }
     Err(io::Error::other(t!("quá nhiều chuyển hướng", "Too many redirects")))
 }
