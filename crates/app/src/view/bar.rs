@@ -4,7 +4,7 @@ use pilune_core::{t, tf};
 use std::sync::{Arc, OnceLock};
 
 use pilune_core::app::{BarItem, Pill};
-use pilune_core::color::{BLACK, MUTED, OK, WARN, WHITE};
+use pilune_core::color::{BLACK, Color, MUTED, OK, WARN, WHITE};
 use pilune_core::config::{Magnify, group_key};
 use pilune_core::data::{AppEntry, Battery, Bitmap, Pic, Quota, QuotaKind, QuotaState, Rect, TrayClick, TrayIcon, TrayId, Workspace};
 use pilune_core::msg::{Action, Card, Menu, Place, Tab};
@@ -746,9 +746,19 @@ fn merge_ring(cx: &Cx, key: Key, h: f32) -> Node<Action> {
 }
 
 fn start_slot(cx: &Cx, size: (f32, Option<f32>)) -> Node<Action> {
-    dock_slot(None, row([icon("i-windows11", cx.app.bar_icon())]), Key::of("app-start"), vec![], bar_h(cx), size, cx)
-        .button("Start", Action::StartButton)
-        .on(Gesture::Right, Action::Open(Place::Menu(Menu::Windows)))
+    start_button(dock_slot(None, row([icon("i-windows11", cx.app.bar_icon())]), Key::of("app-start"), vec![], bar_h(cx), size, cx))
+}
+
+fn start_button(n: Node<Action>) -> Node<Action> {
+    n.button("Start", Action::StartButton).on(Gesture::Right, Action::Open(Place::Menu(Menu::Windows)))
+}
+
+/// Start next to the workspaces: round and Windows blue, so it does not read as one more workspace.
+fn start_chip(cx: &Cx) -> Node<Action> {
+    const BLUE: Color = Color::rgb(0x0078d4);
+    let h = bar_h(cx) - 8.0;
+    let logo = icon("i-windows11", (cx.app.bar_icon() - 6.0).min(h - 8.0));
+    start_button(row([logo]).center().size(h + 10.0, h).radius(h * 0.5).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
 
 /// Start and the GlazeWM workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
@@ -757,10 +767,10 @@ fn cluster_workspaces(cx: &Cx, list: &[&Workspace], step: usize) -> Node<Action>
     let h = bar_h(cx);
     let pad = apps_pad(cx);
     let mut kids = Vec::with_capacity(list.len() + 1);
-    kids.push(start_slot(cx, (slot_width(cx), None)));
-    for w in list.iter().filter(|w| step > 0 || w.shown) {
+    let shown = list.iter().filter(|w| step > 0 || w.shown).map(|w| workspace_chip(cx, w, icons));
+    for chip in std::iter::once(start_chip(cx)).chain(shown) {
         // The cluster can be taller than the bar when the bar is at the bottom, see `dock_slot`.
-        let chip = row([workspace_chip(cx, w, icons)]).h(Len::Px(h)).align(Align::Center);
+        let chip = row([chip]).h(Len::Px(h)).align(Align::Center);
         kids.push(if cx.below() { row([chip]).h(Len::Px(dock_height(cx))).align(Align::End) } else { chip });
     }
     island(cx, row(kids).gap(4.0).align(Align::Start), pad, pad)
