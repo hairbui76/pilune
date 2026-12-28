@@ -1118,7 +1118,7 @@ mod tests {
         let _opened = Opened(vec![id]);
         cloak::set(id, true).unwrap();
         Journal { desks: Desks::default(), hidden: vec![(id, owner(id).unwrap())] }.write(&path).unwrap();
-        let program = std::env::current_exe().unwrap().parent().unwrap().with_file_name("examples").join("restore.exe");
+        let program = std::env::current_exe().unwrap().ancestors().map(|d| d.join("examples/restore.exe")).find(|p| p.is_file()).unwrap();
         let mut child = std::process::Command::new(program).arg(&path).spawn().unwrap();
         let end = Instant::now() + Duration::from_secs(5);
         let mut ended = None;

@@ -887,7 +887,7 @@ fn tiling(cx: &Cx) -> N {
     )];
     if t.enabled {
         let mut size = |name: &str, sub: &str, now: u16, put: &dyn Fn(i64) -> Action| {
-            let options = [("0", 0), ("5", 5), ("10", 10), ("20", 20)].map(|(label, px)| (label, now == px, put(px.into())));
+            let options = [("0", 0), ("1", 1), ("5", 5), ("10", 10), ("20", 20)].map(|(label, px)| (label, now == px, put(px.into())));
             rows.push(setting(name, sub, segments(cx, name, &options)));
         };
         size(t!("Khoảng cách giữa cửa sổ", "Gap between windows"), "", t.gap, &|px| put("tiling", "gap", Value::Int(px)));

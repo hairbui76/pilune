@@ -1009,7 +1009,8 @@ mod tests {
         assert_eq!(hot_from(255), None);
         for code in 0..=255 {
             if let Some(hot) = hot_from(code) {
-                assert_eq!(hot_code(hot), Some(code));
+                // Two keys may do the same thing, so the code can differ, but not what it does.
+                assert_eq!(hot_code(hot).and_then(hot_from), Some(hot));
             }
         }
     }

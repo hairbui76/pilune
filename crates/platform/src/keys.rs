@@ -1846,6 +1846,8 @@ mod tests {
         assert_eq!(b.down(VK_H).hot, Some(Hot::Tile(Tile::Focus(Dir::Left))));
         assert_eq!(b.down(VK_H), BLOCK, "held down it counts once");
         assert_eq!(b.down(VK_LEFT), PASS, "browsers go back with it");
+        b.up(VK_LEFT);
+        assert_eq!(b.down(VIRTUAL_KEY(0x20)), PASS, "Windows opens the window menu with it");
         assert_eq!(b.down(VK_P).hot, Some(Hot::Tile(Tile::Resize(Axis::Row, 20))));
         assert_eq!(b.down(VK_P), block(Hot::Tile(Tile::Resize(Axis::Row, 20))));
         assert_eq!(b.up(VK_P), BLOCK);

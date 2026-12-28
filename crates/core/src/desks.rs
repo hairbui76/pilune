@@ -87,8 +87,8 @@ pub enum Tile {
 }
 
 /// Keys for tiling, with Alt or Ctrl+Alt: the key, whether Shift is held too, and what it does. The same as in GlazeWM,
-/// but Alt with an arrow stays with the app, because browsers go back and forward with it.
-pub const KEYS: [(u16, bool, Tile); 28] = {
+/// but Alt with an arrow stays with the app, because browsers go back and forward with it, and Alt+Space opens the window menu.
+pub const KEYS: [(u16, bool, Tile); 27] = {
     const STEP: i32 = 20;
     const fn key(c: u8) -> u16 {
         c as u16
@@ -116,7 +116,6 @@ pub const KEYS: [(u16, bool, Tile); 28] = {
         (key(b'F'), false, Tile::Full),
         (key(b'M'), false, Tile::Minimize),
         (key(b'Q'), true, Tile::Close),
-        (key(b' '), false, Tile::Cycle),
         (key(b'S'), false, Tile::Next),
         (key(b'A'), false, Tile::Previous),
         (key(b'P'), true, Tile::Pause),

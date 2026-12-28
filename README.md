@@ -323,7 +323,6 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+U, P, I, O | Make the window narrower, wider, shorter or taller |
 | Alt+V | Open the next window beside this one or below it |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Float, tile, fill the screen, minimize. The same key again goes back |
-| Alt+Space | Go between tiled and floating windows |
 | Alt+A, Alt+S | Previous or next workspace that has windows |
 | Alt+Shift+Q, P, W, N | Close the window, pause tiling, put every window back in place, take in a window that was left alone |
 | Alt+C | Ask AI |
