@@ -63,6 +63,8 @@ pub struct BarConfig {
     pub desktop_corner: bool,
     pub gap: u8,
     pub shadow: u8,
+    /// From the outer clusters to the left and right screen edges, for the floating bar.
+    pub side_gap: u8,
     /// Corners of the floating clusters and pill. Half the bar height or more is fully round.
     pub radius: u8,
     pub hidden_screens: Vec<String>,
@@ -174,6 +176,7 @@ impl Default for BarConfig {
             other_screens: true,
             desktop_corner: true,
             gap: 10,
+            side_gap: 14,
             radius: 25,
             shadow: 18,
             hidden_screens: vec![],
@@ -1373,6 +1376,8 @@ desktop_corner = true
 # Gap around the floating bar in px, and shadow strength in percent.
 gap = 10
 shadow = 18
+# Space from the outer clusters of the floating bar to the left and right screen edges, 0 to 64 px.
+side_gap = 14
 # Corner radius of everything that floats on the bar, in px. Half the bar height or more is fully round.
 radius = 25
 # Hashed screen ids. Numbers counted from 1 work too.

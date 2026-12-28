@@ -202,7 +202,7 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
     };
     let notch = cx.notch();
     let bar_h = bar_h(cx);
-    let edge = if notch { 8.0 } else { 14.0 };
+    let edge = cx.side_gap();
     let pill_gap = if notch { 13.0 } else { 14.0 };
     let pad = apps_pad(cx);
     if cx.apart() {
@@ -297,7 +297,7 @@ fn sides(cx: &Cx) -> (Vec<Cluster>, Vec<Cluster>) {
 
 /// Khoảng trống giữa hình nền ở góc trái và cụm trạng thái ở góc phải, khi thanh không có pill.
 fn span(cx: &Cx, screen_w: f32, left: &[Cluster], right: &[Cluster]) -> (f32, f32) {
-    let edge = if cx.notch() { 8.0 } else { 14.0 };
+    let edge = cx.side_gap();
     let walls = cx.app.config.bar.left.iter().any(|id| id == Cluster::Walls.id()) && Cluster::Walls.shows(cx);
     let corner = !left.contains(&Cluster::Status) && !right.contains(&Cluster::Status);
     let taken = |c, yes: bool| if yes { measure_still(cx, c, screen_w, bar_h(cx)) + CLUSTER_GAP } else { 0.0 };
@@ -307,7 +307,7 @@ fn span(cx: &Cx, screen_w: f32, left: &[Cluster], right: &[Cluster]) -> (f32, f3
 /// Thanh không có pill ở giữa: các cụm đứng liền nhau thành một hàng giữa màn hình, như Dock.
 fn joined(cx: &Cx, screen_w: f32) -> Vec<(Cluster, RectF)> {
     let (y, h) = (cx.bar_gap(), bar_h(cx));
-    let edge = if cx.notch() { 8.0 } else { 14.0 };
+    let edge = cx.side_gap();
     let place = |c, x, w| (c, RectF { x, y, w, h });
     let width = |c: Cluster| layout(cx.ink, &cluster(cx, c), screen_w, h).rect.w;
     let (left, right) = sides(cx);
@@ -392,7 +392,7 @@ fn dock_room(cx: &Cx, screen_w: f32, pill_w: f32, places: &[(Cluster, RectF)], a
     let group = || places.iter().filter(|p| moving(p)).map(|p| p.1);
     let first = group().map(|r| r.x).fold(apps.x, f32::min);
     let last = group().map(|r| r.x + r.w).fold(apps.x + apps.w, f32::max);
-    let edge = if cx.notch() { 8.0 } else { 14.0 };
+    let edge = cx.side_gap();
     let (mut from, mut to) = (edge, screen_w - edge);
     for (_, r) in places.iter().filter(|p| !moving(p)) {
         if r.x > last {
@@ -422,7 +422,7 @@ fn still(cx: &Cx, screen_w: f32, pill_w: f32) -> Vec<(Cluster, RectF)> {
     let notch = cx.notch();
     let bar_y = cx.bar_gap();
     let bar_h = bar_h(cx);
-    let edge = if notch { 8.0 } else { 14.0 };
+    let edge = cx.side_gap();
     // Ở dáng Notch, khoảng cách từ thân pill tới cụm là 22 px; trừ 9 px vai cong còn 13 px.
     let pill_gap = if notch { 13.0 } else { 14.0 };
 
@@ -510,16 +510,17 @@ pub fn lyric_room(cx: &Cx, screen_w: f32) -> f32 {
                 .map(|p| p.1)
         };
         let (middle, half) = (screen_w * 0.5, LYRIC_W * 0.5 + 14.0);
+        let margin = if cx.notch() { 14.0 } else { cx.side_gap() };
         let fixed = workspaces_left(cx);
         let first = rest().filter(|_| !fixed).map(|r| r.x).fold(middle - half, f32::min);
         let last = rest().map(|r| r.x + r.w).fold(middle + half, f32::max);
-        let left = find(Cluster::Walls).map_or(14.0, |r| r.x + r.w + CLUSTER_GAP);
+        let left = find(Cluster::Walls).map_or(margin, |r| r.x + r.w + CLUSTER_GAP);
         // Clusters at the edge do not move aside for the pill, so it has to stop short of them.
         let left = if fixed { rest().filter(|r| r.x < middle).map(|r| r.x + r.w + 14.0).fold(left, f32::max) } else { left };
         let right = if status_in_corner {
             find(Cluster::Status).map_or(screen_w, |r| r.x) - CLUSTER_GAP
         } else {
-            screen_w - 14.0
+            screen_w - margin
         };
         (first - left).min(right - last)
     };

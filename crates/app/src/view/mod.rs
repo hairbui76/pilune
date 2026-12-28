@@ -83,6 +83,11 @@ impl<'a> Cx<'a> {
         if self.notch() { 0. } else { f32::from(self.app.bar_style(true)) }
     }
 
+    /// From the outer clusters to the left and right screen edges.
+    pub fn side_gap(&self) -> f32 {
+        if self.notch() { 8.0 } else { self.app.bar_side_gap() }
+    }
+
     /// Dáng Notch: thanh dính liền mép màn hình, ở dưới thì là hình lật lại của ở trên.
     pub fn notch(&self) -> bool {
         self.app.config.pill.shape == Shape::Notch

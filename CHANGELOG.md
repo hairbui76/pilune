@@ -4,7 +4,7 @@
 
 - The bar can show GlazeWM workspaces, with the apps in each one, instead of the app icons. Turn it on in Settings > Apps.
 - Notifications can wait behind an icon on the bar instead of expanding the pill. Turn it on in Settings > Notifications.
-- One slider sets how round the floating clusters and the pill are, in Settings > Bar.
+- Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
 - The main panel has the buttons of the pill's right-click menu, and a right-click on the panel opens that menu.
 - An old reminder no longer pops up again each time Pilune starts.
 

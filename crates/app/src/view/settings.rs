@@ -558,6 +558,7 @@ fn mark_changes(nodes: &mut [N], changes: &[pilune_core::config::page::Field], a
                 n.key == Some(Key::at(id, true)) && changes.contains(&("bar", a))
                     || n.key == Some(Key::at(id, false)) && changes.contains(&("bar", b))
             }) || n.key == Some(Key::of("bar-radius")) && changes.contains(&("bar", "radius"))
+            || n.key == Some(Key::of("bar-side")) && changes.contains(&("bar", "side_gap"))
             || match &n.kind {
                 Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(|k| changed(k, changes)),
                 _ => false,
@@ -1649,7 +1650,7 @@ fn push_blank_choice(
 
 fn style_slider(cx: &Cx, gap: bool) -> N {
     let value = cx.app.bar_style(gap);
-    let (name, max, unit) = if gap { (t!("Khoảng hở tới mép", "Edge gap"), 24., " px") } else { (t!("Độ đậm bóng", "Shadow"), 100., "%") };
+    let (name, max, unit) = if gap { (t!("Khoảng hở trên/dưới", "Top/bottom gap"), 24., " px") } else { (t!("Độ đậm bóng", "Shadow"), 100., "%") };
     let bar = track(f32::from(value) / max, cx.theme().accent)
         .drag(u64::from(gap), 10., |slot, f| {
             act(Do::BarStyle(slot == 1, (f * if slot == 1 { 24. } else { 100. }).round() as u8))
@@ -1686,11 +1687,17 @@ fn radius_slider(cx: &Cx) -> N {
         .on(Gesture::DragEnd, act(Do::FinishSize))
         .key(Key::of("bar-radius"), Motion::Slide);
     let num = row([text(format!("{} px", value.round()), 12.5, 600).color(MUTED)]).w(Len::Px(46.)).justify(Align::End);
-    setting(
-        t!("Độ bo góc", "Corner radius"),
-        t!("Các cụm và pill nổi trên thanh. Kéo hết là tròn hẳn", "Clusters and pill floating on the bar. All the way is fully round"),
-        row([bar, num]).gap(6.).align(Align::Center),
-    )
+    setting(t!("Độ bo góc", "Corner radius"), "", row([bar, num]).gap(6.).align(Align::Center))
+}
+
+fn side_slider(cx: &Cx) -> N {
+    let value = cx.app.bar_side_gap();
+    let bar = track(value / f32::from(settings::MAX_SIDE_GAP), cx.theme().accent)
+        .drag(0, 10., |_, f| act(Do::BarSide((f * f32::from(settings::MAX_SIDE_GAP)).round() as u8)))
+        .on(Gesture::DragEnd, act(Do::FinishSize))
+        .key(Key::of("bar-side"), Motion::Slide);
+    let num = row([text(format!("{value} px"), 12.5, 600).color(MUTED)]).w(Len::Px(46.)).justify(Align::End);
+    setting(t!("Khoảng hở hai bên", "Side gaps"), "", row([bar, num]).gap(6.).align(Align::Center))
 }
 
 fn track(fraction: f32, accent: Color) -> N {
@@ -2284,6 +2291,7 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         group(t!("Khoảng cách và tốc độ", "Spacing and speed"), vec![
                 radius_slider(cx),
                 style_slider(cx, true),
+                side_slider(cx),
                 style_slider(cx, false),
                 setting(
                     t!("Tốc độ trượt", "Slide speed"),
