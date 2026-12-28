@@ -673,6 +673,8 @@ pub enum Action {
     Autostart(bool),
     CheckUpdate,
     InstallUpdate,
+    /// Ask before [`Action::Quit`] in the panel, or take the question back.
+    QuitAsk(bool),
     Quit,
 }
 

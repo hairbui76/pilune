@@ -127,6 +127,99 @@ fn workspaces_on_the_left_start_at_the_screen_edge() {
 }
 
 #[test]
+fn one_side_gap_moves_both_ends() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.left = vec!["apps".into()];
+    app.config.bar.right = vec![];
+    for workspaces in [true, false] {
+        app.config.dock.workspaces = workspaces;
+        for gap in [0u8, 5, 14, 64] {
+            app.config.bar.side_gap = gap;
+            let places = view::bar(&Cx::new(&app, 0, &ink), 1920.0, 200.0);
+            let at = |c| places.iter().find(|p| p.0 == c).unwrap().1;
+            let status = at(Cluster::Status);
+            assert!((1920.0 - status.x - status.w - f32::from(gap)).abs() < 0.01, "{gap}: {places:?}");
+            if workspaces {
+                assert_eq!(at(Cluster::Apps).x, f32::from(gap));
+            }
+        }
+    }
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    app.on(2, Msg::Do(0, Action::Settings(Do::BarSide(9))));
+    assert_eq!(app.bar_side_gap(), 9.0, "dragging shows it at once");
+    let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
+    assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "side_gap".into(), Value::Int(9)))));
+}
+
+fn kids(n: &Node<Action>) -> &[Node<Action>] {
+    if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind { k } else { &[] }
+}
+
+fn has(n: &Node<Action>, key: Key) -> bool {
+    n.key == Some(key) || kids(n).iter().any(|c| has(c, key))
+}
+
+/// The smallest part of the open settings page that holds both keys. The page itself scrolls.
+fn page_group(ink: &Ink, app: &App, a: &str, b: &str) -> Node<Action> {
+    let page = view::settings::settings(&Cx::new(app, 0, ink), app.settings.as_ref().unwrap());
+    let both = |n: &Node<Action>| has(n, Key::of(a)) && has(n, Key::at(b, true));
+    let mut group = &page;
+    while let Some(c) = kids(group).iter().find(|c| both(c)) {
+        group = c;
+    }
+    group.clone()
+}
+
+#[test]
+fn the_gaps_sit_behind_one_row_that_a_search_opens() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    let sliders = |app: &App| {
+        let page = view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+        [Key::of("bar-side"), Key::at("bar-style", true)].map(|k| has(&page, k))
+    };
+    assert_eq!(sliders(&app), [false; 2]);
+    app.on(2, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    assert_eq!(sliders(&app), [true; 2]);
+    // The indented sliders end where the others do, and nothing is cut off on the right.
+    fn right(n: &Node<Action>, l: &pilune_ui::Laid, key: Key) -> Option<f32> {
+        if n.key == Some(key) { return Some(l.rect.x + l.rect.w); }
+        kids(n).iter().zip(&l.kids).find_map(|(n, l)| right(n, l, key))
+    }
+    let group = page_group(&ink, &app, "bar-side", "bar-size");
+    let l = layout(&ink, &group, 700.0, 900.0);
+    let ends = [Key::of("bar-side"), Key::at("bar-style", true), Key::at("bar-size", true)].map(|k| right(&group, &l, k).unwrap());
+    assert!(ends.iter().all(|e| (e - ends[2]).abs() < 0.01), "{ends:?}");
+    app.on(3, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    assert_eq!(sliders(&app), [false; 2]);
+
+    let hits = view::settings::search_index_hits(&Cx::new(&app, 0, &ink), "giãn cách");
+    let (tab, row) = hits.into_iter().next().unwrap();
+    assert_eq!(tab, Tab::Bar);
+    app.on(4, Msg::Do(0, Action::Settings(Do::Jump { tab, row })));
+    assert_eq!(sliders(&app), [true; 2]);
+}
+
+#[test]
+fn picture_of_the_sliders() {
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.radius = 10;
+    app.config.bar.gap = 5;
+    app.config.bar.side_gap = 5;
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Bar))));
+    let closed = page_group(&ink, &app, "bar-spacing", "bar-size");
+    app.on(2, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
+    let open = page_group(&ink, &app, "bar-side", "bar-size");
+    let n = col([closed, open]).gap(20.0).pad(16.0, 16.0, 16.0, 16.0).bg(pilune_core::color::Color::rgb(0x1a1512));
+    let l = layout(&ink, &n, 700.0, 900.0);
+    save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("sliders.png")).unwrap();
+}
+
+#[test]
 fn the_bell_counts_and_its_card_marks_all_read() {
     let ink = Ink::new().unwrap();
     let mut app = app(&ink);

@@ -150,6 +150,9 @@ pub struct Settings {
     pub bar_size: Option<(bool, u8)>,
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
+    pub bar_side: Option<u8>,
+    /// The row with the two gap sliders is open.
+    pub spacing: bool,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
     pub find: String,
     /// Dòng cài đặt vừa nhảy tới từ kết quả tìm, đang sáng lên một nhịp.
@@ -409,6 +412,8 @@ pub enum Do {
     BarSize(bool, u8),
     BarStyle(bool, u8),
     BarRadius(u8),
+    BarSide(u8),
+    ToggleSpacing,
     FinishSize,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở cột trái.
     Find(String),
@@ -511,6 +516,13 @@ pub const RIGHT_END: u64 = 1;
 /// Tên của cụm trạng thái trong `[bar]`. Không nằm trong `left` hay `right` thì nằm góc phải mặc định.
 pub const STATUS_ID: WidgetId = "status";
 
+pub const MAX_SIDE_GAP: u8 = 64;
+
+/// The row that opens to the gap sliders. A search that lands on it opens it.
+pub fn spacing_name() -> &'static str {
+    crate::t!("Độ rộng giãn cách", "Spacing")
+}
+
 pub const STATUS_ICONS: crate::lang::Table<(&'static str, &'static str)> = crate::lang::table!(label, [
     ("input", label("Bộ gõ", "Input")), ("wifi", "Wi-Fi"), ("sound", label("Loa", "Sound")), ("battery", label("Pin", "Battery")),
     ("battery_percent", label("Phần trăm pin", "Battery percent")), ("date", label("Ngày", "Date")), ("time", label("Giờ", "Time")), ("tray", label("Mũi tên khay", "Tray arrow")),
@@ -540,6 +552,11 @@ impl App {
         let saved = if gap { self.config.bar.gap } else { self.config.bar.shadow };
         self.settings.as_ref().and_then(|s| s.bar_style).filter(|v| v.0 == gap)
             .map_or(saved, |v| v.1).min(if gap { 24 } else { 100 })
+    }
+
+    pub fn bar_side_gap(&self) -> f32 {
+        let draft = self.settings.as_ref().and_then(|s| s.bar_side);
+        f32::from(draft.unwrap_or(self.config.bar.side_gap).min(MAX_SIDE_GAP))
     }
 
     /// Corner radius of the clusters, at most half their height.
@@ -932,12 +949,25 @@ impl App {
                     s.bar_style = Some((gap, value));
                 }
             }
+            Do::ToggleSpacing => {
+                if let Some(s) = &mut self.settings {
+                    s.spacing = !s.spacing;
+                }
+            }
+            Do::BarSide(value) => {
+                if let Some(s) = &mut self.settings {
+                    s.bar_side = Some(value);
+                }
+            }
             Do::BarRadius(value) => {
                 if let Some(s) = &mut self.settings {
                     s.bar_radius = Some(value);
                 }
             }
             Do::FinishSize => {
+                if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_side.take()) {
+                    put(fx, "bar", "side_gap", Value::Int(value.into()));
+                }
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_radius.take()) {
                     put(fx, "bar", "radius", Value::Int(value.into()));
                 }
@@ -979,6 +1009,7 @@ impl App {
                     s.editing = None;
                     s.material_menu = false;
                     s.blank_menu = None;
+                    s.spacing = row == spacing_name();
                     s.highlight = Some(row);
                     s.highlight_until = Some(self.now.saturating_add(1_200));
                     s.turn = s.turn.wrapping_add(1);

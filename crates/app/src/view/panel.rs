@@ -412,18 +412,21 @@ pub(super) fn page_title(cx: &Cx, i: usize) -> String {
 fn page_home(cx: &Cx, max_h: f32) -> Node<Action> {
     let page = cx.app.page_index();
     let count = cx.app.config.pill.pages.len() + 1;
-    let footer = if count > 1 { 38.0 } else { 0.0 };
+    // Opened by a click, the pill keeps its right-click menu, so the panel does not repeat it.
+    let hover = cx.app.config.pill.open_by == pilune_core::config::OpenBy::Hover;
+    let footer = if count > 1 || hover { 38.0 } else { 0.0 };
     let lyrics = cx.app.extra_page().is_some_and(|p| p.id == "lyrics");
     let mut kids = if lyrics { vec![super::lyrics(cx, PANEL_W, max_h - footer)] } else {
         let body = home_grid(cx)
-            .pad(18.0, 0.0, 18.0, if count > 1 { 3.0 } else { 14.0 })
+            .pad(18.0, 0.0, 18.0, if footer > 0.0 { 3.0 } else { 14.0 })
             .max_h((max_h - home_header_h(cx) - footer).max(0.0))
             .scroll()
             .key(Key::at("home-scroll", page), Motion::Slide);
         vec![home_header(cx), body]
     };
-    if count > 1 {
-        let dots = (0..count).map(|i| {
+    let mut dots = vec![];
+    if count > 1 && !cx.app.quit_asked {
+        dots = (0..count).map(|i| {
             let active = page == i;
             let dot = space().size(if active { 18.0 } else { 6.0 }, 6.0).radius(3.0)
                 .bg(WHITE.alpha(if active { 0.94 } else { 0.38 }));
@@ -432,10 +435,50 @@ fn page_home(cx: &Cx, max_h: f32) -> Node<Action> {
             row([dot]).size(28.0, 28.0).center().radius(14.0).hover(WHITE.alpha(0.08))
                 .button(tf!("{name}, trang {n} trên {count}", "{name}, page {n} of {count}"), Action::Settings(settings::Do::PillPage(i)))
         }).collect::<Vec<_>>();
-        kids.push(row([space().grow(), row(dots), space().grow(), add_tile()])
-            .pad(46.0, 0.0, 18.0, 7.0).h(Len::Px(footer)).align(Align::Center));
     }
+    if footer == 0.0 {
+        return col(kids).w(Len::Px(PANEL_W));
+    }
+    let [left, right] = if hover { pill_actions(cx, count > 1) } else { [row([]), add_tile()] };
+    // Both ends are as wide as the longer one, so the dots stay in the middle.
+    let side = |n: Node<Action>, at| if cx.app.quit_asked { n } else { row([n]).w(Len::Px(4.0 * 28.0)).justify(at) };
+    kids.push(row([side(left, Align::Start), space().grow(), row(dots), space().grow(), side(right, Align::End)])
+        .pad(18.0, 0.0, 18.0, 7.0).h(Len::Px(footer)).align(Align::Center));
     col(kids).w(Len::Px(PANEL_W))
+}
+
+/// The pill's right-click menu as buttons, because hovering opens the panel before the menu can be reached.
+fn pill_actions(cx: &Cx, add: bool) -> [Node<Action>; 2] {
+    let button = |name: &'static str, glyph, color, action| {
+        row([icon(glyph, 16.0).color(color)]).size(28.0, 28.0).center().radius(14.0).hover(WHITE.alpha(0.10))
+            .button(name, action).tip(name)
+    };
+    let lit = |on| if on { cx.theme().accent } else { MUTED };
+    let shown = cx.app.taskbar_shown;
+    let auto = cx.app.autostart;
+    let left = row([
+        button(t!("Chỉnh Pill và Notch", "Edit pill and notch"), "f-options", MUTED, Action::Settings(settings::Do::Open(settings::Tab::Pill))),
+        button(t!("Cài đặt Pilune", "Pilune settings"), "f-settings", MUTED, Action::Settings(settings::Do::Open(settings::Tab::Hello))),
+        button(
+            if shown { t!("Ẩn taskbar Windows", "Hide Windows taskbar") } else { t!("Hiện taskbar Windows", "Show Windows taskbar") },
+            "f-desktop", lit(shown), Action::ShowTaskbar,
+        ),
+        button(
+            if auto { t!("Đang chạy cùng Windows, bấm để tắt", "Starts with Windows, click to turn off") } else { t!("Chạy cùng Windows", "Start with Windows") },
+            "f-rocket", lit(auto), Action::Autostart(!auto),
+        ),
+    ]);
+    let right = if cx.app.quit_asked {
+        // A second click in the same place takes the question back instead of exiting.
+        let quit = t!("Thoát Pilune", "Exit Pilune");
+        let yes = row([text(quit, 13.0, 600).color(WHITE)]).h(Len::Px(28.0)).pad(12.0, 0.0, 12.0, 0.0).center()
+            .radius(14.0).bg(BAD.alpha(0.55)).hover(BAD.alpha(0.75)).button(quit, Action::Quit);
+        row([yes, button(t!("Huỷ", "Cancel"), "f-dismiss", WHITE, Action::QuitAsk(false))]).gap(4.0)
+    } else {
+        let quit = button(t!("Thoát Pilune", "Exit Pilune"), "f-power", MUTED, Action::QuitAsk(true));
+        row(add.then(add_tile).into_iter().chain([quit]).collect::<Vec<_>>())
+    };
+    [left, right]
 }
 
 fn add_tile() -> Node<Action> {

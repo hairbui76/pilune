@@ -251,14 +251,15 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         let need_right_zone = (s.id == settings::STATUS_ID && cx.app.side_of(settings::STATUS_ID).is_some())
             || (!cx.apart() && !places.iter().any(|p| p.1.x >= right_edge));
         if need_right_zone {
-            let x = (screen_w - EDGE - 72.0).max(right_edge + 14.0);
-            let zone = at_edge(cx, RectF { x, y, w: (screen_w - EDGE - x).max(46.0), h });
+            let edge = cx.side_gap();
+            let x = (screen_w - edge - 72.0).max(right_edge + 14.0);
+            let zone = at_edge(cx, RectF { x, y, w: (screen_w - edge - x).max(46.0), h });
             zones.push(frame(Key::of("right-end"), zone, row([]).size(zone.w, h).sort(settings::RIGHT_END, None)));
         }
         if !places.iter().any(|p| p.0 == c) {
             // Đã ra khỏi hàng, hoặc nơi định thả không đủ chỗ: cụm vẫn nằm dưới chuột.
             let w = layout(cx.ink, &view::cluster(cx, c), screen_w, h).rect.w;
-            places.push((c, RectF { x: EDGE, y, w, h }));
+            places.push((c, RectF { x: cx.side_gap(), y, w, h }));
         }
     }
     let mut frames = Vec::with_capacity(places.len() + 2);
@@ -305,7 +306,8 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         frames.extend(dock.map(|d| Frame { opacity: if away { 0.5 } else { 1.0 }, from: off_edge(cx, d.rect), into: off_edge(cx, d.rect), ..d }));
     }
     if bar.desktop_corner && !tucked {
-        let w = if cx.notch() { 8.0 } else { 14.0 };
+        // Never over the last cluster, and always wide enough to hit by pushing the pointer into the corner.
+        let w = cx.side_gap().clamp(2.0, 14.0);
         let h = cx.app.bar_height() + cx.bar_gap();
         let rect = at_edge(cx, RectF { x: screen_w - w, y: 0.0, w, h });
         let slide = off_edge(cx, rect);
@@ -394,7 +396,11 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
     let notch = cx.notch();
     let y = cx.bar_gap();
     let mut out = match open_place(cx) {
-        Some(Place::Panel(page)) => vec![grown(cx, view::panel(cx, *page), screen_w, y)],
+        Some(Place::Panel(page)) => {
+            // Opened by hovering, the panel covers the pill, so it takes the pill's right-click too.
+            let panel = view::panel(cx, *page).on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)));
+            vec![grown(cx, panel, screen_w, y)]
+        }
         Some(Place::Chat) => vec![grown(cx, view::ask::panel(cx), screen_w, y)],
         Some(Place::Start) => vec![grown(cx, view::start(cx), screen_w, y)],
         _ => {

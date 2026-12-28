@@ -127,6 +127,7 @@ fn mockup_panel3_pages_match() {
     let mut app_home = coding_app(&ink);
     // Ảnh mốc chỉ có trang chính, chưa có dải chấm lật trang.
     app_home.config.pill.pages.clear();
+    app_home.config.pill.open_by = pilune_core::config::OpenBy::Click;
     app_home.config.pill.today = false;
     // Ảnh đối chiếu cũ dùng nền theo chủ đề.
     app_home.config.music.album_background = pilune_core::config::AlbumBackground::Off;
