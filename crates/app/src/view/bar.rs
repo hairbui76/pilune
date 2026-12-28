@@ -28,6 +28,8 @@ const MIN_APP_SLOTS: usize = 12;
 /// How much of the workspaces fits: 0 is only the ones on screen, 1 is every number, each step more is
 /// one more app icon per workspace. The apps past that become "+N".
 const WORKSPACE_STEPS: usize = 6;
+/// Corners of the Start and workspace boxes.
+const CHIP_RADIUS: f32 = 8.0;
 /// Nhóm `Sort` riêng của từng icon app (khác nhóm 0 của các cụm trên thanh).
 const APP_SORT_GROUP: u64 = 1;
 
@@ -753,12 +755,12 @@ fn start_button(n: Node<Action>) -> Node<Action> {
     n.button("Start", Action::StartButton).on(Gesture::Right, Action::Open(Place::Menu(Menu::Windows)))
 }
 
-/// Start next to the workspaces: round and Windows blue, so it does not read as one more workspace.
+/// Start next to the workspaces: Windows blue, so it does not read as one more workspace.
 fn start_chip(cx: &Cx) -> Node<Action> {
     const BLUE: Color = Color::rgb(0x0078d4);
     let h = bar_h(cx) - 8.0;
     let logo = icon("i-windows11", (cx.app.bar_icon() - 6.0).min(h - 8.0));
-    start_button(row([logo]).center().size(h + 10.0, h).radius(h * 0.5).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
+    start_button(row([logo]).center().size(h + 6.0, h).radius(CHIP_RADIUS).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
 
 /// Start and the GlazeWM workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
@@ -806,7 +808,7 @@ fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
         .align(Align::Center)
         .h(Len::Px(h))
         .pad(9.0, 0.0, 9.0, 0.0)
-        .radius(8.0)
+        .radius(CHIP_RADIUS)
         .bg(back)
         .key(Key::at("workspace", &w.name), Motion::Slide)
         .button(title, Action::Workspace(w.name.clone()))
