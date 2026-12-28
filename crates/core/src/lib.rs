@@ -18,6 +18,7 @@ pub mod config;
 pub mod control;
 pub mod data;
 pub mod lang;
+pub mod desks;
 pub mod dock;
 pub mod fmt;
 pub mod focus;

@@ -163,6 +163,16 @@ fn bring(hwnd: HWND) {
     }
 }
 
+/// Give the keyboard to the desktop, so typing does not go to a window that is no longer on screen.
+pub fn desktop() {
+    // SAFETY: The shell's own window, or an empty handle that Windows refuses.
+    unsafe {
+        let nudge = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[nudge], size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(GetShellWindow());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

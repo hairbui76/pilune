@@ -270,6 +270,19 @@ pub fn screens() -> windows::core::Result<Vec<Screen>> {
     Ok(state.items.into_iter().map(|(_, s)| s).collect())
 }
 
+/// Only the handles, which is quick. They change with every new display setup.
+pub(crate) fn handles() -> Option<Vec<isize>> {
+    unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
+        // SAFETY: Points to the list below for the length of the call.
+        unsafe { &mut *(all.0 as *mut Vec<isize>) }.push(m.0 as isize);
+        BOOL(1)
+    }
+    let mut all = vec![];
+    // SAFETY: The call ends before `all` goes away.
+    let ok = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM((&raw mut all) as isize)) };
+    (ok.as_bool() && !all.is_empty()).then_some(all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

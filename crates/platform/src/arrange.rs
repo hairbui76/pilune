@@ -94,6 +94,19 @@ impl Arrange {
     }
 }
 
+/// Move each window to the same place on another display.
+pub fn to_displays(list: &[(WindowId, MonitorId)], screens: &Screens) {
+    let arrange = Arrange::default();
+    let ids: Vec<_> = list.iter().map(|w| w.0).collect();
+    let mut spots = arrange.read(&ids, screens);
+    for (id, spot) in &mut spots {
+        if let Some(to) = list.iter().find(|w| w.0 == *id) {
+            spot.monitor = to.1;
+        }
+    }
+    arrange.put(&spots, true, screens);
+}
+
 fn special(h: HWND) -> bool {
     // SAFETY: Chỉ đọc trạng thái, handle cũ trả về false.
     zoomed(h) || unsafe { IsIconic(h).as_bool() }

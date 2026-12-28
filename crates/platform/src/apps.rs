@@ -2199,6 +2199,10 @@ fn inspect_candidate(h: HWND, own: &[WindowId], desktop: HWND, shell: HWND) -> C
         if cloak == DWM_CLOAKED_SHELL && small && store_frame(h) && current_desktop(h) {
             cloak = 0;
         }
+        // On another of Pilune's workspaces. It is still a window the user can pick.
+        if cloak == DWM_CLOAKED_SHELL && crate::cloak::is_ours(h.0 as isize) {
+            cloak = 0;
+        }
         Candidate {
             hidden: unknown || (!small && helper(h, style)),
             shell: false,
