@@ -16,6 +16,7 @@ use pilune_core::msg::{Action, Card, Effect, Emit, Event, Hot, Menu, Msg, Place,
 use pilune_core::update::{Update, ready_notice};
 use pilune_core::{layout, procs, settings, snap as core_snap, taskmgr, widget};
 use pilune_platform::agents::T3;
+use pilune_platform::glaze::Glaze;
 use pilune_platform::apps::{self, Apps};
 use pilune_platform::arrange::Arrange;
 use pilune_platform::artwork::{ArtPlayer, ArtworkSource};
@@ -237,6 +238,8 @@ struct Sources {
     _status: Status,
     wallpaper: Wallpaper,
     apps: Apps,
+    /// Only while the bar shows GlazeWM workspaces.
+    glaze: Option<Glaze>,
     /// `None` khi chỉ kiểm tra.
     landing: Option<Landing>,
     media: MediaSource,
@@ -516,6 +519,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
             emit.clone(),
         ),
         apps: Apps::start(&worker, emit.clone()),
+        glaze: config.dock.workspaces.then(|| Glaze::start(emit.clone())),
         landing: (!opt.check).then(Landing::start),
         media: MediaSource::start(emit.clone(), pilune_ui::load_cover),
         notices: Notices::start(&worker, own_banners(&config, opt.check, hidden.is_some()), emit.clone()),
@@ -1501,6 +1505,12 @@ impl Shell {
         }
         self.src.apps.watch_bounds(c.bar.auto_hide.smart());
         self.src.apps.pinned(&c.apps.meta_ids());
+        if c.dock.workspaces != old.dock.workspaces {
+            self.src.glaze = c.dock.workspaces.then(|| Glaze::start(self.emit.clone()));
+            if !c.dock.workspaces {
+                (self.emit)(Event::Workspaces(None));
+            }
+        }
         if c.apps.icons != old.apps.icons {
             let icon_dir = self.files.local().join("icon");
             let entries = c.apps.icons.clone();
@@ -2913,6 +2923,12 @@ impl Shell {
             Effect::Minimize(w) => apps::minimize(w),
             Effect::CloseWindow(w) => self.close_windows(&[w]),
             Effect::CloseApp(windows) => self.close_windows(&windows),
+            Effect::NameWindows(ids) => self.src.apps.name_windows(ids),
+            Effect::FocusWorkspace(name) => {
+                if let Some(glaze) = &self.src.glaze {
+                    glaze.focus(&name);
+                }
+            }
             Effect::InspectAppMenu(app_id, windows) => {
                 let emit = self.emit.clone();
                 self.worker.run(move || {

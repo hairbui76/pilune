@@ -275,7 +275,10 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
             let y = if cx.below() { rect.y + rect.h - h } else { rect.y };
             let rect = RectF { y, h, ..rect };
             let follow = |x: Option<f32>| Action::Dock(x.map(|x| x as i32));
-            frame(Key::of("dock"), rect, icons.h(Len::Px(rect.h)).follow(follow))
+            let icons = icons.h(Len::Px(rect.h));
+            // Workspaces do not grow under the pointer.
+            let icons = if cx.app.bar_workspaces().is_some() { icons } else { icons.follow(follow) };
+            frame(Key::of("dock"), rect, icons)
         });
         let away = carried.is_some_and(|s| s.away && s.id == c.id());
         let mut f = cluster_frame(cx, c, rect, content, fill, radius);

@@ -42,6 +42,10 @@ pub enum Event {
     /// Danh sách đầy đủ, theo thứ tự mở. Đã gộp cửa sổ theo app.
     Apps(Vec<AppEntry>),
     FrontIcons(Vec<Option<Pic>>),
+    /// GlazeWM's workspaces in its own order. `None` while GlazeWM is not running.
+    Workspaces(Option<Vec<Workspace>>),
+    /// The answer to [`Effect::NameWindows`]. Sent again when an icon is ready.
+    WindowApps(Vec<WindowApp>),
     /// Trạng thái treo và quyền buộc tắt cho menu chuột phải của một app.
     AppMenuStatus { app_id: String, hung: Vec<WindowId>, can_kill: bool },
     /// Các icon riêng đã đọc từ `%LOCALAPPDATA%\Pilune\icon\`.
@@ -504,6 +508,8 @@ pub enum Action {
     GroupRenameSave,
     WindowClick(WindowId),
     WindowClose(WindowId),
+    /// Switch GlazeWM to the workspace with this name.
+    Workspace(String),
     /// Chuột đi trên hàng app, theo chiều ngang của màn hình. `None` khi rời đi.
     Dock(Option<i32>),
     DragApp(String),
@@ -684,6 +690,9 @@ pub enum Effect {
     Activate(WindowId),
     Minimize(WindowId),
     CloseWindow(WindowId),
+    /// Find the app of each of these windows, cloaked ones included, and keep watching them.
+    NameWindows(Vec<WindowId>),
+    FocusWorkspace(String),
     /// Đóng mọi cửa sổ của một app.
     CloseApp(Vec<WindowId>),
     /// Hỏi `IsHungAppWindow` và quyền buộc tắt cho các cửa sổ của app đang mở menu.

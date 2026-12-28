@@ -1,0 +1,101 @@
+//! GlazeWM workspaces in place of the app icons on the bar.
+
+use pilune::view::{self, Cluster, Cx};
+use pilune_core::app::App;
+use pilune_core::config::Edge;
+use pilune_core::data::{WindowApp, Workspace};
+use pilune_core::msg::Action;
+use pilune_core::sample;
+use pilune_ui::node::{Key, Kind, Node, col, row};
+use pilune_ui::{Ink, layout, paint, sample_pic, save_png};
+
+fn app(ink: &Ink) -> App {
+    let mut app = sample::app(&|name| sample_pic(ink, name));
+    app.config.dock.workspaces = true;
+    let apps = app.apps.clone();
+    let mut list = vec![];
+    for (i, apps_in) in [1usize, 2, 1, 7, 1, 0, 1].into_iter().enumerate() {
+        let windows: Vec<isize> = (0..apps_in).map(|n| (i * 10 + n + 1) as isize).collect();
+        for (n, &window) in windows.iter().enumerate() {
+            let a = &apps[(i + n) % apps.len()];
+            app.window_apps.push(WindowApp { window, id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone() });
+        }
+        let name = (i + 1).to_string();
+        list.push(Workspace { label: name.clone(), name, focused: i == 4, shown: i == 4, windows });
+    }
+    app.workspaces = Some(list);
+    app
+}
+
+fn actions(n: &Node<Action>, out: &mut Vec<Action>) {
+    out.extend(n.on.iter().map(|(_, a)| a.clone()));
+    if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind {
+        k.iter().for_each(|c| actions(c, out));
+    }
+}
+
+fn found(n: &Node<Action>) -> Vec<Action> {
+    let mut out = vec![];
+    actions(n, &mut out);
+    out
+}
+
+#[test]
+fn start_stays_and_workspaces_replace_the_apps() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let on = found(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Apps));
+    assert!(on.contains(&Action::StartButton));
+    assert!(!on.iter().any(|a| matches!(a, Action::AppClick(_) | Action::GroupClick(_))));
+    let names: Vec<_> = on.iter().filter_map(|a| if let Action::Workspace(n) = a { Some(n.as_str()) } else { None }).collect();
+    assert_eq!(names, ["1", "2", "3", "4", "5", "7"], "the empty workspace 6 is left out");
+
+    app.workspaces = None;
+    let on = found(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Apps));
+    assert!(on.iter().any(|a| matches!(a, Action::AppClick(_))), "without GlazeWM the app icons are back");
+}
+
+#[test]
+fn a_narrow_screen_drops_icons_before_workspaces() {
+    let ink = Ink::new().unwrap();
+    let app = app(&ink);
+    let cx = Cx::new(&app, 0, &ink);
+    let pill = layout(&ink, &view::pill(&cx), 1920.0, 100.0).rect.w;
+    let cap = |w: f32| view::apps_limit(&cx, w, pill);
+    assert!(cap(3840.0) > cap(1280.0), "{} {}", cap(3840.0), cap(1280.0));
+    for w in [1280.0, 1600.0, 1920.0, 2560.0, 3840.0] {
+        let places = view::bar(&cx, w, pill);
+        let mut spans: Vec<_> = places.iter().map(|p| (p.1.x, p.1.x + p.1.w)).collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(spans.windows(2).all(|p| p[0].1 <= p[1].0 + 0.5), "{w}: {places:?}");
+        assert!(places.iter().any(|p| p.0 == Cluster::Apps), "{w}: Start must stay: {places:?}");
+    }
+    assert_eq!(view::dock_pointer(&cx, 1920.0, pill), None, "workspaces do not grow under the pointer");
+}
+
+#[test]
+fn at_the_bottom_the_chips_line_up_with_start() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.position = Edge::Bottom;
+    let (frames, _) = pilune::frames::bar(&Cx::new(&app, 0, &ink), 1920.0);
+    let dock = frames.iter().find(|f| f.id == Key::of("dock")).unwrap();
+    let laid = layout(&ink, &dock.content, dock.rect.w, dock.rect.h);
+    let bottoms: Vec<f32> = laid.kids.iter().map(|k| k.rect.y + k.rect.h).collect();
+    assert!(bottoms.iter().all(|b| (b - bottoms[0]).abs() < 0.5 && *b <= dock.rect.h + 0.5), "{bottoms:?} {:?}", dock.rect);
+}
+
+#[test]
+fn picture() {
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    let ink = Ink::new().unwrap();
+    let app = app(&ink);
+    let mut lines = vec![];
+    for step in [6, 2, 1, 0] {
+        let cx = Cx { apps_cap: Some(step), ..Cx::new(&app, 0, &ink) };
+        lines.push(row([view::cluster(&cx, Cluster::Apps)]));
+    }
+    let n = col(lines).gap(16.0).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x35506e));
+    let l = layout(&ink, &n, 1100.0, 600.0);
+    save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("workspaces.png")).unwrap();
+}

@@ -295,6 +295,9 @@ pub struct App {
     pub update: crate::update::Update,
     /// Taskbar của Windows đang hiện. `app` đặt, vì chỉ nơi ẩn taskbar mới biết.
     pub taskbar_shown: bool,
+    /// `None` while GlazeWM is not running, see [`App::bar_workspaces`].
+    pub workspaces: Option<Vec<Workspace>>,
+    pub window_apps: Vec<WindowApp>,
     /// Tên hiển thị của tài khoản Windows, để chào. Rỗng là không biết. `app` đặt một lần lúc khởi động.
     pub name: String,
     /// Thư mục người dùng (`%USERPROFILE%`), để rút gọn thành `~` trong trang Tiến trình.
@@ -508,6 +511,8 @@ impl App {
             autostart: false,
             update: Default::default(),
             taskbar_shown: false,
+            workspaces: None,
+            window_apps: vec![],
             name: String::new(),
             home_dir: String::new(),
             pill,
@@ -2023,6 +2028,15 @@ impl App {
                 }
                 self.layout_apps(now, &before, fx);
             }
+            Event::Workspaces(list) => {
+                let ids = |l: &Option<Vec<Workspace>>| l.iter().flatten().flat_map(|w| w.windows.clone()).collect::<Vec<_>>();
+                let windows = ids(&list);
+                if windows != ids(&self.workspaces) {
+                    fx.push(Effect::NameWindows(windows));
+                }
+                self.workspaces = list;
+            }
+            Event::WindowApps(list) => self.window_apps = list,
             Event::AppMenuStatus { app_id, hung, can_kill } => {
                 if matches!(&self.open, Some(Open { place: Place::Menu(Menu::App(m)), .. }) if m == &app_id) {
                     self.menu_hung = hung;
@@ -2737,6 +2751,10 @@ impl App {
             }
             Action::WindowClose(wid) => {
                 fx.push(Effect::CloseWindow(wid));
+            }
+            Action::Workspace(name) => {
+                self.set_open(None, fx);
+                fx.push(Effect::FocusWorkspace(name));
             }
             Action::Hot(Hot::Control) => {
                 let open = matches!(self.open, Some(Open { place: Place::Card(Card::Control(_)), .. }));
@@ -3466,6 +3484,24 @@ impl App {
     /// App này đang bị ẩn khỏi thanh.
     pub fn is_app_hidden(&self, id: &str) -> bool {
         self.config.apps.hidden.iter().any(|x| x == id)
+    }
+
+    /// The workspaces to draw in place of the app icons. `None` draws the app icons.
+    /// An empty workspace is listed only while it is on screen.
+    pub fn bar_workspaces(&self) -> Option<Vec<&Workspace>> {
+        let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces)?;
+        Some(list.iter().filter(|w| w.shown || !w.windows.is_empty()).collect())
+    }
+
+    /// The apps with a window in this workspace, each once.
+    pub fn workspace_apps(&self, workspace: &Workspace) -> Vec<&WindowApp> {
+        let mut out: Vec<&WindowApp> = vec![];
+        for app in workspace.windows.iter().filter_map(|id| self.window_apps.iter().find(|a| a.window == *id)) {
+            if !out.iter().any(|a| a.id == app.id) {
+                out.push(app);
+            }
+        }
+        out
     }
 
     /// Các ô trên thanh sau khi lọc theo màn hình.
@@ -4786,6 +4822,35 @@ mod tests {
         assert!(!app.on(5, late).iter().any(|e| matches!(e, Effect::FocusMinimize(..))));
         app.on(6, Msg::Do(0, Action::StopTimer));
         assert!(app.focus.is_none());
+    }
+
+    #[test]
+    fn workspaces_replace_the_apps_only_when_wanted_and_running() {
+        let mut app = mk_app();
+        let ws = |name: &str, shown, windows: &[WindowId]| Workspace {
+            name: name.into(), label: name.into(), focused: shown, shown, windows: windows.into(),
+        };
+        let send = |app: &mut App, list| app.on(1, Msg::Event(Event::Workspaces(list)));
+        let list = vec![ws("1", false, &[11, 12, 13]), ws("2", true, &[]), ws("3", false, &[])];
+        assert!(send(&mut app, Some(list.clone())).contains(&Effect::NameWindows(vec![11, 12, 13])));
+        assert_eq!(app.bar_workspaces(), None, "off by default");
+        app.config.dock.workspaces = true;
+        let names: Vec<_> = app.bar_workspaces().unwrap().iter().map(|w| w.name.clone()).collect();
+        assert_eq!(names, ["1", "2"], "an empty workspace shows only while it is on screen");
+
+        // Moving focus keeps the same windows, so nothing has to be looked up again.
+        let mut moved = list.clone();
+        moved[0].focused = true;
+        assert!(!send(&mut app, Some(moved)).iter().any(|e| matches!(e, Effect::NameWindows(_))));
+
+        let of = |window, id: &str| WindowApp { window, id: id.into(), name: id.into(), icon: None };
+        app.on(2, Msg::Event(Event::WindowApps(vec![of(11, "web"), of(12, "term"), of(13, "web")])));
+        let ids: Vec<_> = app.workspace_apps(&list[0]).iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids, ["web", "term"], "two windows of one app are one icon");
+
+        assert!(app.on(3, Msg::Do(0, Action::Workspace("2".into()))).contains(&Effect::FocusWorkspace("2".into())));
+        assert!(send(&mut app, None).contains(&Effect::NameWindows(vec![])));
+        assert_eq!(app.bar_workspaces(), None, "GlazeWM closed: the app icons come back");
     }
 
     fn mk_app() -> App {

@@ -132,6 +132,29 @@ pub struct AppWindow {
     pub used: u64,
 }
 
+/// One GlazeWM workspace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Workspace {
+    /// The name GlazeWM's commands take.
+    pub name: String,
+    /// The display name from the GlazeWM config, or the name when there is none.
+    pub label: String,
+    pub focused: bool,
+    /// On screen now. With several displays more than one can be.
+    pub shown: bool,
+    pub windows: Vec<WindowId>,
+}
+
+/// Which app a window belongs to. GlazeWM cloaks the windows of other workspaces, so they are missing from the app list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowApp {
+    pub window: WindowId,
+    /// Same as [`AppEntry::id`].
+    pub id: String,
+    pub name: String,
+    pub icon: Option<Pic>,
+}
+
 // ---- Trạng thái ở góc phải ----
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -390,11 +390,13 @@ pub struct DockConfig {
     pub split_windows: bool,
     /// Dừng chuột trên app thì hiện hình các cửa sổ của nó.
     pub previews: bool,
+    /// GlazeWM workspaces take the place of the app icons while GlazeWM runs.
+    pub workspaces: bool,
 }
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false }
     }
 }
 
@@ -1447,6 +1449,8 @@ split_windows = false
 magnify = \"large\"
 # Rest the pointer on an app to see its windows.
 previews = true
+# Show GlazeWM workspaces and the apps in each one instead of the app icons, while GlazeWM is running.
+workspaces = false
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.

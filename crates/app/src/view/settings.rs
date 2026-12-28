@@ -3432,6 +3432,7 @@ fn apps(cx: &Cx, s: &Settings) -> Vec<N> {
                 (t!("Đóng", "Close"), c.dock.middle_click_closes, put("dock", "middle_click_closes", Value::Bool(true))),
             ])),
             toggle(cx, t!("Xem trước cửa sổ", "Window previews"), t!("Dừng chuột trên app đang mở", "Hover over a running app"), c.dock.previews, "dock", "previews"),
+            toggle(cx, t!("Workspace của GlazeWM", "GlazeWM workspaces"), t!("Thay icon app bằng các workspace khi GlazeWM đang chạy", "Replace app icons with workspaces while GlazeWM runs"), c.dock.workspaces, "dock", "workspaces"),
         ],
     )];
     out.insert(0, note(t!("Để ghim hoặc bỏ ghim, bấm phải vào biểu tượng ứng dụng trên thanh.", "Right-click an app on the bar to pin or unpin it.")).pad(4., 0., 4., 14.));

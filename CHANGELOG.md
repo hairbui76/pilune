@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The bar can show GlazeWM workspaces, with the apps in each one, instead of the app icons. Turn it on in Settings > Apps.
 - The scrollbar of a long card, such as Messages, no longer runs over the text.
 
 ## 0.1.2 (2026-12-28)

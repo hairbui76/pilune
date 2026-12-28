@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use pilune_core::data::{AppEntry, AppWindow, MonitorId, Pic, Rect, WindowId};
+use pilune_core::data::{AppEntry, AppWindow, MonitorId, Pic, Rect, WindowApp, WindowId};
 use pilune_core::msg::{Emit, Event};
 use windows::Win32::Foundation::{
     CloseHandle, E_ACCESSDENIED, ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_SUCCESS, FILETIME, HANDLE, HWND,
@@ -173,6 +173,9 @@ struct Inner {
     /// nên phải đối chiếu mới biết cửa sổ thuộc về app ghim nào.
     alias: HashMap<String, String>,
     last_apps: Option<Vec<AppEntry>>,
+    /// Windows a tiling window manager holds. Cloaked ones are not in [`Event::Apps`].
+    named: Vec<WindowId>,
+    last_named: Vec<WindowApp>,
     front_icons: Vec<Option<Pic>>,
     watch_bounds: bool,
     last_bounds: Vec<(MonitorId, bool, Rect)>,
@@ -256,6 +259,8 @@ impl Apps {
             meta: HashMap::new(),
             alias: HashMap::new(),
             last_apps: None,
+            named: Vec::new(),
+            last_named: Vec::new(),
             front_icons: Vec::new(),
             watch_bounds: false,
             last_bounds: vec![],
@@ -328,6 +333,13 @@ impl Apps {
     pub fn own(&self, hwnds: &[isize]) {
         let mut st = self.inner.borrow_mut();
         st.own_hwnds = hwnds.to_vec();
+        st.scan_and_emit();
+    }
+
+    /// Report the app of each of these windows with [`Event::WindowApps`].
+    pub fn name_windows(&self, ids: Vec<WindowId>) {
+        let mut st = self.inner.borrow_mut();
+        st.named = ids;
         st.scan_and_emit();
     }
 
@@ -694,7 +706,7 @@ impl Inner {
         let live_set: HashSet<WindowId> = hwnds.iter().map(|h| h.0 as isize).collect();
         self.attention.retain(|wid| live_set.contains(wid));
         self.last_used.retain(|wid, _| live_set.contains(wid));
-        self.hwnd_cache.retain(|wid, _| live_set.contains(wid));
+        self.hwnd_cache.retain(|wid, _| live_set.contains(wid) || self.named.contains(wid));
         self.tracked_windows = live_set;
 
         let mut live_pids = HashSet::new();
@@ -704,19 +716,9 @@ impl Inner {
 
         for (z_order, hwnd) in hwnds.into_iter().enumerate() {
             let wid = hwnd.0 as isize;
-            let Some((pid, mut ident)) = self.identify_window(hwnd) else {
+            let Some((pid, ident)) = self.app_of(hwnd) else {
                 continue;
             };
-            if ident.exe.as_deref() == Some(ident.id.as_str()) {
-                let parent = if ident.id.ends_with(r"\steamwebhelper.exe")
-                    && self.alias.keys().any(|p| p.ends_with(r"\steam.exe"))
-                {
-                    self.steam_parents.entry(pid).or_insert_with(|| steam_parent(pid, &ident.id)).as_ref()
-                } else { None };
-                if let Some(id) = self.alias.get(parent.unwrap_or(&ident.id)) {
-                    ident.id.clone_from(id);
-                }
-            }
             live_pids.insert(pid);
             let title = read_window_title(hwnd);
             // SAFETY: Đọc trạng thái thu nhỏ của HWND đang sống.
@@ -744,6 +746,14 @@ impl Inner {
                 last_used,
             });
         }
+        let mut named = Vec::with_capacity(self.named.len());
+        for wid in self.named.clone() {
+            let hwnd = HWND(wid as _);
+            let Some((pid, ident)) = self.app_of(hwnd) else { continue };
+            live_pids.insert(pid);
+            meta_requests.push((ident.id.clone(), ident.exe, Some(hwnd)));
+            named.push((wid, ident.id));
+        }
         self.steam_parents.retain(|pid, _| live_pids.contains(pid));
         self.pid_cache.retain(|pid, _| live_pids.contains(pid));
         self.ensure_meta_batch(meta_requests);
@@ -751,6 +761,7 @@ impl Inner {
         // Mã cửa sổ đã giải bí danh, mục ghim giữ cả đích của lối tắt.
         let active = raw_windows.iter().map(|w| w.app_id.as_str())
             .chain(self.pinned.iter().map(String::as_str))
+            .chain(named.iter().map(|(_, id)| id.as_str()))
             .collect();
         trim_meta(&mut self.meta, &active);
         let meta_snapshot: HashMap<String, AppMeta> = self
@@ -767,6 +778,20 @@ impl Inner {
                 MetaState::Pending => None,
             })
             .collect();
+
+        let named: Vec<WindowApp> = named
+            .into_iter()
+            .map(|(window, id)| {
+                let (name, icon) = meta_snapshot
+                    .get(&id)
+                    .map_or_else(|| (fallback_name(&id), None), |m| (m.name.clone(), m.icon.clone()));
+                WindowApp { window, id, name, icon }
+            })
+            .collect();
+        if self.last_named != named {
+            self.last_named.clone_from(&named);
+            (self.emit)(Event::WindowApps(named));
+        }
 
         if self.last_bounds != bounds {
             self.last_bounds.clone_from(&bounds);
@@ -816,6 +841,22 @@ impl Inner {
         for (idx, fs) in changes {
             (self.emit)(Event::Fullscreen(idx, fs));
         }
+    }
+
+    /// [`Self::identify_window`], then the pinned app that starts the same program.
+    fn app_of(&mut self, hwnd: HWND) -> Option<(u32, WindowIdentity)> {
+        let (pid, mut ident) = self.identify_window(hwnd)?;
+        if ident.exe.as_deref() == Some(ident.id.as_str()) {
+            let parent = if ident.id.ends_with(r"\steamwebhelper.exe")
+                && self.alias.keys().any(|p| p.ends_with(r"\steam.exe"))
+            {
+                self.steam_parents.entry(pid).or_insert_with(|| steam_parent(pid, &ident.id)).as_ref()
+            } else { None };
+            if let Some(id) = self.alias.get(parent.unwrap_or(&ident.id)) {
+                ident.id.clone_from(id);
+            }
+        }
+        Some((pid, ident))
     }
 
     fn identify_window(&mut self, hwnd: HWND) -> Option<(u32, WindowIdentity)> {
