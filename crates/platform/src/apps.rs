@@ -2200,7 +2200,7 @@ fn inspect_candidate(h: HWND, own: &[WindowId], desktop: HWND, shell: HWND) -> C
             cloak = 0;
         }
         // On another of Pilune's workspaces. It is still a window the user can pick.
-        if cloak == DWM_CLOAKED_SHELL && crate::cloak::is_ours(h.0 as isize) {
+        if cloak == DWM_CLOAKED_SHELL && (crate::cloak::is_ours(h.0 as isize) || crate::cloak::is_coming(h.0 as isize)) {
             cloak = 0;
         }
         Candidate {

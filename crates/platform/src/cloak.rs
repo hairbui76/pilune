@@ -4,10 +4,11 @@
 //! shell the same way GlazeWM does. When it stops working, [`set`] fails and nothing is hidden.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use pilune_core::data::WindowId;
 use windows::Win32::Foundation::HWND;
@@ -45,6 +46,21 @@ unsafe trait IApplicationView: IUnknown {
 
 /// Windows Pilune hides now. Other parts of Pilune still list them.
 static OURS: Mutex<Option<HashSet<WindowId>>> = Mutex::new(None);
+
+/// Windows Pilune just showed. Windows can take some 70 ms to act on it and calls them hidden until then.
+static COMING: Mutex<Option<HashMap<WindowId, Instant>>> = Mutex::new(None);
+const COMING_FOR: Duration = Duration::from_secs(1);
+
+fn coming_with<T>(f: impl FnOnce(&mut HashMap<WindowId, Instant>) -> T) -> T {
+    let mut all = COMING.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_default();
+    all.retain(|_, at| at.elapsed() < COMING_FOR);
+    f(all)
+}
+
+pub(crate) fn is_coming(id: WindowId) -> bool {
+    coming_with(|c| c.contains_key(&id))
+}
 
 fn ours_with<T>(f: impl FnOnce(&mut HashSet<WindowId>) -> T) -> T {
     f(OURS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default())
@@ -120,12 +136,18 @@ pub(crate) fn set(id: WindowId, on: bool) -> Result<()> {
         })
     });
     if done.is_ok() {
-        ours_with(|o| if on { o.insert(id) } else { o.remove(&id) });
+        if on {
+            ours_with(|o| o.insert(id));
+            coming_with(|c| c.remove(&id));
+        } else {
+            coming_with(|c| c.insert(id, Instant::now()));
+            ours_with(|o| o.remove(&id));
+        }
     }
     done
 }
 
-/// The shell hides this window, for Pilune or for a virtual desktop.
+/// The shell hides this window, for Pilune or for a virtual desktop. Still true for a moment after Pilune shows it, see [`is_coming`].
 pub(crate) fn is_hidden(id: WindowId) -> bool {
     let mut cloak = 0u32;
     // SAFETY: The attribute is one `u32`. A closed window gives an error.

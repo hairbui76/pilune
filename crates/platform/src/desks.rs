@@ -536,7 +536,9 @@ impl State {
         let keep: HashSet<WindowId> = hide.iter().copied().collect();
         let ours = cloak::ours();
         let show: Vec<WindowId> = ours.iter().copied().filter(|id| !keep.contains(id)).collect();
-        let hide: Vec<WindowId> = hide.into_iter().filter(|id| !ours.contains(id) && !cloak::is_hidden(*id)).collect();
+        // One that is only just coming back counts as shown, or a quick switch away would leave it on screen.
+        let hide: Vec<WindowId> =
+            hide.into_iter().filter(|id| !ours.contains(id) && (!cloak::is_hidden(*id) || cloak::is_coming(*id))).collect();
 
         if (!show.is_empty() || !hide.is_empty() || !matches!(self.last, Some(Ok(_)))) && !self.save(ours.iter().chain(&hide)) {
             // Never hide a window that a crash would lose.
@@ -771,7 +773,7 @@ mod tests {
         println!("dialog by itself: {own:?}, hidden {}", cloak::is_hidden(dialog));
         cloak::set(main, false).unwrap();
         let _ = cloak::set(dialog, false);
-        println!("shown again: main {} dialog {}", !cloak::is_hidden(main), !cloak::is_hidden(dialog));
+        wait("shown again", || !cloak::is_hidden(main) && !cloak::is_hidden(dialog));
 
         for (app, exe) in [("charmap.exe", "charmap.exe"), ("calc.exe", "CalculatorApp.exe")] {
             let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
@@ -788,7 +790,23 @@ mod tests {
             cloak::forget(id);
             Journal { desks: Desks::default(), hidden: vec![(id, pid)] }.write(&path).unwrap();
             restore(&path);
-            assert!(!cloak::is_hidden(id));
+            assert!(cloak::is_coming(id));
+            wait("shown after a crash", || !cloak::is_hidden(id));
+            // Switching back and forth faster than Windows follows.
+            let mut late = 0;
+            for _ in 0..20 {
+                cloak::set(id, true).unwrap();
+                cloak::set(id, false).unwrap();
+                late += cloak::is_hidden(id) as u32;
+                assert!(apps::enumerate_app_windows(&[]).iter().any(|h| h.0 as WindowId == id), "listed while it comes back");
+                cloak::set(id, true).unwrap();
+                assert!(!cloak::is_coming(id));
+                thread::sleep(Duration::from_millis(120));
+                assert!(cloak::is_hidden(id), "the last call wins");
+                cloak::set(id, false).unwrap();
+                wait("shown again", || !cloak::is_hidden(id));
+            }
+            println!("{app}: shown late {late} of 20");
             // SAFETY: Asks our own Character Map or Calculator to close.
             unsafe { PostMessageW(Some(hwnd(id)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
         }
