@@ -555,6 +555,10 @@ impl State {
         } else if then.desktop {
             raise::desktop();
         }
+        // Hidden again within some 15 ms of being shown, a window comes back by itself. Hiding it once more lasts.
+        if hide.iter().any(|&id| cloak::is_coming(id)) {
+            self.later();
+        }
         let mut failed = None;
         for &id in &hide {
             if let Err(e) = cloak::set(id, true) {
@@ -793,7 +797,7 @@ mod tests {
             assert!(cloak::is_coming(id));
             wait("shown after a crash", || !cloak::is_hidden(id));
             // Switching back and forth faster than Windows follows.
-            let mut late = 0;
+            let (mut late, mut back) = (0, 0);
             for _ in 0..20 {
                 cloak::set(id, true).unwrap();
                 cloak::set(id, false).unwrap();
@@ -801,12 +805,18 @@ mod tests {
                 assert!(apps::enumerate_app_windows(&[]).iter().any(|h| h.0 as WindowId == id), "listed while it comes back");
                 cloak::set(id, true).unwrap();
                 assert!(!cloak::is_coming(id));
-                thread::sleep(Duration::from_millis(120));
-                assert!(cloak::is_hidden(id), "the last call wins");
+                // What the engine does after a quick switch.
+                thread::sleep(Duration::from_millis(SETTLE_MS.into()));
+                if !cloak::is_hidden(id) {
+                    back += 1;
+                    cloak::set(id, true).unwrap();
+                }
+                thread::sleep(Duration::from_millis(200));
+                assert!(cloak::is_hidden(id), "the second time lasts");
                 cloak::set(id, false).unwrap();
                 wait("shown again", || !cloak::is_hidden(id));
             }
-            println!("{app}: shown late {late} of 20");
+            println!("{app}: shown late {late}, came back {back} of 20");
             // SAFETY: Asks our own Character Map or Calculator to close.
             unsafe { PostMessageW(Some(hwnd(id)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
         }
