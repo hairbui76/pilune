@@ -2253,6 +2253,7 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         ),
         size_slider(cx, true, t!("Chiều cao thanh", "Bar height"), 30, 50),
         size_slider(cx, false, t!("Cỡ biểu tượng ứng dụng", "App icon size"), 16, 32),
+        radius_slider(cx),
     ];
     push_spacing(cx, s, &mut place);
     vec![
@@ -2301,8 +2302,7 @@ fn bar_style(cx: &Cx, s: &Settings) -> Vec<N> {
         },
         group(t!("Biểu tượng trạng thái", "Status icons"), status_icons),
         monitor_options(cx, s).unwrap_or_else(|| row([])),
-        group(t!("Bo góc, bóng và tốc độ", "Corners, shadow and speed"), vec![
-                radius_slider(cx),
+        group(t!("Bóng và tốc độ", "Shadow and speed"), vec![
                 style_slider(cx, false),
                 setting(
                     t!("Tốc độ trượt", "Slide speed"),

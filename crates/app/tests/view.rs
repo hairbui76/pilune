@@ -237,7 +237,7 @@ fn smart_bar_settings() {
         let pos_bar = txt.find("Khi app toàn màn hình").expect("phải có nhóm Tự ẩn");
         let pos_size = txt.find("Vị trí và kích cỡ").expect("phải có nhóm Vị trí và kích cỡ");
         let pos_mouse = txt.find("Chuột trên thanh").expect("phải có nhóm Chuột trên thanh");
-        let pos_motion = txt.find("Bo góc, bóng và tốc độ").expect("phải có nhóm Bo góc, bóng và tốc độ");
+        let pos_motion = txt.find("Bóng và tốc độ").expect("phải có nhóm Bóng và tốc độ");
         assert!(pos_size < pos_bar && pos_bar < pos_mouse && pos_mouse < pos_motion, "sai thứ tự nhóm trên trang Thanh");
         assert!(txt.contains("Tự ẩn thanh") && txt.contains("Bấm đôi vào chỗ trống") && txt.contains("Lăn chuột chỉnh âm lượng"));
         if let Some(dir) = std::env::var_os("PILUNE_BAR_IMAGES") {
