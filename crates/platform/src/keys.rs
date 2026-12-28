@@ -14,7 +14,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use pilune_core::desks::{KEYS, Tile};
+use pilune_core::desks::{KEYS, Tile, resize_key};
 use pilune_core::msg::Hot;
 use pilune_core::snap::Shortcut;
 use windows::Win32::{
@@ -212,6 +212,8 @@ struct Machine {
     win: Option<(u64, WinTap)>,
     /// Đang giữ Alt để chọn cửa sổ.
     choosing: bool,
+    /// Keys without Alt resize the window now.
+    resizing: bool,
     /// Đã nhường lượt Alt này cho Windows do phím che bị từ chối.
     alt_pass: bool,
     /// Alt vật lý vừa đến nhưng Windows chưa cập nhật trạng thái phím.
@@ -292,6 +294,7 @@ impl Machine {
             want,
             win: None,
             choosing: false,
+            resizing: false,
             alt_pass: false,
             alt_at: [None; 2],
             eaten: Keyset::default(),
@@ -389,7 +392,9 @@ impl Machine {
             let vol_repeat = !self.choosing && matches!(vk, VK_VOLUME_UP | VK_VOLUME_DOWN);
             if self.eaten.has(vk) {
                 // Held down, a tile goes on growing.
-                if !self.choosing && let Some(hot @ Hot::Tile(Tile::Resize(..))) = self.want.tile(vk, mods) {
+                let alone = self.resizing && mods == Mods::default();
+                let tile = self.want.tile(vk, mods).or_else(|| resize_key(vk.0).filter(|_| alone).map(Hot::Tile));
+                if !self.choosing && let Some(hot @ Hot::Tile(Tile::Resize(..))) = tile {
                     return block(hot);
                 }
                 if vol_repeat {
@@ -429,6 +434,15 @@ impl Machine {
         {
             // Giao diện treo thì trả cho Windows.
             return if ui_alive() { block(Hot::TaskManager) } else { PASS };
+        }
+        if self.resizing && mods == Mods::default() {
+            let leave = Hot::Tile(Tile::Resizing(false));
+            return match resize_key(vk.0) {
+                Some(what) => block(Hot::Tile(what)),
+                None if matches!(vk, VK_ESCAPE | VK_RETURN) => block(leave),
+                // The user is typing, so the key goes to the app.
+                None => Out { hot: Some(leave), ..PASS },
+            };
         }
         // Phím người dùng tự đặt thắng phím có sẵn.
         for (shortcut, hot) in [(self.want.snap, Hot::Snap), (self.want.chat, Hot::Chat)] {
@@ -760,6 +774,7 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
             shift: pressed(VK_SHIFT),
             ctrl: pressed(VK_CONTROL),
         };
+        s.machine.resizing = down && s.machine.want.tiles && crate::desks::resizing();
         let health = s.health.as_ref();
         let out = s.machine.on(
             vk,
@@ -1857,6 +1872,27 @@ mod tests {
         let mut off = Board::new(Want { tiles: false, ..ALL });
         off.down(VK_LMENU);
         assert_eq!(off.down(VK_H), PASS);
+    }
+
+    #[test]
+    fn resizing_takes_only_its_own_keys_and_ends_when_the_user_types() {
+        use pilune_core::tiling::Axis;
+        let leave = Hot::Tile(Tile::Resizing(false));
+        let mut b = Board::new(ALL);
+        assert_eq!((b.down(VK_H), b.up(VK_H)), (PASS, PASS));
+        b.down(VK_LMENU);
+        assert_eq!(b.down(VIRTUAL_KEY(0x52)).hot, Some(Hot::Tile(Tile::Resizing(true))));
+        b.up(VIRTUAL_KEY(0x52));
+        b.up(VK_LMENU);
+        b.m.resizing = true;
+        let narrow = block(Hot::Tile(Tile::Resize(Axis::Row, -20)));
+        for vk in [VK_H, VK_LEFT] {
+            assert_eq!([b.down(vk), b.down(vk), b.up(vk)], [narrow, narrow, BLOCK], "goes on while held");
+        }
+        assert_eq!((b.down(VK_ESCAPE), b.up(VK_ESCAPE)), (block(leave), BLOCK));
+        assert_eq!((b.down(E), b.up(E)), (Out { hot: Some(leave), ..PASS }, PASS));
+        b.down(VK_LCONTROL);
+        assert_eq!(b.down(VK_H), PASS, "a shortcut of the app");
     }
 
     #[test]

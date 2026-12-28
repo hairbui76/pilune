@@ -86,12 +86,35 @@ pub enum Tile {
     /// Take in a window that is left alone.
     Manage,
     Pause,
+    /// Start or leave the mode in which keys without Alt resize the window.
+    Resizing(bool),
+    Terminal,
 }
+
+/// What a key without Alt does while resizing. Any other key leaves that mode.
+pub fn resize_key(vk: u16) -> Option<Tile> {
+    let twin = match vk {
+        0x25 => b'H',
+        0x27 => b'L',
+        0x26 => b'K',
+        0x28 => b'J',
+        _ => u8::try_from(vk).ok()?,
+    };
+    match twin {
+        b'H' => Some(Tile::Resize(Axis::Row, -STEP)),
+        b'L' => Some(Tile::Resize(Axis::Row, STEP)),
+        b'K' => Some(Tile::Resize(Axis::Column, STEP)),
+        b'J' => Some(Tile::Resize(Axis::Column, -STEP)),
+        _ => None,
+    }
+}
+
+/// In thousandths.
+const STEP: i32 = 20;
 
 /// Keys for tiling, with Alt or Ctrl+Alt: the key, whether Shift is held too, and what it does. The same as in GlazeWM,
 /// but Alt with an arrow stays with the app, because browsers go back and forward with it, and Alt+Space opens the window menu.
-pub const KEYS: [(u16, bool, Tile); 28] = {
-    const STEP: i32 = 20;
+pub const KEYS: [(u16, bool, Tile); 30] = {
     const fn key(c: u8) -> u16 {
         c as u16
     }
@@ -124,6 +147,8 @@ pub const KEYS: [(u16, bool, Tile); 28] = {
         (key(b'P'), true, Tile::Pause),
         (key(b'W'), true, Tile::Redraw),
         (key(b'N'), true, Tile::Manage),
+        (key(b'R'), false, Tile::Resizing(true)),
+        (0x0D, true, Tile::Terminal),
     ]
 };
 

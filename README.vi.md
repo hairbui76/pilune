@@ -321,6 +321,8 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Alt+D | Quay lại workspace trước |
 | Alt+H, J, K, L | Sang cửa sổ bên trái, dưới, trên, phải, khi đã bật tự xếp ô. Thêm Shift để dời cửa sổ theo hướng đó. Alt+Shift+mũi tên cũng dời |
 | Alt+U, P, I, O | Thu hẹp, nới rộng, làm thấp, làm cao cửa sổ |
+| Alt+R | Đổi cỡ chỉ bằng H, J, K, L hoặc mũi tên. Esc, Enter hay gõ phím khác thì thôi |
+| Alt+Shift+Enter | Mở terminal đã chọn trong Cài đặt |
 | Alt+V | Mở cửa sổ kế tiếp ở bên cạnh hay ở dưới |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Cho nổi, xếp ô, toàn màn hình, thu nhỏ. Bấm lại thì về như trước |
 | Alt+A, Alt+S | Workspace có cửa sổ ở trước hoặc sau |

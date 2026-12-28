@@ -2791,7 +2791,11 @@ impl App {
             }
             Action::Hot(Hot::Tile(what)) => {
                 self.set_open(None, fx);
-                fx.push(Effect::Tile(what));
+                fx.push(match what {
+                    // The one chosen in Settings.
+                    crate::desks::Tile::Terminal => Effect::Sys(crate::msg::Sys::Terminal),
+                    _ => Effect::Tile(what),
+                });
             }
             Action::Hot(Hot::Control) => {
                 let open = matches!(self.open, Some(Open { place: Place::Card(Card::Control(_)), .. }));
@@ -4964,6 +4968,7 @@ mod tests {
         assert!(press(Hot::Workspace(2)).contains(&Effect::FocusWorkspace("3".into())));
         assert!(press(Hot::ToWorkspace(2)).contains(&Effect::SendToWorkspace(2)));
         assert!(press(Hot::LastWorkspace).contains(&Effect::LastWorkspace));
+        assert!(press(Hot::Tile(crate::desks::Tile::Terminal)).contains(&Effect::Sys(crate::msg::Sys::Terminal)));
         assert!(press(Hot::Tile(crate::desks::Tile::Turn)).contains(&Effect::Tile(crate::desks::Tile::Turn)));
     }
 

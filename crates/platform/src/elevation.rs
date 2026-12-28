@@ -9,7 +9,7 @@ use crate::{
     keys::{Keys, UiHealth, Want},
     procs,
 };
-use pilune_core::{desks::KEYS, msg::Hot, snap::Shortcut};
+use pilune_core::{desks::{KEYS, Tile}, msg::Hot, snap::Shortcut};
 use std::{
     collections::VecDeque,
     fs::File,
@@ -135,7 +135,10 @@ fn hot_from(n: u8) -> Option<Hot> {
         50..=58 => Hot::Jump((n - 50).into()),
         59..=67 => Hot::Workspace((n - 59).into()),
         68..=76 => Hot::ToWorkspace((n - 68).into()),
-        77.. => Hot::Tile(KEYS.get(usize::from(n - 77))?.2),
+        77.. => Hot::Tile(match usize::from(n - 77) {
+            i if i == KEYS.len() => Tile::Resizing(false),
+            i => KEYS.get(i)?.2,
+        }),
         _ => *HOT.get(n as usize)?,
     })
 }
@@ -964,7 +967,7 @@ mod tests {
                 assert_eq!(hot_code(hot).and_then(hot_from), Some(hot));
             }
         }
-        for (_, _, tile) in KEYS {
+        for tile in KEYS.map(|k| k.2).into_iter().chain([Tile::Resizing(false)]) {
             assert_eq!(hot_code(Hot::Tile(tile)).and_then(hot_from), Some(Hot::Tile(tile)));
         }
     }

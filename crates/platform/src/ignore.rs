@@ -1,6 +1,6 @@
 //! Windows that belong to no workspace: they stay on screen, wherever the user goes, and get no tile.
 //!
-//! The list is GlazeWM's sample configuration (<https://github.com/glzr-io/glazewm>, GPL-3.0).
+//! The list starts from GlazeWM's sample configuration (<https://github.com/glzr-io/glazewm>, GPL-3.0).
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowTextW};
@@ -18,6 +18,10 @@ fn listed(exe: &str, class: &str, title: &str) -> bool {
     };
     is("zebar")
         || is("yasb")
+        // The touch keyboard with the emoji panel, Click to Do, and other parts of Windows without a frame.
+        || is("TextInputHost")
+        || is("ClickToDo")
+        || class == "Windows.UI.Core.CoreWindow"
         || (class.starts_with("Chrome_WidgetWin_1") || class.contains("MozillaDialogClass")) && floating_video()
         || is("PowerToys") && (class.contains("HwndWrapper[PowerToys.PowerAccent") || title.contains(" - Peek"))
         || title == "Command Palette" && class == "WinUIDesktopWin32WindowClass"
@@ -54,6 +58,8 @@ mod tests {
         assert!(listed("excel", "bosa_sdm_XL9", "Format Cells") && !listed("EXCEL", "XLMAIN", "Book1 - Excel"));
         assert!(listed("PowerToys", "WinUIDesktopWin32WindowClass", "photo.png - Peek"));
         assert!(!listed("PowerToys", "WinUIDesktopWin32WindowClass", "PowerToys Settings"));
+        assert!(listed("textinputhost", "", "") && listed("explorer", "Windows.UI.Core.CoreWindow", "Search"));
+        assert!(!listed("CalculatorApp", "ApplicationFrameWindow", "Calculator"));
         assert!(!listed("notepad", "Notepad", "") && !listed("", "", ""));
     }
 }

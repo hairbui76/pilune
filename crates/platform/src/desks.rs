@@ -41,6 +41,8 @@ use crate::{apps, arrange, cloak, ignore, raise, screens};
 const ACTIVE: PCWSTR = w!("Local\\Pilune.Workspaces");
 /// Held while the user has paused tiling and its keys.
 const PAUSED: PCWSTR = w!("Local\\Pilune.Workspaces.Paused");
+/// Held while keys without Alt resize the window.
+const RESIZING: PCWSTR = w!("Local\\Pilune.Workspaces.Resizing");
 /// GlazeWM holds this from its first moment, long before it answers on its socket.
 const GLAZE: PCWSTR = w!("Global\\325d0ed7-7f60-4925-8d1b-aa287b26b218");
 const TICK_MS: u32 = 500;
@@ -147,6 +149,10 @@ pub fn active() -> bool {
 
 pub fn paused() -> bool {
     mutex_exists(PAUSED)
+}
+
+pub fn resizing() -> bool {
+    mutex_exists(RESIZING)
 }
 
 fn glaze_runs() -> bool {
@@ -421,6 +427,8 @@ struct State {
     painted: HashMap<WindowId, u32>,
     drag: Option<Drag>,
     paused: Option<Active>,
+    /// The window being resized with the keys.
+    resizing: Option<(WindowId, Active)>,
     /// While tiling is on.
     places: Option<Hooks>,
     /// `None` while GlazeWM runs or hiding does not work.
@@ -459,6 +467,7 @@ impl State {
             painted: HashMap::new(),
             drag: None,
             paused: None,
+            resizing: None,
             places: options.rules.map(|_| Hooks::places()),
             active: None,
             broken: false,
@@ -564,7 +573,7 @@ impl State {
         if glaze_runs() {
             self.glaze_seen = Some(Instant::now());
             if self.active.take().is_some() {
-                (self.drag, self.paused) = (None, None);
+                (self.drag, self.paused, self.resizing) = (None, None, None);
                 self.show_all();
             }
             self.tell(Err(WorkspaceRest::Glazewm));
@@ -690,7 +699,7 @@ impl State {
     fn set_options(&mut self, options: Options) {
         self.places = options.rules.map(|_| self.places.take().unwrap_or_else(Hooks::places));
         self.options = options;
-        (self.drag, self.paused) = (None, None);
+        (self.drag, self.paused, self.resizing) = (None, None, None);
         self.told.clear();
         self.desks.rules(options.rules);
         self.sync();
@@ -704,7 +713,7 @@ impl State {
         match what {
             Tile::Pause => {
                 self.paused = if self.paused.is_some() { None } else { Active::hold(PAUSED) };
-                self.drag = None;
+                (self.drag, self.resizing) = (None, None);
                 self.told.clear();
                 self.sync();
             }
@@ -716,6 +725,10 @@ impl State {
             }
             Tile::Minimize if self.desks.holds(id) => apps::minimize(self.face(id).0 as WindowId),
             Tile::Close | Tile::Minimize => {}
+            Tile::Resizing(on) => {
+                let start = on && self.resizing.is_none() && self.options.rules.is_some() && self.desks.holds(id);
+                self.resizing = Active::hold(RESIZING).filter(|_| start).map(|a| (id, a));
+            }
             Tile::Redraw => {
                 self.told.clear();
                 self.sync();
@@ -1011,6 +1024,10 @@ impl State {
         let events = EVENTS.take();
         if self.active.is_none() {
             return;
+        }
+        // Keys pressed in another window are meant for that one.
+        if self.resizing.as_ref().is_some_and(|r| r.0 != root(foreground())) {
+            self.resizing = None;
         }
         for (event, id, time) in events {
             match event {

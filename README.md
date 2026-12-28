@@ -321,6 +321,8 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+D | Back to the last workspace |
 | Alt+H, J, K, L | Go to the window on the left, below, above or on the right, when tiling is on. Add Shift to move the window there. Alt+Shift+arrows move it too |
 | Alt+U, P, I, O | Make the window narrower, wider, shorter or taller |
+| Alt+R | Resize with H, J, K, L or the arrows alone. Esc, Enter or typing anything else ends it |
+| Alt+Shift+Enter | Open the terminal chosen in Settings |
 | Alt+V | Open the next window beside this one or below it |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Float, tile, fill the screen, minimize. The same key again goes back |
 | Alt+A, Alt+S | Previous or next workspace that has windows |
