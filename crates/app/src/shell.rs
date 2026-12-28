@@ -847,7 +847,7 @@ fn first_run(files: &Files, config: &mut Config, write: bool) {
 }
 
 fn space_options(c: &Config) -> pilune_platform::desks::Options {
-    pilune_platform::desks::Options { primary_only: c.dock.workspace_primary_only, toggle: c.dock.workspace_toggle, rules: c.tiling.rules() }
+    pilune_platform::desks::Options { primary_only: c.dock.workspace_primary_only, toggle: c.dock.workspace_toggle, rules: c.tiling.rules(), borders: c.tiling.borders() }
 }
 
 /// Pilune hides windows itself only when a guard would show them again after a crash.

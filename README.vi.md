@@ -324,6 +324,7 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Alt+V | Mở cửa sổ kế tiếp ở bên cạnh hay ở dưới |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Cho nổi, xếp ô, toàn màn hình, thu nhỏ. Bấm lại thì về như trước |
 | Alt+A, Alt+S | Workspace có cửa sổ ở trước hoặc sau |
+| Alt+Shift+O | Đánh số lại các workspace đang dùng từ 1 cho liền nhau |
 | Alt+Shift+Q, P, W, N | Đóng cửa sổ, tạm dừng xếp ô, đưa mọi cửa sổ về chỗ, nhận lại cửa sổ bị bỏ qua |
 | Alt+C | Hỏi AI |
 | Ctrl+Shift+Esc | Trình quản lý tác vụ |

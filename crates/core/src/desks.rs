@@ -77,6 +77,8 @@ pub enum Tile {
     /// The next workspace that has windows.
     Next,
     Previous,
+    /// Number the workspaces in use from 1 without a gap.
+    Renumber,
     Minimize,
     Close,
     /// Put every window back in its place.
@@ -88,7 +90,7 @@ pub enum Tile {
 
 /// Keys for tiling, with Alt or Ctrl+Alt: the key, whether Shift is held too, and what it does. The same as in GlazeWM,
 /// but Alt with an arrow stays with the app, because browsers go back and forward with it, and Alt+Space opens the window menu.
-pub const KEYS: [(u16, bool, Tile); 27] = {
+pub const KEYS: [(u16, bool, Tile); 28] = {
     const STEP: i32 = 20;
     const fn key(c: u8) -> u16 {
         c as u16
@@ -118,6 +120,7 @@ pub const KEYS: [(u16, bool, Tile); 27] = {
         (key(b'Q'), true, Tile::Close),
         (key(b'S'), false, Tile::Next),
         (key(b'A'), false, Tile::Previous),
+        (key(b'O'), true, Tile::Renumber),
         (key(b'P'), true, Tile::Pause),
         (key(b'W'), true, Tile::Redraw),
         (key(b'N'), true, Tile::Manage),
@@ -455,6 +458,10 @@ impl Desks {
     pub fn tile(&mut self, now: Ms, id: WindowId, what: Tile) -> Then {
         match what {
             Tile::Next | Tile::Previous => return self.step(now, what == Tile::Previous),
+            Tile::Renumber => {
+                self.renumber();
+                return Then::default();
+            }
             _ if self.rules.is_none() => return Then::default(),
             _ => {}
         }
@@ -490,6 +497,25 @@ impl Desks {
         }
         self.retile();
         then
+    }
+
+    /// Every window stays where it is, only the numbers change.
+    fn renumber(&mut self) {
+        let (mut order, free): (Vec<usize>, Vec<usize>) =
+            (0..COUNT).partition(|&n| self.shown_on(n).is_some() || self.windows.iter().any(|w| w.desk == n));
+        order.extend(free);
+        let mut to = [0; COUNT];
+        for (new, &old) in order.iter().enumerate() {
+            to[old] = new;
+        }
+        self.windows.iter_mut().for_each(|w| w.desk = to[w.desk]);
+        self.displays.iter_mut().for_each(|d| d.shown = to[d.shown]);
+        self.recent = self.recent.map(|n| to[n]);
+        let (mut trees, mut homes) = (std::mem::take(&mut self.trees), std::mem::take(&mut self.homes));
+        for (old, new) in to.into_iter().enumerate() {
+            self.trees[new] = std::mem::take(&mut trees[old]);
+            self.homes[new] = homes[old].take();
+        }
     }
 
     /// The same key again goes back.
@@ -753,6 +779,10 @@ impl Desks {
             .filter(|&(_, home, at)| home != at)
             .map(|(id, home, _)| (id, home))
             .collect()
+    }
+
+    pub fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.windows.iter().map(|w| w.id)
     }
 
     /// All workspaces in order.
@@ -1215,6 +1245,30 @@ mod tests {
         assert_eq!(shown(&d), ["5"]);
         d.pick(0, 4, true);
         assert_eq!(shown(&d), ["2"], "the same number again goes back");
+    }
+
+    #[test]
+    fn renumbering_closes_the_gaps_and_moves_nothing() {
+        let mut d = tiles(&["a", "b"], Rules::default());
+        let far = Seen { display: 1, rect: Rect { x: 1100, y: 100, w: 400, h: 300 }, ..win(4) };
+        let all = [win(1), win(2), win(3), far];
+        see(&mut d, 0, &all);
+        d.send(0, 1, 3);
+        d.send(0, 2, 6);
+        d.send(0, 3, 6);
+        see(&mut d, 5_000, &all);
+        let (hidden, front) = (hidden(&d), d.front());
+        let mut places = d.places();
+        d.tile(5_000, 3, Tile::Renumber);
+        let mut now = d.places();
+        let hidden_now = self::hidden(&d);
+        places.sort_by_key(|p| p.0);
+        now.sort_by_key(|p| p.0);
+        assert_eq!((now, hidden_now, d.front()), (places, hidden, front));
+        assert_eq!([1, 2, 3, 4].map(|n| windows(&d, n)), [vec![4], vec![1], vec![2, 3], vec![]]);
+        assert_eq!(shown(&d), ["1", "3"]);
+        d.back(5_000);
+        assert_eq!(shown(&d), ["1", "2"], "the workspace before is still the same one");
     }
 
     #[test]

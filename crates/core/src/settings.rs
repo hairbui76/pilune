@@ -1457,6 +1457,8 @@ impl App {
                     ("start", "web_search") => c.start.web_search.clone(),
                     ("terminal", "shortcut") => c.terminal.shortcut.clone(),
                     ("terminal", "font") => c.terminal.font.clone(),
+                    ("tiling", "border") => c.tiling.border.clone(),
+                    ("tiling", "border_other") => c.tiling.border_other.clone(),
                     ("wallpaper", "folder") => c.wallpaper.folder.clone(),
                     ("chat", "shortcut") => c.chat.shortcut.clone(),
                     ("chat", "model") => c.chat.model.clone(),

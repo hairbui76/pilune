@@ -12,10 +12,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use pilune_core::color::Color;
 use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
 use pilune_core::desks::{Area, Desks, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
@@ -65,7 +67,7 @@ const WM_WAKE: u32 = WM_APP + 1;
 pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 
 /// What the user can change while the workspaces run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Options {
     /// Only the primary display has workspaces.
     pub primary_only: bool,
@@ -73,6 +75,8 @@ pub struct Options {
     pub toggle: bool,
     /// `None` leaves windows where they are.
     pub rules: Option<Rules>,
+    /// Colors for the frame of the window in use and of the others. `None` leaves it to Windows.
+    pub borders: [Option<Color>; 2],
 }
 
 enum Cmd {
@@ -378,6 +382,12 @@ fn near(a: Rect, b: Rect) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 1)
 }
 
+/// Color the frame Windows 11 draws around a window. Older versions refuse, and then it stays as it is.
+fn border(h: HWND, color: u32) -> windows::core::Result<()> {
+    // SAFETY: Windows copies the four bytes. A closed window gives an error.
+    unsafe { DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const color).cast(), size_of::<u32>() as u32) }
+}
+
 type Emit = Box<dyn Fn(Now)>;
 
 /// A window was told to go somewhere.
@@ -407,6 +417,8 @@ struct State {
     /// Looked up once for each window.
     ignored: HashMap<(WindowId, u32), bool>,
     told: HashMap<WindowId, Told>,
+    /// The frames that have a color now.
+    painted: HashMap<WindowId, u32>,
     drag: Option<Drag>,
     paused: Option<Active>,
     /// While tiling is on.
@@ -444,6 +456,7 @@ impl State {
             faces: HashMap::new(),
             ignored: HashMap::new(),
             told: HashMap::new(),
+            painted: HashMap::new(),
             drag: None,
             paused: None,
             places: options.rules.map(|_| Hooks::places()),
@@ -777,6 +790,29 @@ impl State {
         }
     }
 
+    /// Color the frames. Windows that left the workspaces get their own color back.
+    fn paint(&mut self) {
+        let mut want = HashMap::new();
+        if self.active.is_some() && self.options.borders != [None; 2] {
+            let front = root(foreground());
+            for id in self.desks.windows() {
+                let [used, other] = self.options.borders;
+                if let Some(c) = if id == front { used } else { other } {
+                    // Windows wants blue first.
+                    want.insert(self.face(id).0 as WindowId, u32::from_le_bytes([c.r, c.g, c.b, 0]));
+                }
+            }
+        }
+        for id in self.painted.keys().filter(|id| !want.contains_key(id)) {
+            let _ = border(hwnd(*id), DWMWA_COLOR_DEFAULT);
+        }
+        for (id, color) in want.iter().filter(|(id, color)| self.painted.get(id) != Some(color)) {
+            // Asked once. An app with administrator rights may refuse.
+            let _ = border(hwnd(*id), *color);
+        }
+        self.painted = want;
+    }
+
     /// Floating windows stay in front of the tiles.
     fn lift_floating(&self) {
         for id in self.desks.floating() {
@@ -905,6 +941,7 @@ impl State {
                 return self.give_up("Windows no longer hides windows for Pilune");
             }
         }
+        self.paint();
         self.tell(Ok(self.desks.list()));
     }
 
@@ -941,6 +978,9 @@ impl State {
     }
 
     fn show_all(&mut self) {
+        for (id, _) in self.painted.drain() {
+            let _ = border(hwnd(id), DWMWA_COLOR_DEFAULT);
+        }
         for id in cloak::ours() {
             if owner(id).is_none() {
                 cloak::forget(id);
@@ -1008,6 +1048,7 @@ impl State {
             if self.desks.is_tiled(main) {
                 self.lift_floating();
             }
+            self.paint();
             return self.tell(Ok(self.desks.list()));
         }
         // It took the keyboard for the switch before the last one.
@@ -1258,6 +1299,13 @@ mod tests {
         }
         s.set_options(Options { rules: Some(Rules { gap: 0, edge: 0, edge_top: 0, ..rules }), ..options });
         check(&mut s, "without gaps");
+        // Windows does not tell the color, only whether it took it.
+        border(hwnd(all[0]), 0x0000_ff00).unwrap();
+        let color = Color::rgb(0xf54927);
+        s.set_options(Options { borders: [None, Some(color)], ..s.options });
+        assert_eq!(s.painted, all.iter().map(|&id| (id, 0x0027_49f5)).collect());
+        s.set_options(Options { borders: [None; 2], ..s.options });
+        assert!(s.painted.is_empty());
         // Smaller than the window can be: asked a few times, then left alone.
         step(&mut s, all[2], Tile::Resize(Axis::Column, -900));
         pump(&mut s, 2_000);

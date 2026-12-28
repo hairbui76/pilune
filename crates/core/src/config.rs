@@ -496,6 +496,10 @@ pub struct TilingConfig {
     pub new_windows: NewWindows,
     pub center_floating: bool,
     pub full_screen: FullScreen,
+    /// Color of the frame around the window in use, like `#8ab4ff`. Empty leaves it to Windows.
+    pub border: String,
+    /// The same for all other windows.
+    pub border_other: String,
 }
 
 impl Default for TilingConfig {
@@ -509,11 +513,18 @@ impl Default for TilingConfig {
             new_windows: NewWindows::Tile,
             center_floating: true,
             full_screen: FullScreen::Maximize,
+            border: String::new(),
+            border_other: String::new(),
         }
     }
 }
 
 impl TilingConfig {
+    /// The colors of the frames around the window in use and around the others.
+    pub fn borders(&self) -> [Option<crate::color::Color>; 2] {
+        [&self.border, &self.border_other].map(|c| crate::color::hex(c).filter(|_| self.enabled))
+    }
+
     pub fn rules(&self) -> Option<crate::desks::Rules> {
         // More than this leaves no room for windows.
         let px = |n: u16| i32::from(n.min(200));
@@ -1661,6 +1672,9 @@ new_windows = \"tile\"
 center_floating = true
 # The key for full screen: \"maximize\" or \"cover\" (over the bar too).
 full_screen = \"maximize\"
+# Color of the frame around the window in use and around the others, like \"#8ab4ff\". Empty leaves it to Windows.
+border = \"\"
+border_other = \"\"
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.
