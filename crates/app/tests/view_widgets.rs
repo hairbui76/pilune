@@ -168,7 +168,7 @@ fn every_built_in_widget_has_a_cluster() {
     let ink = Ink::new().unwrap();
     let app = app(&ink);
     let cx = Cx::new(&app, 0, &ink);
-    for i in ALL.iter().skip(6) {
+    for i in ALL.iter().skip(7) {
         if app.face(i.id).is_none() {
             continue;
         }

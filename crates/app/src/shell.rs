@@ -2124,7 +2124,9 @@ impl Shell {
     fn anchor(&self, i: MonitorId, place: &Place) -> RectF {
         let m = &self.monitors[i];
         let key = |k: Key| m.bar.rect_of(k);
-        let cluster = |c: Cluster| m.clusters.iter().find(|p| p.0 == c).map(|p| p.1);
+        let find = |c: Cluster| m.clusters.iter().find(|p| p.0 == c).map(|p| p.1);
+        // Without Apps on the bar, the workspace cluster has its place.
+        let cluster = |c: Cluster| find(c).or_else(|| find(Cluster::Workspaces).filter(|_| c == Cluster::Apps));
         let found = match place {
             Place::Card(Card::Tray) => key(ARROW).or_else(|| cluster(Cluster::Status)),
             Place::Card(Card::Notices) => key(BELL).or_else(|| cluster(Cluster::Status)),
@@ -2851,7 +2853,7 @@ impl Shell {
                     let m = &self.monitors[i];
                     // Thanh đang tự ẩn thì không có icon, bay về giữa cụm ứng dụng ở mép màn hình.
                     let spot = self.icon_key(i, &app.id).and_then(|k| m.bar.rect_of(k));
-                    let Some(r) = spot.or_else(|| m.clusters.iter().find(|p| p.0 == Cluster::Apps).map(|p| p.1)) else {
+                    let Some(r) = spot.or_else(|| m.clusters.iter().find(|p| matches!(p.0, Cluster::Apps | Cluster::Workspaces)).map(|p| p.1)) else {
                         continue;
                     };
                     let icon = RectF { x: r.x + (r.w - ICON) * 0.5, y: r.y + (r.h - ICON) * 0.5, w: ICON, h: ICON };

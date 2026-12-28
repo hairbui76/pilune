@@ -968,7 +968,7 @@ fn clusters_hide_by_priority_and_never_overlap_pill() {
                         "cụm {c:?} chồng lên pill ở sw={sw}: r={r:?}, pill_left={pill_left}"
                     );
                 }
-                Cluster::Apps | Cluster::Status | Cluster::GitHub | Cluster::Widget(_) => {
+                Cluster::Apps | Cluster::Workspaces | Cluster::Status | Cluster::GitHub | Cluster::Widget(_) => {
                     assert!(
                         r.x >= pill_right - 0.01,
                         "cụm {c:?} chồng lên pill ở sw={sw}: r={r:?}, pill_right={pill_right}"
@@ -1040,7 +1040,7 @@ fn clusters_hide_by_priority_and_never_overlap_pill() {
                 Cluster::Walls | Cluster::Project | Cluster::Machine | Cluster::Quota => {
                     assert!(r.x + r.w <= pill_left + 0.01, "{c:?} chồng pill ở {sw}");
                 }
-                Cluster::Apps | Cluster::GitHub | Cluster::Status | Cluster::Widget(_) => {
+                Cluster::Apps | Cluster::Workspaces | Cluster::GitHub | Cluster::Status | Cluster::Widget(_) => {
                     assert!(r.x >= pill_right - 0.01, "{c:?} chồng pill ở {sw}");
                 }
             }

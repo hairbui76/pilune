@@ -97,7 +97,7 @@ fn stops() -> Vec<Stop> {
     ];
     all.extend(control.map(|page| Place::Card(Card::Control(page))));
     // Mở thẻ là nguồn số liệu của tiện ích đó chạy thật, đóng thẻ là nó dừng.
-    let own = widget::ALL.iter().skip(6).filter(|i| i.page.is_none());
+    let own = widget::ALL.iter().skip(7).filter(|i| i.page.is_none());
     all.extend(own.map(|i| Place::Card(Card::Widget(i.id))));
     all.extend([Place::Start, Place::Menu(Menu::Windows), Place::Menu(Menu::Pill)]);
     let mut all: Vec<Stop> = all.into_iter().map(Stop::Place).collect();

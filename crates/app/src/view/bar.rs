@@ -49,6 +49,7 @@ pub enum Cluster {
     Machine,
     Quota,
     Apps,
+    Workspaces,
     Status,
     Project,
     GitHub,
@@ -65,6 +66,7 @@ impl Cluster {
             Cluster::Machine => "machine",
             Cluster::Quota => "quota",
             Cluster::Apps => "apps",
+            Cluster::Workspaces => pilune_core::config::WORKSPACES,
             Cluster::Status => "status",
             Cluster::Project => "project",
             Cluster::GitHub => "github",
@@ -74,10 +76,11 @@ impl Cluster {
     }
 
     pub fn of(id: WidgetId) -> Self {
-        const DRAWN: [Cluster; 7] = [
+        const DRAWN: [Cluster; 8] = [
             Cluster::Machine,
             Cluster::Quota,
             Cluster::Apps,
+            Cluster::Workspaces,
             Cluster::Status,
             Cluster::Project,
             Cluster::GitHub,
@@ -97,9 +100,30 @@ impl Cluster {
             Cluster::GitHub => cx.app.coding.github.is_some() || !cx.app.coding.commits.days.is_empty(),
             Cluster::Walls => cx.theme().thumb.is_some(),
             Cluster::Widget(id) => widget::has(cx, id),
+            Cluster::Workspaces => main_cluster(cx) == self || cx.app.bar_workspaces().is_some(),
             Cluster::Machine | Cluster::Apps | Cluster::Status => true,
         }
     }
+}
+
+/// The cluster that holds Start and the app icons: Apps, or the workspaces when Apps is not on the bar.
+pub fn main_cluster(cx: &Cx) -> Cluster {
+    let bar = &cx.app.config.bar;
+    if bar.has(Cluster::Workspaces.id()) && !bar.has(Cluster::Apps.id()) { Cluster::Workspaces } else { Cluster::Apps }
+}
+
+/// The workspaces the main cluster draws instead of the app icons.
+pub(crate) fn boxed<'a>(cx: &Cx<'a>) -> Option<Vec<&'a Workspace>> {
+    let bar = &cx.app.config.bar;
+    let both = bar.has(Cluster::Workspaces.id()) && bar.has(Cluster::Apps.id());
+    cx.app.bar_workspaces().filter(|_| !both)
+}
+
+/// Next to the app icons the workspaces only get a part of the bar, see [`WORKSPACE_STEPS`].
+fn aside_step(cx: &Cx, list: &[&Workspace]) -> usize {
+    let room = cx.screen_w() * 0.22;
+    let width = |step| layout(cx.ink, &workspace_row(cx, list, step, false), f32::INFINITY, bar_h(cx)).rect.w;
+    (0..=WORKSPACE_STEPS).rev().find(|&step| width(step) <= room).unwrap_or(0)
 }
 
 /// Khoá của nút mũi tên mở khay ẩn, để tầng cửa sổ biết vị trí thả thẻ khay.
@@ -154,6 +178,11 @@ fn body(cx: &Cx, c: Cluster) -> Node<Action> {
         Cluster::Machine => cluster_machine(cx),
         Cluster::Quota => cluster_quota(cx),
         Cluster::Apps => cluster_apps(cx),
+        Cluster::Workspaces if main_cluster(cx) == c => cluster_apps(cx),
+        Cluster::Workspaces => {
+            let list = cx.app.bar_workspaces().unwrap_or_default();
+            workspace_row(cx, &list, aside_step(cx, &list), false)
+        }
         Cluster::Status => cluster_status(cx),
         Cluster::Project => island(cx, library::project_cluster(cx), PAD_X, 7.0),
         Cluster::GitHub => island(cx, library::github_cluster(cx), PAD_X, 7.0),
@@ -164,7 +193,7 @@ fn body(cx: &Cx, c: Cluster) -> Node<Action> {
 
 /// Bề rộng cụm app lúc đứng yên với `visible` ô app trong tổng `total` app.
 fn apps_width(cx: &Cx, pad: f32, total: usize, visible: usize) -> f32 {
-    if let Some(list) = cx.app.bar_workspaces() {
+    if let Some(list) = boxed(cx) {
         return layout(cx.ink, &cluster_workspaces(cx, &list, visible), f32::INFINITY, bar_h(cx)).rect.w;
     }
     let slots = 1 + visible + usize::from(visible < total);
@@ -176,7 +205,7 @@ fn fit_apps(cx: &Cx, pad: f32, total: usize, room: f32) -> usize {
     if room + 0.01 >= apps_width(cx, pad, total, total) {
         return total;
     }
-    if cx.app.bar_workspaces().is_some() {
+    if boxed(cx).is_some() {
         return (0..total).rev().find(|&n| room + 0.01 >= apps_width(cx, pad, total, n)).unwrap_or(0);
     }
     let slots = ((room + 0.01 - 2.0 * pad) / slot_width(cx)).floor().max(0.0) as usize;
@@ -193,7 +222,7 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
     // Pill nhạc hẹp lại theo tên bài, nhưng đổi bài không được làm số icon app nhảy theo.
     let pill_w = if matches!(cx.app.pill, Pill::Media(_)) { pill_w.max(LYRIC_W) } else { pill_w };
     let apps_list = cx.app.slots_on(cx.monitor);
-    let total = if cx.app.bar_workspaces().is_some() { WORKSPACE_STEPS } else { apps_list.len() };
+    let total = if boxed(cx).is_some() { WORKSPACE_STEPS } else { apps_list.len() };
     if total == 0 { return (0, 0.); }
     let fit = |room: f32| {
         let cap = fit_apps(cx, apps_pad(cx), total, room);
@@ -209,7 +238,7 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
         let still = Cx { pointer: None, apps_cap: None, ..*cx };
         let (left, right) = sides(&still);
         let (from, to) = span(&still, screen_w, &left, &right);
-        let others = left.iter().chain(&right).filter(|&&c| c != Cluster::Apps);
+        let others = left.iter().chain(&right).filter(|&&c| c != main_cluster(cx));
         let least = apps_width(cx, pad, total, apps_kept(cx, &apps_list));
         let mut used = 0.0;
         for &c in others {
@@ -231,7 +260,7 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
     let (left_side, right_side) = (side(&cx.app.config.bar.left), side(&cx.app.config.bar.right));
     let status_in_corner = !left_side.contains(&Cluster::Status) && !right_side.contains(&Cluster::Status);
 
-    let (rem, after): (f32, Vec<Cluster>) = if let Some(pos) = right_side.iter().position(|&c| c == Cluster::Apps) {
+    let (rem, after): (f32, Vec<Cluster>) = if let Some(pos) = right_side.iter().position(|&c| c == main_cluster(cx)) {
         let side_room = if status_in_corner {
             let sw = measure_still(&still, Cluster::Status, screen_w, bar_h);
             let sx = (screen_w - edge - sw).max(pill_right + pill_gap);
@@ -244,11 +273,11 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
             .map(|&c| measure_still(&still, c, screen_w, bar_h) + CLUSTER_GAP)
             .sum();
         ((side_room - before).max(0.0), right_side[pos + 1..].to_vec())
-    } else if left_side.contains(&Cluster::Apps) {
+    } else if left_side.contains(&main_cluster(cx)) {
         let side_room = ((pill_left - pill_gap) - edge).max(0.0);
         let has_walls = left_side.contains(&Cluster::Walls);
         let inner: Vec<Cluster> = left_side.into_iter().rev().filter(|&c| c != Cluster::Walls).collect();
-        let pos = inner.iter().position(|&c| c == Cluster::Apps).unwrap_or(0);
+        let pos = inner.iter().position(|&c| c == main_cluster(cx)).unwrap_or(0);
         let before: f32 = inner[..pos]
             .iter()
             .map(|&c| measure_still(&still, c, screen_w, bar_h) + CLUSTER_GAP)
@@ -278,7 +307,7 @@ fn app_space(cx: &Cx, screen_w: f32, pill_w: f32) -> (usize, f32) {
 
 /// Số ô không bao giờ phải nhường chỗ cho cụm khác: mọi app ghim và nhóm, ít nhất [`MIN_APP_SLOTS`].
 fn apps_kept(cx: &Cx, items: &[BarItem<'_>]) -> usize {
-    if cx.app.bar_workspaces().is_some() {
+    if boxed(cx).is_some() {
         return WORKSPACE_STEPS;
     }
     let pins = cx.app.config.apps.pinned.as_deref().unwrap_or(&[]);
@@ -322,7 +351,7 @@ fn joined(cx: &Cx, screen_w: f32) -> Vec<(Cluster, RectF)> {
     let total = |row: &[(Cluster, f32)]| row.iter().map(|c| c.1 + CLUSTER_GAP).sum::<f32>() - CLUSTER_GAP;
     // Không đủ chỗ thì bỏ dần từ ngoài cùng, bên đang rộng hơn bỏ trước. Hàng app và cụm trạng thái ở lại sau cùng.
     while row.len() > 1 && total(&row) > to - from + 0.01 {
-        let stays = |c: &(Cluster, f32)| matches!(c.0, Cluster::Apps | Cluster::Status);
+        let stays = |c: &(Cluster, f32)| c.0 == main_cluster(cx) || c.0 == Cluster::Status;
         let wider_left = total(&row[..middle]) >= total(&row[middle..]);
         let (first, last) = (row.iter().position(|c| !stays(c)), row.iter().rposition(|c| !stays(c)));
         let at = match (first, last) {
@@ -362,8 +391,8 @@ pub fn bar(cx: &Cx, screen_w: f32, pill_w: f32) -> Vec<(Cluster, RectF)> {
 }
 
 fn spread(cx: &Cx, screen_w: f32, out: &mut [(Cluster, RectF)], pointer: Option<f32>) {
-    let pointer = pointer.filter(|_| cx.app.bar_workspaces().is_none());
-    let apps = out.iter().find(|p| p.0 == Cluster::Apps).map(|p| p.1);
+    let pointer = pointer.filter(|_| boxed(cx).is_none());
+    let apps = out.iter().find(|p| p.0 == main_cluster(cx)).map(|p| p.1);
     if let (Some(p), Some(apps)) = (pointer, apps) {
         // Hàng app nở ra hai phía quanh chuột, các cụm cùng bên dạt theo.
         let most = zoom_most(cx);
@@ -371,7 +400,7 @@ fn spread(cx: &Cx, screen_w: f32, out: &mut [(Cluster, RectF)], pointer: Option<
         let moving = beside_apps(cx, screen_w, apps);
         for (c, r) in out.iter_mut().filter(|p| moving(p)) {
             r.x += if r.x > apps.x { after } else { -before };
-            if *c == Cluster::Apps {
+            if *c == main_cluster(cx) {
                 r.w += before + after;
             }
         }
@@ -411,7 +440,10 @@ fn dock_room(cx: &Cx, screen_w: f32, pill_w: f32, places: &[(Cluster, RectF)], a
 
 /// The left side holds the workspaces, so it lines up with the screen edge.
 fn workspaces_left(cx: &Cx) -> bool {
-    cx.app.bar_workspaces().is_some() && cx.app.config.bar.left.iter().any(|id| id == Cluster::Apps.id())
+    let left = |c: Cluster| cx.app.config.bar.left.iter().any(|id| id == c.id());
+    let main = main_cluster(cx);
+    // App icons grow under the pointer, so they keep some room to the edge.
+    if boxed(cx).is_some() { left(main) } else { cx.app.bar_workspaces().is_some() && left(Cluster::Workspaces) && !left(main) }
 }
 
 /// Chỗ của từng cụm khi các icon đang ở cỡ thường.
@@ -526,7 +558,7 @@ pub fn lyric_room(cx: &Cx, screen_w: f32) -> f32 {
     };
     let calm = bar(&Cx { pointer: None, ..*cx }, screen_w, LYRIC_W);
     let mut free = spare(&calm);
-    if let Some(&(_, apps)) = calm.iter().find(|p| p.0 == Cluster::Apps) {
+    if let Some(&(_, apps)) = calm.iter().find(|p| p.0 == main_cluster(cx)) {
         // Cùng hàng đứng yên, chỉ khác phần dạt theo vị trí chuột.
         let mut moved = calm.clone();
         for x in [0.0, apps.w * 0.5, apps.w] {
@@ -551,7 +583,7 @@ fn apps_pad(cx: &Cx) -> f32 {
 /// Giá trị cho [`Cx::pointer`] khi pill rộng `pill_w`.
 /// Kèm theo là độ phóng lớn nhất vừa với chỗ trống quanh hàng app.
 pub fn dock_pointer(cx: &Cx, screen_w: f32, pill_w: f32) -> Option<(f32, f32)> {
-    if cx.app.sorting.is_some() || cx.app.app_sorting.is_some() || cx.app.bar_workspaces().is_some() {
+    if cx.app.sorting.is_some() || cx.app.app_sorting.is_some() || boxed(cx).is_some() {
         return None;
     }
     let dock = cx.app.dock.filter(|d| d.monitor == cx.monitor)?;
@@ -560,7 +592,7 @@ pub fn dock_pointer(cx: &Cx, screen_w: f32, pill_w: f32) -> Option<(f32, f32)> {
         return None;
     }
     let places = bar(&Cx { pointer: None, ..*cx }, screen_w, pill_w);
-    let apps = places.iter().find(|p| p.0 == Cluster::Apps)?.1;
+    let apps = places.iter().find(|p| p.0 == main_cluster(cx))?.1;
     // Ngược lại của `push`: mỗi phía nở nhiều nhất `most * REACH / 2`.
     let most = dock_room(cx, screen_w, pill_w, &places, apps) / (REACH * 0.5);
     Some((x - apps.x - apps_pad(cx), 1.0 + (SQUEEZE + most * slot_width(cx)) / cx.app.bar_icon()))
@@ -789,13 +821,17 @@ fn start_chip(cx: &Cx) -> Node<Action> {
     start_button(row([logo]).center().size(h + 6.0, h).radius(chip_radius(cx)).bg(BLUE.alpha(0.3)).key(Key::of("app-start"), Motion::Slide))
 }
 
-/// Start and the GlazeWM workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
+/// Start and the workspaces, as much of them as `step` allows, see [`WORKSPACE_STEPS`].
 fn cluster_workspaces(cx: &Cx, list: &[&Workspace], step: usize) -> Node<Action> {
+    workspace_row(cx, list, step, true)
+}
+
+fn workspace_row(cx: &Cx, list: &[&Workspace], step: usize, start: bool) -> Node<Action> {
     let icons = step.saturating_sub(1);
     let h = bar_h(cx);
     let mut kids = Vec::with_capacity(list.len() + 1);
     let shown = list.iter().filter(|w| step > 0 || w.shown).map(|w| workspace_chip(cx, w, icons));
-    for chip in std::iter::once(start_chip(cx)).chain(shown) {
+    for chip in start.then(|| start_chip(cx)).into_iter().chain(shown) {
         // The cluster can be taller than the bar when the bar is at the bottom, see `dock_slot`.
         let chip = row([chip]).h(Len::Px(h)).align(Align::Center);
         kids.push(if cx.below() { row([chip]).h(Len::Px(dock_height(cx))).align(Align::End) } else { chip });
@@ -841,7 +877,7 @@ fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
 }
 
 fn cluster_apps(cx: &Cx) -> Node<Action> {
-    if let Some(list) = cx.app.bar_workspaces() {
+    if let Some(list) = boxed(cx) {
         let step = cx.apps_cap.unwrap_or_else(|| apps_limit(cx, cx.screen_w(), bar_pill_w(cx)));
         return cluster_workspaces(cx, &list, step.min(WORKSPACE_STEPS));
     }

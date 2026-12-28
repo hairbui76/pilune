@@ -179,7 +179,7 @@ pub fn settings(cx: &Cx, s: &Settings) -> N {
             Tab::Apps if !searching => {
                 // Thanh ở dưới thì ô app cao hơn hẳn để icon nở lên trên, tràn khỏi ô xem trước này.
                 let demo = Cx { apps_cap: Some(8), preview_width: Some(full_w()), pointer: None, below: false, ..*cx };
-                let apps = super::cluster(&demo, super::Cluster::Apps).inert();
+                let apps = super::cluster(&demo, super::main_cluster(&demo)).inert();
                 (Some(row([apps]).center().size(win_w - SIDE_W, 66.)), 66.)
             }
             Tab::Clock if !searching && s.mail.step == MailStep::List => {
@@ -764,7 +764,7 @@ fn monitor_options(cx: &Cx, s: &Settings) -> Option<N> {
     if cx.app.has_bar(i) {
         let mut chips = vec![];
         for id in b.left.iter().chain(&b.right) {
-            if matches!(id.as_str(), "apps" | "status") { continue; }
+            if matches!(id.as_str(), "apps" | "workspaces" | "status") { continue; }
             let label = cx.app.cluster_name(id);
             let (on, action) = toggle_item("hidden_clusters", &b.hidden_clusters, &format!(":{id}"));
             chips.push(row([cluster_icon(cx, id, 16.), ellipsis(label, 13., 500).grow()])
@@ -1375,6 +1375,14 @@ fn bar(cx: &Cx, s: &Settings) -> Vec<N> {
                     .bg(WHITE.alpha(0.04)),
             );
             out.push(blank(Len::Px(1.0), 14.0));
+        }
+        // Plugins the user installed belong here too. The bundled ones that need a key stay behind "More plugins".
+        let mine: Vec<N> = cx.app.widgets.plugins.iter()
+            .filter(|p| !p.bundled && s.group.is_none_or(|g| p.group == g.localized(false) || p.group == g.localized(true)))
+            .map(|p| tile(cx, side, p.id, &p.name, &p.about)).collect();
+        if !mine.is_empty() {
+            out.push(title(t!("Plugin đã cài", "Installed plugins")).pad(4.0, 0.0, 0.0, 8.0));
+            out.push(tiles(mine));
         }
         let mut remaining = if s.group.is_none() && !s.advanced { 4 } else { usize::MAX };
         for g in Group::ALL.into_iter().filter(|g| s.group.is_none_or(|x| x == *g)) {

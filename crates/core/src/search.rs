@@ -292,7 +292,7 @@ pub(crate) fn find_with_decimal(query: &str, src: &Source, decimal: char) -> Vec
     for (index, (setting, name, words)) in SETTINGS.iter().enumerate() {
         add(SETTINGS.vi[index].1, SETTINGS.en[index].1, name, words, 3.0, &|| Found::Setting(*setting));
     }
-    for (index, i) in widget::ALL.iter().enumerate().filter(|(_, i)| i.id != "apps") {
+    for (index, i) in widget::ALL.iter().enumerate().filter(|(_, i)| !matches!(i.id, "apps" | "workspaces")) {
         let aliases = match i.id {
             "cleanup" => "don o dia file rac",
             "file_sort" => "sap xep file don downloads don tai xuong don man hinh nen don desktop",
