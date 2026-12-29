@@ -61,9 +61,10 @@ impl News {
         }
     }
 
-    pub(crate) fn duration(&self, notice_ms: Ms) -> Ms {
+    /// `brief` is on while an icon on the bar keeps the notifications, so only calls stay until the user acts.
+    pub(crate) fn duration(&self, notice_ms: Ms, brief: bool) -> Ms {
         match self {
-            News::Notice(n) if n.toast.persistent() => Ms::MAX,
+            News::Notice(n) if n.toast.call() || !brief && n.toast.persistent() => Ms::MAX,
             News::Code { .. } => CODE_MS,
             News::TimeUp(_) => TIME_UP_MS,
             News::AgentWaiting(_) => AGENT_WAITING_MS,
@@ -123,18 +124,19 @@ pub(crate) struct PillBox {
     queue: Vec<Queued>,
     overlay: Option<Overlay>,
     notice_ms: Ms,
+    brief: bool,
 }
 
 impl Default for PillBox {
     fn default() -> Self {
-        Self { active: None, queue: Vec::new(), overlay: None, notice_ms: NOTICE_MS }
+        Self { active: None, queue: Vec::new(), overlay: None, notice_ms: NOTICE_MS, brief: false }
     }
 }
 
 impl PillBox {
     pub(crate) fn idle(&self) -> bool { self.active.is_none() && self.overlay.is_none() && self.queue.is_empty() }
-    pub(crate) fn set_notice_ms(&mut self, ms: Ms) {
-        self.notice_ms = ms;
+    pub(crate) fn set_notices(&mut self, ms: Ms, brief: bool) {
+        (self.notice_ms, self.brief) = (ms, brief);
     }
     pub(crate) fn tick(&mut self, now: Ms, focus: bool) {
         if self.overlay.as_ref().is_some_and(|o| now >= o.ends) {
@@ -161,7 +163,7 @@ impl PillBox {
         if matches!(news, News::Code { ends, .. } if now >= ends) {
             return;
         }
-        let duration = news.duration(self.notice_ms);
+        let duration = news.duration(self.notice_ms, self.brief);
         if let Some(cur) = self.active.take() {
             if news.priority() < cur.news.priority() {
                 let was_paused = cur.ends.is_none();

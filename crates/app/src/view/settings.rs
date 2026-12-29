@@ -3271,11 +3271,23 @@ fn alerts(cx: &Cx, s: &Settings) -> Vec<N> {
                 toggle(
                     cx,
                     t!("Gom vào một icon trên thanh", "Collect behind a bar icon"),
-                    t!("Không bung ra nữa, bấm icon để xem. Cuộc gọi đến vẫn hiện", "Nothing pops up, click the icon to read. Calls still show"),
+                    t!("Bấm icon để xem danh sách. Cuộc gọi đến luôn hiện", "Click the icon for the list. Calls always show"),
                     c.pill.notice_icon,
                     "pill",
                     "notice_icon",
                 ),
+                if c.pill.notice_icon {
+                    toggle(
+                        cx,
+                        t!("Tự hiện thông báo mới", "Show new ones briefly"),
+                        t!("Tự thu về icon sau vài giây, không hiện khi app toàn màn hình", "Back to the icon after a few seconds, never over fullscreen apps"),
+                        c.pill.notice_pop,
+                        "pill",
+                        "notice_pop",
+                    )
+                } else {
+                    row([])
+                },
                 setting(t!("Thời gian hiện tin trên pill", "Pill alert duration"), t!("Từ 3 tới 15 giây", "3 to 15 seconds"), duration),
             ],
         ),

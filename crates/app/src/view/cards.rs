@@ -1485,19 +1485,40 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
         }
         Menu::Windows => {
             let go = |name: &str, image, what: Sys| item(name, image, Action::Sys(what));
-            (
-                vec![
-                    go("Terminal", Some("f-window-console"), Sys::Terminal),
-                    go(t!("Terminal (quyền quản trị)", "Terminal (admin)"), Some("f-shield-checkmark"), Sys::TerminalAdmin),
-                    rule(),
-                    go("File Explorer", Some("f-folder"), Sys::Explorer),
-                    item(t!("Cài đặt Pilune", "Pilune settings"), Some("f-settings"), Action::Settings(settings::Do::Open(settings::Tab::Hello))),
-                    go(t!("Trình quản lý tác vụ", "Task manager"), Some("f-pulse"), Sys::TaskManager),
-                    go(t!("Quản lý ổ đĩa", "Disk management"), Some("f-hard-drive"), Sys::Disks),
-                    go(t!("Quản lý thiết bị", "Device manager"), Some("f-developer-board"), Sys::Devices),
-                ],
-                None,
-            )
+            // Whatever closes apps asks in place, and the second press does it.
+            let power = |name: &str, question: &str, image: &'static str, what: Sys| {
+                if cx.app.control.confirm != Some(what) {
+                    return go(name, Some(image), what);
+                }
+                row([icon(image, 16.0).color(WARN), text(question, 14.0, 600).color(WARN)])
+                    .h(Len::Px(34.0))
+                    .gap(10.0)
+                    .pad(10.0, 0.0, 10.0, 0.0)
+                    .radius(10.0)
+                    .bg(WARN.alpha(0.16))
+                    .button(question, Action::Sys(what))
+            };
+            let mut kids = vec![
+                go("Terminal", Some("f-window-console"), Sys::Terminal),
+                go(t!("Terminal (quyền quản trị)", "Terminal (admin)"), Some("f-shield-checkmark"), Sys::TerminalAdmin),
+                rule(),
+                go("File Explorer", Some("f-folder"), Sys::Explorer),
+                item(t!("Cài đặt Pilune", "Pilune settings"), Some("f-settings"), Action::Settings(settings::Do::Open(settings::Tab::Hello))),
+                go(t!("Trình quản lý tác vụ", "Task manager"), Some("f-pulse"), Sys::TaskManager),
+                go(t!("Quản lý ổ đĩa", "Disk management"), Some("f-hard-drive"), Sys::Disks),
+                go(t!("Quản lý thiết bị", "Device manager"), Some("f-developer-board"), Sys::Devices),
+                rule(),
+                go(t!("Ngủ", "Sleep"), Some("f-sleep"), Sys::Sleep),
+            ];
+            if cx.app.can_hibernate {
+                kids.push(go(t!("Ngủ đông", "Hibernate"), Some("f-weather-moon"), Sys::Hibernate));
+            }
+            kids.extend([
+                power(t!("Đăng xuất", "Sign out"), t!("Đăng xuất?", "Sign out?"), "f-person", Sys::SignOut),
+                power(t!("Khởi động lại", "Restart"), t!("Khởi động lại?", "Restart?"), "f-arrow-clockwise", Sys::Restart),
+                power(t!("Tắt máy", "Shut down"), t!("Tắt máy?", "Shut down?"), "f-power", Sys::ShutDown),
+            ]);
+            (kids, None)
         }
         Menu::StatusIcon(id) => (
             vec![

@@ -2,7 +2,7 @@
 
 use crate::app::{App, Open, is_finished};
 use crate::data::{BtDevice, Displays, MonitorId, Ms, Power, PowerPlan, Radios, Sound, Unix, Volume, Wifi};
-use crate::msg::{Action, Card, ControlPage, Effect, Event, Place, Set, Sys};
+use crate::msg::{Action, Card, ControlPage, Effect, Event, Menu, Place, Set, Sys};
 
 /// Màn hình rời trả lời chậm, gửi dày hơn thì lệnh dồn lại và thanh bị trễ.
 const BRIGHTNESS_GAP_MS: Ms = 100;
@@ -196,9 +196,9 @@ impl App {
         page(self.open.as_ref())
     }
 
-    /// Khởi động lại và tắt máy phải bấm hai lần trong 3 giây.
+    /// Đăng xuất, khởi động lại và tắt máy phải bấm hai lần trong 3 giây.
     fn system(&mut self, mon: MonitorId, what: Sys, fx: &mut Vec<Effect>) {
-        if matches!(what, Sys::Restart | Sys::ShutDown) {
+        if what.closes_apps() {
             let in_start = matches!(self.open, Some(Open { place: Place::Start, .. }));
             let slot = if in_start { &mut self.start.confirm } else { &mut self.control.confirm };
             let until = self.control.private.confirm_until.unwrap_or_default();
@@ -345,6 +345,11 @@ impl App {
     /// `open` vừa đổi, `before` là nơi mở trước đó.
     pub(crate) fn control_moved(&mut self, before: Option<&Open>, fx: &mut Vec<Effect>) {
         let now = page(self.open.as_ref());
+        // A question asked in the quick menu ends with it.
+        let quick = |o: Option<&Open>| matches!(o, Some(Open { place: Place::Menu(Menu::Windows), .. }));
+        if quick(before) && !quick(self.open.as_ref()) && self.control.confirm.is_some() {
+            self.drop_confirm();
+        }
         if page(before) != now {
             if self.control.confirm.is_some() {
                 self.drop_confirm();
@@ -595,6 +600,31 @@ mod tests {
         app.on(7_200, Msg::Do(0, Action::StartButton));
         app.on(7_300, Msg::Do(0, Action::StartButton));
         assert!(!sys(&mut app, 7_400, Sys::Restart));
+    }
+
+    #[test]
+    fn the_quick_menu_asks_again_before_closing_apps() {
+        for what in [Sys::SignOut, Sys::Restart, Sys::ShutDown] {
+            let mut app = app();
+            let did = |app: &mut App, at| act(app, at, Action::Sys(what)).contains(&Effect::Sys(what));
+            let menu = Place::Menu(Menu::Windows);
+            act(&mut app, 100, Action::Open(menu.clone()));
+            assert!(!did(&mut app, 200));
+            assert!(app.control.confirm == Some(what) && app.open.as_ref().is_some_and(|o| o.place == menu), "the menu stays to ask");
+            assert!(!did(&mut app, 300), "a double click is one press");
+            // Closed and opened again, it starts over.
+            act(&mut app, 700, Action::Dismiss);
+            assert_eq!(app.control.confirm, None);
+            act(&mut app, 800, Action::Open(menu.clone()));
+            assert!(!did(&mut app, 900));
+            assert!(did(&mut app, 1_400));
+            assert_eq!(app.open, None);
+        }
+        for what in [Sys::Sleep, Sys::Hibernate] {
+            let mut app = app();
+            act(&mut app, 100, Action::Open(Place::Menu(Menu::Windows)));
+            assert!(act(&mut app, 200, Action::Sys(what)).contains(&Effect::Sys(what)), "keeps every app, so it asks nothing");
+        }
     }
 
     #[test]

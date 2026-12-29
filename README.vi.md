@@ -97,7 +97,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 - Thông báo của Windows hiện trên pill. Bảng ở góc màn hình được ẩn khi Pilune chạy và trả lại khi Pilune tắt.
 - Mở thông báo để trả lời, chọn mục hoặc bấm nút của chính app đó. Cuộc gọi, báo thức và lời nhắc ở lại tới khi bạn xử lý.
 - Danh sách thông báo gần đây, bỏ từng cái, xoá hết, chặn app, đặt thời gian hiện từ 3 tới 15 giây.
-- Hoặc gom hết vào một icon trên thanh, có số thông báo mới và nút đánh dấu đã đọc tất cả. Chỉ cuộc gọi vẫn hiện ra.
+- Hoặc gom hết vào một icon trên thanh, có số thông báo mới và nút đánh dấu đã đọc tất cả. Thông báo mới hiện vài giây rồi thu về icon, hoặc tắt hẳn.
 - Chế độ yên lặng, và tiện ích Tin nhắn cho Zalo, Messenger, WhatsApp, Telegram cùng các app chat khác.
 
 #### Start
@@ -313,7 +313,7 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Win+N | Thông báo |
 | Win+V | Kho tạm |
 | Win+B | Khay hệ thống |
-| Win+X | Menu nhanh |
+| Win+X | Menu nhanh, có ngủ, ngủ đông, đăng xuất, khởi động lại và tắt máy |
 | Win+1…9 | Mở hoặc chuyển tới app. Thêm Shift để mở cửa sổ mới |
 | Win+` | Terminal |
 | Alt+Tab | Chuyển cửa sổ |
