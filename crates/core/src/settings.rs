@@ -859,6 +859,7 @@ impl App {
             Do::Pick(id) => {
                 if let Some(s) = &mut self.settings {
                     s.picked = id;
+                    s.editing = None;
                 }
             }
             Do::CheckPlugin | Do::UseSession => {

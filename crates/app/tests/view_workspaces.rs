@@ -566,3 +566,32 @@ fn the_frame_has_colors_to_pick_and_a_width() {
         save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join(name)).unwrap();
     }
 }
+
+#[test]
+fn a_widget_on_the_bar_opens_its_own_settings() {
+    use pilune_core::settings::STATUS_ID;
+    use pilune_core::widget;
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.left = widget::ALL.iter().map(|w| w.id.to_string()).collect();
+    app.config.bar.right.clear();
+    app.on(1, Msg::Do(0, Action::Settings(Do::Widgets)));
+    let page = |app: &App| view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+    let gallery = Action::Settings(Do::Pick(None));
+    assert!(!found(&page(&app)).contains(&gallery), "the gallery itself is open");
+    let dir = std::env::var_os("PILUNE_OUT");
+    for id in widget::ALL.iter().map(|w| w.id).chain([STATUS_ID]) {
+        app.on(2, Msg::Do(0, Action::Settings(Do::Pick(Some(id)))));
+        let n = page(&app);
+        assert!(found(&n).contains(&gallery), "{id} has a way back");
+        let l = layout(&ink, &n, view::settings::SIZE.0, view::settings::SIZE.1);
+        assert_eq!((l.rect.w, l.rect.h), view::settings::SIZE, "{id}");
+        if let Some(dir) = &dir {
+            save_png(&paint(&ink, &n, &l, 1.0), &std::path::Path::new(dir).join(format!("widget-{id}.png"))).unwrap();
+        }
+    }
+    let seconds = Action::Settings(Do::Put("clock".into(), "seconds".into(), Value::Bool(!app.config.clock.seconds)));
+    assert!(found(&page(&app)).contains(&seconds), "the clock is set up at the clock");
+    app.on(3, Msg::Do(0, gallery.clone()));
+    assert!(!found(&page(&app)).contains(&seconds));
+}
