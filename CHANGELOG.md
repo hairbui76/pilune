@@ -20,6 +20,7 @@
 - An app can always float, be left alone or open in a chosen workspace. Set this in Settings > Workspaces > Rules for new windows.
 - Workspaces return to a display when it is plugged in again. Alt+Shift+A, F, D and S take a workspace to the display on the left, right, above or below, and each bar can list only the workspaces of its display.
 - Alt+Tab can stay within the workspace in use. Turn it on in Settings > Workspaces.
+- The date stays beside the time on the bar. It no longer comes and goes with what the pill shows.
 - Notifications can wait behind an icon on the bar. New ones still show on the pill for a few seconds first, or not at all if you prefer. Turn it on in Settings > Notifications.
 - Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
 - The main panel has the buttons of the pill's right-click menu, and a right-click on the panel opens that menu.

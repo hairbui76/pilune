@@ -1266,12 +1266,9 @@ fn cluster_status(cx: &Cx) -> Node<Action> {
         if bar.shows("battery") { info_kids.push(part(battery_widget(bat), "battery")); }
     }
 
-    // Pill đang hiện ngày thì cụm trạng thái bỏ phần ngày để không lặp. Bảng chính đang mở cũng vậy,
-    // nhờ thế còn chỗ cho các cụm dạt sang.
-    let panel = cx.app.open.as_ref().is_some_and(|o| o.monitor == cx.monitor && matches!(o.place, Place::Panel(_)));
+    // The date stays put whatever the pill shows, so the corner does not change its width with every notification.
     let cfg = &cx.app.config.clock;
-    let show_date = bar.shows("date") && (cfg.two_lines || !cfg.pattern.is_empty()
-        || !bar.shows("time") || (!panel && !matches!(cx.app.pill, Pill::Date)));
+    let show_date = bar.shows("date");
     let color = if notch { WHITE.alpha(0.82) } else { MUTED };
     let date = |size| super::ellipsis(cx.app.bar_date(), size, 500).color(color).max_w(160.);
     let time = |size| {

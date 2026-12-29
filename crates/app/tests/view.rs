@@ -333,6 +333,23 @@ fn bar_clock_samples() {
 }
 
 #[test]
+fn the_date_stays_beside_the_time_whatever_the_pill_shows() {
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    let look = |app: &App| {
+        let node = view::cluster(&Cx::new(app, 0, &ink), Cluster::Status);
+        assert!(collect_text(&node).contains(&app.bar_date()));
+        layout(&ink, &node, 800., 60.).rect.w
+    };
+    app.pill = Pill::Said("ok".into());
+    let busy = look(&app);
+    app.pill = Pill::Date;
+    assert_eq!(look(&app), busy);
+    app.open = Some(Open { monitor: 0, place: Place::Panel(Page::Home), held: true });
+    assert_eq!(look(&app), busy);
+}
+
+#[test]
 fn bar_status_visibility() {
     use pilune_core::settings::STATUS_ICONS;
     let ink = Ink::new().unwrap();
