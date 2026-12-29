@@ -631,6 +631,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
     app.taskbar_shown = src.hidden.is_none();
     app.set_glass_block(ui.glass_block());
     app.power_saver = pilune_platform::artwork::is_power_saver();
+    app.can_hibernate = system::can_hibernate();
     if first_open && !opt.check {
         app.settings = Some(settings::Settings {
             tab: settings::Tab::Hello,
@@ -3433,7 +3434,7 @@ impl Shell {
                 let emit = self.emit.clone();
                 self.aside("system", move || {
                     let result = system::run(what).inspect_err(diagnostics::record);
-                    if result.is_err() && what == pilune_core::msg::Sys::Sleep {
+                    if result.is_err() && matches!(what, pilune_core::msg::Sys::Sleep | pilune_core::msg::Sys::Hibernate) {
                         emit(Event::SleepFailed);
                     }
                     result

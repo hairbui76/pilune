@@ -313,7 +313,7 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Win+N | Notifications |
 | Win+V | Clipboard |
 | Win+B | System tray |
-| Win+X | Quick menu |
+| Win+X | Quick menu, with sleep, hibernate, sign out, restart and shut down |
 | Win+1…9 | Open or switch to an app. Add Shift for a new window |
 | Win+` | Terminal |
 | Alt+Tab | Switch windows |

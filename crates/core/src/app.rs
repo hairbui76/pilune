@@ -284,6 +284,8 @@ pub struct App {
     pub reduced_motion: bool,
     /// Đang bật chế độ tiết kiệm pin của Windows.
     pub power_saver: bool,
+    /// Windows has hibernation turned on.
+    pub can_hibernate: bool,
     /// Thứ đang ngăn Windows hiện kính mờ.
     pub glass_block: Option<crate::data::GlassBlock>,
     pub away: bool,
@@ -510,6 +512,7 @@ impl App {
             fullscreen: Vec::new(),
             reduced_motion: false,
             power_saver: false,
+            can_hibernate: false,
             glass_block: None,
             away: false,
             idle: false,

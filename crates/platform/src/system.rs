@@ -53,7 +53,7 @@ pub fn run(what: Sys) -> Result<()> {
         // SAFETY: Chỉ thực hiện khi nhận lệnh trực tiếp, không truyền con trỏ.
         Sys::Lock => return unsafe { LockWorkStation() },
         Sys::Sleep => return sleep(),
-        Sys::Restart | Sys::ShutDown => return power_action(what),
+        Sys::Hibernate | Sys::SignOut | Sys::Restart | Sys::ShutDown => return power_action(what),
         Sys::Screenshot => "ms-screenclip:",
         Sys::Clipboard => return clipboard(),
         Sys::Settings => "ms-settings:",
@@ -109,6 +109,30 @@ fn clipboard() -> Result<()> {
         }
         Err(err)
     }
+}
+
+/// Hibernation is supported and turned on, so its file exists.
+pub fn can_hibernate() -> bool {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: Windows fills a writable structure of the required size.
+    unsafe { GetPwrCapabilities(&mut caps) != 0 && caps.SystemS4 != 0 && caps.HiberFilePresent != 0 }
+}
+
+/// What [`ExitWindowsEx`] is asked for. `None` for anything that does not end the session.
+fn exit_flags(what: Sys) -> Option<EXIT_WINDOWS_FLAGS> {
+    match what {
+        Sys::SignOut => Some(EWX_LOGOFF),
+        Sys::Restart => Some(EWX_REBOOT),
+        Sys::ShutDown => Some(EWX_POWEROFF),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_the_three_that_close_apps_end_the_session() {
+    assert_eq!([Sys::SignOut, Sys::Restart, Sys::ShutDown].map(exit_flags), [Some(EWX_LOGOFF), Some(EWX_REBOOT), Some(EWX_POWEROFF)]);
+    assert!([Sys::Sleep, Sys::Hibernate, Sys::Lock].into_iter().all(|s| exit_flags(s).is_none() && !s.closes_apps()));
+    println!("can_hibernate={}", can_hibernate());
 }
 
 fn sleep() -> Result<()> {
@@ -191,16 +215,17 @@ fn power_action(what: Sys) -> Result<()> {
                 return Err(status.to_hresult().into());
             }
             let result = match what {
-                Sys::Sleep => {
-                    if SetSuspendState(0, 0, 0) != 0 {
+                Sys::Sleep | Sys::Hibernate => {
+                    if SetSuspendState(u8::from(what == Sys::Hibernate) as _, 0, 0) != 0 {
                         Ok(())
                     } else {
                         Err(Error::from_thread())
                     }
                 }
-                Sys::Restart => ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_FLAG_PLANNED),
-                Sys::ShutDown => ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_FLAG_PLANNED),
-                _ => Err(E_INVALIDARG.into()),
+                _ => match exit_flags(what) {
+                    Some(flags) => ExitWindowsEx(flags, SHTDN_REASON_FLAG_PLANNED),
+                    None => Err(E_INVALIDARG.into()),
+                },
             };
             AdjustTokenPrivileges(token, false, Some(&old), 0, None, None)?;
             result
