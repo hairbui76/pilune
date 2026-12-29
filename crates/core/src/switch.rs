@@ -108,6 +108,7 @@ impl App {
             | Hot::ToWorkspace(_)
             | Hot::LastWorkspace
             | Hot::Tile(_)
+            | Hot::Own { .. }
             | Hot::Snap => {}
         }
     }

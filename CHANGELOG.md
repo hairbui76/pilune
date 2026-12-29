@@ -6,6 +6,7 @@
 - The windows of a workspace can share the screen instead of covering each other. Each window can also float or fill the screen, and the mouse or the keys move, resize and swap tiles. The window in use can have a colored border as thick as you like, and Alt+Shift+O numbers the workspaces in use from 1 again. The rules and keys follow GlazeWM. Turn it on in Settings > Apps > Tiling.
 - Windows in the workspaces can be a little see-through, have square or round corners, or go without a title bar. The mouse pointer can go along when a key takes you to another display or window, and the keyboard can follow the mouse. All of it is off at first, in Settings > Apps > Tiling.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Apps > Single workspaces.
+- You can set your own keys for windows and workspaces, also ones that start a program, with the commands GlazeWM uses. Settings > Apps > GlazeWM takes over its settings file and lists what Pilune does not have.
 - An app can always float, be left alone or open in a chosen workspace. Set this in Settings > Apps > Rules for new windows.
 - Workspaces return to a display when it is plugged in again. Alt+Shift+A, F, D and S take a workspace to the display on the left, right, above or below, and each bar can list only the workspaces of its display.
 - Alt+Tab can stay within the workspace in use. Turn it on in Settings > Apps > Workspace.

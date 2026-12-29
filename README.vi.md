@@ -329,6 +329,7 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Alt+Shift+O | Đánh số lại các workspace đang dùng từ 1 cho liền nhau |
 | Alt+Shift+A, F, D, S | Đưa cả workspace sang màn hình bên trái, phải, trên, dưới |
 | Alt+Shift+Q, P, W, N | Đóng cửa sổ, tạm dừng xếp ô, đưa mọi cửa sổ về chỗ, nhận lại cửa sổ bị bỏ qua |
+| Phím tự đặt | Cài đặt > Ứng dụng > Phím tự đặt, ví dụ `alt+g: toggle-floating` hay `alt+e: shell-exec notepad`. Lệnh viết như GlazeWM, `none` thì trả phím cho app |
 | Alt+C | Hỏi AI |
 | Ctrl+Shift+Esc | Trình quản lý tác vụ |
 | Print Screen | Chụp màn hình |

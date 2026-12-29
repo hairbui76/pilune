@@ -423,10 +423,22 @@ impl Files {
         move || data.apply_text(config::DEFAULT.to_owned(),None)
     }
 
+    /// Take over the settings file of GlazeWM. Returns what Pilune cannot do.
+    pub fn glaze_importer(&self) -> impl FnOnce(&Path) -> Result<Vec<String>, String> + Send + 'static {
+        let data = self.data.clone();
+        move |src| data.import_glaze(src)
+    }
+
     pub fn importer(&self) -> impl FnOnce(&Path) -> Result<Config, String> + Send + 'static {
         let data = self.data.clone();
         move |src| data.import_from(src)
     }
+}
+
+/// Where GlazeWM keeps its settings.
+pub fn glaze_config() -> Option<PathBuf> {
+    let set = std::env::var_os("GLAZEWM_CONFIG_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
+    set.or_else(|| Some(Path::new(&std::env::var_os("USERPROFILE")?).join(r".glzr\glazewm\config.yaml")))
 }
 
 /// Cửa sổ chủ ẩn cùng luồng giữ hộp thoại hệ thống trên các khung luôn nổi.
@@ -574,6 +586,22 @@ impl Shared {
             return Err(t!("File cấu hình trống.", "Empty settings file").into());
         }
         self.apply_text(text,Some(src))
+    }
+
+    fn import_glaze(&self, src: &Path) -> Result<Vec<String>, String> {
+        let unread = |e: io::Error| tf!("Không đọc được {}: {e}", "Could not read {}: {e}", src.display());
+        let theirs = fs::read_to_string(src).map_err(unread)?;
+        let ours = match fs::read_to_string(&self.path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => config::DEFAULT.to_owned(),
+            text => text.map_err(|e| e.to_string())?,
+        };
+        let import = pilune_core::glaze::import(&theirs, &parse(&ours)?)?;
+        let mut text = ours;
+        for (section, key, value) in import.puts {
+            text = config::edit(&text, &Edit::Put(section.into(), key.into(), value))?;
+        }
+        self.apply_text(text, Some(src))?;
+        Ok(import.skipped)
     }
 
     fn apply_text(&self,text:String,source:Option<&Path>)->Result<Config,String>{

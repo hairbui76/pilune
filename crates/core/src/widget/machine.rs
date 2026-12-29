@@ -288,6 +288,8 @@ pub enum Ask {
     TouchKeyboard,
     OpenDownloads,
     Run(String),
+    /// Start a program the way GlazeWM's `shell-exec` does, with its own window unless `hidden`.
+    Start { line: String, hidden: bool },
 }
 
 /// `None` là tiện ích này không thuộc file này.

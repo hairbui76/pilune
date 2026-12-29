@@ -14,6 +14,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+use pilune_core::binds::{Own, Owns};
 use pilune_core::desks::{KEYS, Tile, resize_key};
 use pilune_core::msg::Hot;
 use pilune_core::snap::Shortcut;
@@ -133,10 +134,17 @@ pub struct Want {
     pub workspaces_ctrl: bool,
     /// The keys of [`pilune_core::desks::KEYS`], with the same modifier.
     pub tiles: bool,
+    /// Keys the user set for the same things. They come before the built-in ones.
+    pub own: Owns,
 }
 
 impl Want {
-    fn tile(self, vk: VIRTUAL_KEY, mods: Mods) -> Option<Hot> {
+    fn own(&self, vk: VIRTUAL_KEY, mods: Mods) -> Option<(usize, Own)> {
+        let all = self.own.0.iter().enumerate().filter_map(|(i, o)| Some((i, (*o)?)));
+        all.into_iter().find(|(_, o)| vk.0 == o.key.vk && mods == Mods::of(o.key))
+    }
+
+    fn tile(&self, vk: VIRTUAL_KEY, mods: Mods) -> Option<Hot> {
         let held = Mods { shift: false, ..mods } == Mods { alt: true, ctrl: self.workspaces_ctrl, ..Mods::default() };
         let key = KEYS.iter().find(|k| (k.0, k.1) == (vk.0, mods.shift));
         key.filter(|_| self.tiles && held).map(|k| Hot::Tile(k.2))
@@ -160,6 +168,7 @@ impl Want {
             || self.snap.is_some()
             || self.chat.is_some()
             || self.workspaces
+            || self.own.0.iter().flatten().any(|o| !o.pass)
     }
 }
 
@@ -170,6 +179,12 @@ struct Mods {
     alt: bool,
     shift: bool,
     ctrl: bool,
+}
+
+impl Mods {
+    fn of(key: Shortcut) -> Self {
+        Self { win: key.win, alt: key.alt, shift: key.shift, ctrl: key.ctrl }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,7 +299,7 @@ fn return_on_failure(hot: Hot) -> bool {
         hot,
         Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Clips | Hot::Notices | Hot::Search
             | Hot::Quick | Hot::TaskManager | Hot::Tray | Hot::Control | Hot::Number(_) | Hot::NewWindow(_)
-            | Hot::Terminal | Hot::Snap | Hot::Chat | Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace | Hot::Tile(_)
+            | Hot::Terminal | Hot::Snap | Hot::Chat | Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace | Hot::Tile(_) | Hot::Own { .. }
     )
 }
 
@@ -392,6 +407,9 @@ impl Machine {
             let vol_repeat = !self.choosing && matches!(vk, VK_VOLUME_UP | VK_VOLUME_DOWN);
             if self.eaten.has(vk) {
                 // Held down, a tile goes on growing.
+                if !self.choosing && let Some((line, own)) = self.want.own(vk, mods) {
+                    return if own.held { block(Hot::Own { line, held: true }) } else { BLOCK };
+                }
                 let alone = self.resizing && mods == Mods::default();
                 let tile = self.want.tile(vk, mods).or_else(|| resize_key(vk.0).filter(|_| alone).map(Hot::Tile));
                 if !self.choosing && let Some(hot @ Hot::Tile(Tile::Resize(..))) = tile {
@@ -448,13 +466,7 @@ impl Machine {
         for (shortcut, hot) in [(self.want.snap, Hot::Snap), (self.want.chat, Hot::Chat)] {
             if let Some(sc) = shortcut
                 && vk.0 == sc.vk
-                && mods
-                    == (Mods {
-                        win: sc.win,
-                        alt: sc.alt,
-                        shift: sc.shift,
-                        ctrl: sc.ctrl,
-                    })
+                && mods == Mods::of(sc)
             {
                 return if mods.win || mods.alt {
                     Out {
@@ -465,6 +477,13 @@ impl Machine {
                     block(hot)
                 };
             }
+        }
+        if let Some((line, own)) = self.want.own(vk, mods) {
+            if own.pass {
+                return PASS;
+            }
+            let mask = if mods.win || mods.alt { Mask::Key } else { Mask::No };
+            return Out { mask, ..block(Hot::Own { line, held: own.held }) };
         }
         if mods == (Mods { win: true, ..Mods::default() }) {
             if self.want.numbers
@@ -788,8 +807,10 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
             || if health.is_some_and(|h| h.foreground.is_some()) { None } else { letter(k) },
         );
         // These keys belong to the app, or to GlazeWM, while Pilune's own workspaces are off.
+        let always = |line: usize| s.machine.want.own.0.get(line).copied().flatten().is_some_and(|o| o.always);
         let ours = match out.hot {
             Some(Hot::Tile(Tile::Pause)) => crate::desks::active(),
+            Some(Hot::Own { line, .. }) => crate::desks::active() && (always(line) || !crate::desks::paused()),
             Some(Hot::Workspace(_) | Hot::ToWorkspace(_) | Hot::LastWorkspace | Hot::Tile(_)) => {
                 crate::desks::active() && !crate::desks::paused()
             }
@@ -1157,6 +1178,7 @@ mod tests {
         workspaces: true,
         workspaces_ctrl: false,
         tiles: true,
+        own: Owns::NONE,
     };
     #[test]
     fn watchdog_waits_for_eaten_keys() {
@@ -1874,6 +1896,22 @@ mod tests {
         let mut off = Board::new(Want { tiles: false, ..ALL });
         off.down(VK_LMENU);
         assert_eq!(off.down(VK_H), PASS);
+    }
+
+    #[test]
+    fn keys_of_the_user_come_before_the_built_in_ones() {
+        let lines = ["alt+h: close", "alt+left: resize --width +2%", "alt+f: none", "f9: wm-redraw"].map(String::from);
+        let mut b = Board::new(Want { own: Owns::of(&pilune_core::binds::parse(&lines)), ..ALL });
+        let own = |line, held| block(Hot::Own { line, held });
+        assert_eq!(b.down(VIRTUAL_KEY(0x78)), own(3, false));
+        b.down(VK_LMENU);
+        assert_eq!(b.down(VK_H), Out { mask: Mask::Key, ..own(0, false) });
+        assert_eq!(b.down(VK_H), BLOCK, "held down it counts once");
+        assert_eq!(b.down(VK_LEFT), Out { mask: Mask::Key, ..own(1, true) });
+        assert_eq!(b.down(VK_LEFT), own(1, true));
+        assert_eq!(b.down(VIRTUAL_KEY(0x46)), PASS, "left to the app");
+        b.down(VK_LSHIFT);
+        assert!(matches!(b.down(VIRTUAL_KEY(0x4A)).hot, Some(Hot::Tile(Tile::Move(_)))), "the others stay");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::{
     keys::{Keys, UiHealth, Want},
     procs,
 };
-use pilune_core::{desks::{KEYS, Tile}, msg::Hot, snap::Shortcut};
+use pilune_core::{binds::{MAX, Own, Owns}, desks::{KEYS, Tile}, msg::Hot, snap::Shortcut};
 use std::{
     collections::VecDeque,
     fs::File,
@@ -31,7 +31,11 @@ use windows::{
 };
 
 /// Đổi khi giao thức hoặc trợ thủ đổi. Bản đã cài khác số này thì từ chối, Pilune nhắc bật lại công tắc để cập nhật.
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
+/// Room for the longest message.
+const LONGEST: usize = 160;
+/// Codes of the user's own keys: first those that act once, then those that go on while held.
+const OWN: usize = 112;
 const WANT: u8 = 0;
 const FRONT: u8 = 1;
 const CLOSE: u8 = 2;
@@ -55,7 +59,7 @@ pub enum Ask {
 /// Một tin Pilune gửi sang.
 #[derive(Clone, Debug, PartialEq)]
 enum Packet {
-    Want(Want),
+    Want(Box<Want>),
     Front(isize),
     Do(Ask),
 }
@@ -66,7 +70,7 @@ impl Packet {
         match self {
             Self::Want(w) => {
                 b.push(WANT);
-                b.extend(encode(*w));
+                b.extend(encode(**w));
             }
             Self::Front(id) => {
                 b.push(FRONT);
@@ -90,7 +94,7 @@ impl Packet {
             isize::try_from(i64::from_le_bytes(b.try_into().ok()?)).ok().filter(|&id| id > 0)
         };
         match b {
-            [VERSION, WANT, rest @ ..] => decode(rest).map(Self::Want),
+            [VERSION, WANT, rest @ ..] => decode(rest).map(|w| Self::Want(w.into())),
             [VERSION, FRONT, rest @ ..] => window(rest).map(Self::Front),
             [VERSION, CLOSE, rest @ ..] => {
                 let (id, pid) = rest.split_at_checked(8)?;
@@ -135,6 +139,14 @@ fn hot_from(n: u8) -> Option<Hot> {
         50..=58 => Hot::Jump((n - 50).into()),
         59..=67 => Hot::Workspace((n - 59).into()),
         68..=76 => Hot::ToWorkspace((n - 68).into()),
+        n if usize::from(n) >= OWN => {
+            let line = usize::from(n) - OWN;
+            match line.checked_sub(MAX) {
+                None => Hot::Own { line, held: false },
+                Some(line) if line < MAX => Hot::Own { line, held: true },
+                Some(_) => return None,
+            }
+        }
         77.. => Hot::Tile(match usize::from(n - 77) {
             i if i == KEYS.len() => Tile::Resizing(false),
             i => KEYS.get(i)?.2,
@@ -146,7 +158,10 @@ fn hot_code(h: Hot) -> Option<u8> {
     (0..=u8::MAX).find(|&n| hot_from(n) == Some(h))
 }
 
-fn encode(w: Want) -> [u8; 21] {
+/// Without the user's own keys.
+const PLAIN: usize = 21;
+
+fn encode(w: Want) -> Vec<u8> {
     let sc = |s: Option<Shortcut>| {
         s.map_or([0, 0], |s| {
             [
@@ -157,7 +172,7 @@ fn encode(w: Want) -> [u8; 21] {
     };
     let [s, m] = sc(w.snap);
     let [c, n] = sc(w.chat);
-    [
+    let mut all = vec![
         w.win as u8,
         w.disable_game_win as u8,
         w.tab as u8,
@@ -179,7 +194,29 @@ fn encode(w: Want) -> [u8; 21] {
         w.workspaces as u8,
         w.workspaces_ctrl as u8,
         w.tiles as u8,
-    ]
+    ];
+    for own in w.own.0 {
+        let [vk, held] = sc(own.map(|o| o.key));
+        all.extend([vk, own.map_or(0, |o| held | (o.pass as u8) << 4 | (o.held as u8) << 5 | (o.always as u8) << 6)]);
+    }
+    all
+}
+
+/// The user's own keys, two bytes each.
+fn owns(b: &[u8]) -> Option<Owns> {
+    let mut all = Owns::default();
+    let (pairs, rest) = b.as_chunks::<2>();
+    if !rest.is_empty() || pairs.len() != MAX {
+        return None;
+    }
+    for (own, &[vk, m]) in all.0.iter_mut().zip(pairs) {
+        let key = if m < 128 { shortcut(vk, m & 15)? } else { return None };
+        if key.is_none() && m != 0 {
+            return None;
+        }
+        *own = key.map(|key| Own { key, pass: m & 16 != 0, held: m & 32 != 0, always: m & 64 != 0 });
+    }
+    Some(all)
 }
 
 fn shortcut(vk: u8, m: u8) -> Option<Option<Shortcut>> {
@@ -189,7 +226,7 @@ fn shortcut(vk: u8, m: u8) -> Option<Option<Shortcut>> {
     if m > 15
         || !(matches!(vk, 0x2c | 0x70..=0x87)
             // Chỉ có Shift thì vẫn là chữ người dùng gõ, không được nhận.
-            || m & 0b1011 != 0 && matches!(vk,0x20|0x23|0x24|0x2d|0x2e|b'0'..=b'9'|b'A'..=b'Z'))
+            || m & 0b1011 != 0 && matches!(vk, 0x0d | 0x20..=0x28 | 0x2d | 0x2e | b'0'..=b'9' | b'A'..=b'Z' | 0x60..=0x6b | 0x6d..=0x6f | 0xba..=0xc0 | 0xdb..=0xdf | 0xe2))
     {
         return None;
     }
@@ -202,6 +239,8 @@ fn shortcut(vk: u8, m: u8) -> Option<Option<Shortcut>> {
     }))
 }
 fn decode(b: &[u8]) -> Option<Want> {
+    let (b, own) = b.split_at_checked(PLAIN)?;
+    let own = owns(own)?;
     let &[win, game, tab, a, b_, v, n, s, x, esc, volume, numbers, prtsc, terminal, sk, sm, ck, cm, spaces, spaces_ctrl, tiles] = b else {
         return None;
     };
@@ -214,6 +253,7 @@ fn decode(b: &[u8]) -> Option<Want> {
         workspaces: spaces != 0,
         workspaces_ctrl: spaces_ctrl != 0,
         tiles: tiles != 0,
+        own,
         disable_game_win: game != 0,
         tab: tab != 0,
         win_a: a != 0,
@@ -450,7 +490,7 @@ pub fn serve(run: impl Fn(Ask) -> bool + Send + 'static) -> io::Result<()> {
 }
 
 /// Đọc một tin nếu có. Không dùng `File::read`: nó trả 0 cho cả pipe đang trống lẫn pipe đã đứt.
-fn poll<'a>(file: &File, buf: &'a mut [u8; 32]) -> io::Result<Option<&'a [u8]>> {
+fn poll<'a>(file: &File, buf: &'a mut [u8; LONGEST]) -> io::Result<Option<&'a [u8]>> {
     let mut n = 0;
     // SAFETY: Pipe ở chế độ không chờ, bộ đệm và số byte sống suốt lời gọi.
     match unsafe { ReadFile(HANDLE(file.as_raw_handle()), Some(buf), Some(&mut n), None) } {
@@ -482,11 +522,12 @@ fn listen(file: &File, pid: u32, jobs: &mpsc::SyncSender<Ask>) -> io::Result<()>
     let mut health = UiHealth::new(0, 0);
     let choosing = Arc::new(AtomicBool::new(false));
     loop {
-        while let Some(packet) = poll(file, &mut [0; 32])? {
+        while let Some(packet) = poll(file, &mut [0; LONGEST])? {
             match Packet::parse(packet).ok_or(io::ErrorKind::InvalidData)? {
                 Packet::Front(id) => front(id),
                 Packet::Do(ask) => jobs.try_send(ask).map_err(io::Error::other)?,
                 Packet::Want(next) => {
+                    let next = *next;
                     if want != Some(next) {
                         keys.take();
                         want = Some(next);
@@ -681,7 +722,7 @@ fn send(file: &File, msg: &[u8]) -> io::Result<()> {
 type Link = Arc<Mutex<Option<Arc<File>>>>;
 
 enum Msg {
-    Want(Want),
+    Want(Box<Want>),
     Ask(Ask, mpsc::Sender<bool>),
 }
 
@@ -725,7 +766,7 @@ impl Client {
     }
 
     pub fn update(&self, w: Want) {
-        self.handle.send(Msg::Want(w));
+        self.handle.send(Msg::Want(w.into()));
     }
 
     /// Nhờ trợ thủ đưa cửa sổ lên trước khi app quản trị đang giữ tiêu điểm hoặc chính cửa sổ đó là của app quản trị.
@@ -808,6 +849,7 @@ impl<H: Fn(Hot), S: Fn(bool)> Talk<H, S> {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Want(w) => {
+                    let w = *w;
                     self.want = w;
                     changed = true;
                 }
@@ -922,7 +964,7 @@ impl<H: Fn(Hot), S: Fn(bool)> Talk<H, S> {
             if pong != beat || changed && self.health.just_ponged() {
                 changed = false;
                 let volume = self.want.volume && crate::status::has_audio_output();
-                send(&file, &Packet::Want(Want { volume, ..self.want }).bytes())?;
+                send(&file, &Packet::Want(Want { volume, ..self.want }.into()).bytes())?;
                 beat = pong;
                 if !linked {
                     linked = true;
@@ -980,24 +1022,31 @@ mod tests {
             workspaces: true,
             tiles: true,
             chat: pilune_core::snap::parse_shortcut("Ctrl+Shift+S"),
+            own: Owns::of(&pilune_core::binds::parse(&[
+                "alt+left: resize --width -2%".into(),
+                "alt+oops: close".into(),
+                "win+,: shell-exec wt".into(),
+                "alt+f: none".into(),
+                "ctrl+alt+z: wm-toggle-pause".into(),
+            ])),
             ..Want::default()
         };
         let all = [
-            Packet::Want(want),
+            Packet::Want(want.into()),
             Packet::Front(123),
             Packet::Do(Ask::Close(456, 789)),
             Packet::Do(Ask::Zones(vec![2, 5, 8])),
         ];
         for packet in all {
             let bytes = packet.bytes();
-            assert!(bytes.len() <= 32);
+            assert!(bytes.len() <= LONGEST);
             assert_eq!(Packet::parse(&bytes).as_ref(), Some(&packet));
             assert_eq!(Packet::parse(&bytes[..bytes.len() - 1]), None);
             assert_eq!(Packet::parse(&[bytes.as_slice(), &[0]].concat()), None);
             let old = [&[VERSION - 1], &bytes[1..]].concat();
             assert_eq!(Packet::parse(&old), None, "khác phiên bản phải từ chối");
         }
-        let bytes = Packet::Want(want).bytes();
+        let bytes = Packet::Want(want.into()).bytes();
         for i in 0..bytes.len() {
             let mut bad = bytes.clone();
             bad[i] = 255;
@@ -1040,9 +1089,9 @@ mod tests {
             .open(&path)
             .unwrap();
         let client = Arc::new(client);
-        send(&client, &Packet::Want(Want::default()).bytes()).unwrap();
-        assert_eq!(poll(&server, &mut [0; 32]).unwrap().and_then(Packet::parse), Some(Packet::Want(Want::default())));
-        assert_eq!(poll(&server, &mut [0; 32]).unwrap(), None);
+        send(&client, &Packet::Want(Box::default()).bytes()).unwrap();
+        assert_eq!(poll(&server, &mut [0; LONGEST]).unwrap().and_then(Packet::parse), Some(Packet::Want(Box::default())));
+        assert_eq!(poll(&server, &mut [0; LONGEST]).unwrap(), None);
         let mut read = Codes::new(client.clone()).unwrap();
         assert_eq!(read.take().unwrap(), None);
         server.write_all(&[KEY, hot_code(Hot::Clips).unwrap()]).unwrap();
@@ -1101,15 +1150,15 @@ mod tests {
         let wait = Duration::from_secs(3);
         let next = || (0..600).find_map(|_| {
             thread::sleep(Duration::from_millis(5));
-            poll(&server, &mut [0; 32]).unwrap().map(|b| Packet::parse(b).unwrap())
+            poll(&server, &mut [0; LONGEST]).unwrap().map(|b| Packet::parse(b).unwrap())
         });
-        assert_eq!(next(), Some(Packet::Want(want)));
+        assert_eq!(next(), Some(Packet::Want(want.into())));
         assert!(link.lock().unwrap().is_some());
         // Cấu hình mới tới ngay, không chờ hết nhịp.
-        tx.send(Msg::Want(Want::default())).unwrap();
+        tx.send(Msg::Want(Box::default())).unwrap();
         // SAFETY: Luồng còn chạy.
         unsafe { PostThreadMessageW(id, WM_APP, WPARAM(0), LPARAM(0)).unwrap() };
-        assert_eq!(next(), Some(Packet::Want(Want::default())));
+        assert_eq!(next(), Some(Packet::Want(Box::default())));
         // Nhờ việc: gửi sang, có kết quả thì bên gọi nhận được.
         let (reply, done) = mpsc::channel();
         tx.send(Msg::Ask(Ask::Zones(vec![2]), reply)).unwrap();

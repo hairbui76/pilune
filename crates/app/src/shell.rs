@@ -163,6 +163,7 @@ enum Item {
     Term(term::Event),
     Shells(Vec<String>),
     ConfigIo { text: String, error: bool },
+    GlazeIo { text: String, error: bool },
     Diagnostics(u32, String),
     Msg(Msg),
     Pick(Pick),
@@ -890,6 +891,11 @@ fn keys_want(config: &Config, hidden: bool) -> Want {
             && config.dock.workspace_keys != WorkspaceKeys::Off,
         workspaces_ctrl: config.dock.workspace_keys == WorkspaceKeys::CtrlAlt,
         tiles: config.tiling.enabled,
+        own: if config.dock.workspaces && config.dock.workspace_source != WorkspaceSource::Glazewm {
+            pilune_core::binds::Owns::of(&config.tiling.binds())
+        } else {
+            Default::default()
+        },
     }
 }
 
@@ -904,7 +910,7 @@ static ADMIN_KEY: Mutex<Option<(Hot, Instant)>> = Mutex::new(None);
 /// Giữ Win+V trong game: lần đầu tới từ trợ thủ, bảng Pilune lên trước, rồi những lần lặp tới hook thường. Đó không phải
 /// lần bấm mới, nhận thì bảng vừa mở lại đóng.
 fn repeats(last: &mut Option<(Hot, Instant)>, key: Hot, now: Instant) -> bool {
-    if matches!(key, Hot::Switch { .. } | Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Commit | Hot::Cancel | Hot::Tile(Tile::Resize(..))) {
+    if matches!(key, Hot::Switch { .. } | Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Commit | Hot::Cancel | Hot::Tile(Tile::Resize(..)) | Hot::Own { held: true, .. }) {
         return false;
     }
     let same = last.is_some_and(|(k, at)| k == key && now.saturating_duration_since(at) < Duration::from_millis(600));
@@ -1103,6 +1109,11 @@ impl Shell {
                     Item::ConfigIo { text, error } => {
                         if let Some(s) = &mut self.app.settings {
                             s.io_note = Some((text, error));
+                        }
+                    }
+                    Item::GlazeIo { text, error } => {
+                        if let Some(s) = &mut self.app.settings {
+                            s.glaze_note = Some((text, error));
                         }
                     }
                     Item::Msg(msg) => self.feed(msg, &mut effects),
@@ -3290,6 +3301,18 @@ impl Shell {
                         Ok(_)=>(pilune_core::t!("Đã đặt lại và sao lưu cấu hình cũ","Settings reset and backed up"),false)
                     };
                     queue.push(Item::ConfigIo{text:text.into(),error});
+                });
+            }
+            Effect::Settings(settings::Ask::ImportGlaze) => {
+                let importer = self.files.glaze_importer();
+                let queue = self.queue.clone();
+                self.worker.run(move || {
+                    let done = pilune_platform::files::glaze_config().ok_or_else(String::new).and_then(|path| importer(&path));
+                    let (text, error) = match done {
+                        Ok(skipped) => (settings::glaze_said(&skipped), false),
+                        Err(err) => (pilune_core::tf!("Không nhập được. {err}", "Could not import. {err}"), true),
+                    };
+                    queue.push(Item::GlazeIo { text, error });
                 });
             }
             Effect::Settings(settings::Ask::ImportConfig) => {

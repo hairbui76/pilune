@@ -520,6 +520,8 @@ pub struct TilingConfig {
     pub float_apps: Vec<String>,
     pub ignore_apps: Vec<String>,
     pub workspace_apps: Vec<String>,
+    /// Keys of the user's own, like `alt+g: toggle-floating`. See [`crate::binds`].
+    pub keys: Vec<String>,
 }
 
 impl Default for TilingConfig {
@@ -545,6 +547,7 @@ impl Default for TilingConfig {
             float_apps: vec![],
             ignore_apps: vec![],
             workspace_apps: vec![],
+            keys: vec![],
         }
     }
 }
@@ -565,6 +568,10 @@ impl DockConfig {
 impl TilingConfig {
     pub fn apps(&self) -> crate::desks::AppRules {
         crate::desks::AppRules::parse(&self.float_apps, &self.ignore_apps, &self.workspace_apps)
+    }
+
+    pub fn binds(&self) -> Vec<crate::binds::Bind> {
+        crate::binds::parse(&self.keys)
     }
 
     /// The colors of the frames around the window in use and around the others.
@@ -1782,6 +1789,9 @@ float_apps = []
 ignore_apps = []
 # These open in one workspace, like \"telegram: 3\". They work without tiling too.
 workspace_apps = []
+# Your own keys: the key, a colon, and what to do as GlazeWM writes it, like \"alt+g: toggle-floating\" or
+# \"alt+e: shell-exec notepad\". A semicolon goes between several commands. \"alt+f: none\" leaves a key to the app.
+keys = []
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.
@@ -2384,6 +2394,15 @@ pub fn export_portable(text: &str) -> Result<ExportReport, String> {
         stripped.push(crate::t!("đường dẫn app riêng trên máy này ([apps], [start])", "local app paths ([apps], [start])").into());
     }
 
+    if let Some(keys) = doc.get_mut("tiling").and_then(as_table).and_then(|t| t.get_mut("keys")).and_then(|i| i.as_array_mut()) {
+        let before = keys.len();
+        // A key that starts a program from a folder of this computer.
+        keys.retain(|x| x.as_str().is_none_or(|s| !s.contains(":\\") && !s.contains(":/") && !s.contains("\\\\")));
+        if keys.len() != before {
+            stripped.push(crate::t!("phím chạy file trên máy này ([tiling].keys)", "keys that start local files ([tiling].keys)").into());
+        }
+    }
+
     if let Some(plugins) = doc.get_mut("plugin").and_then(as_table) {
         let mut dropped_plugin_paths = false;
         for (_, item) in plugins.iter_mut() {
@@ -2808,6 +2827,9 @@ hidden = ["C:\\Games\\game.exe"]
         assert!(!report.toml.contains("abc123.png"));
 
         // Ghi rõ đã bỏ những gì.
+        let keys = r"[tiling]
+keys = ['alt+e: shell-exec C:\\Users\\me\\a.exe', 'alt+w: shell-exec wt']";
+        assert_eq!(parse(&export_portable(keys).unwrap().toml).unwrap().tiling.keys, ["alt+w: shell-exec wt"]);
         assert!(report.stripped.len() >= 5, "phải liệt kê đủ các mục đã bỏ: {:?}", report.stripped);
         let summary = report.summary();
         assert!(summary.contains("Credential Manager"), "{summary}");

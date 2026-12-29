@@ -1,7 +1,7 @@
 //! Nguồn thời gian máy chạy, bản Windows (không đọc tên máy) và các lệnh cho `nut_nhanh`.
 
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pilune_core::msg::Event;
@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Shell::{
     FOLDERID_Downloads, IShellDispatch4, KF_FLAG_DEFAULT, SHGetKnownFolderPath, Shell, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::{Ctx, Source};
@@ -88,6 +88,46 @@ pub(super) fn run(line: String) {
         }
         let _ = cmd.spawn();
     });
+}
+
+/// Start a program as `shell-exec` in GlazeWM does. Windows finds it by its path, its name in `PATH` or its registered name.
+pub(super) fn start_program(line: String, hidden: bool) {
+    worker::aside(move || {
+        let line = crate::apps::expand_env_vars(&line);
+        let Some((program, args)) = split_program(&line, |p| p.is_file()) else { return };
+        let (program, args) = (HSTRING::from(program), HSTRING::from(args));
+        let home = std::env::var_os("USERPROFILE").map(|h| HSTRING::from(h.as_os_str())).unwrap_or_default();
+        let show = if hidden { SW_HIDE } else { SW_SHOWNORMAL };
+        // SAFETY: The strings live until the call returns. Windows tells the user when it finds no such program.
+        unsafe {
+            ShellExecuteW(None, PCWSTR::null(), &program, &args, &home, show);
+        }
+    });
+}
+
+/// The program and the rest. A path may have spaces without quotes, then `exists` tells where it ends.
+fn split_program(line: &str, exists: impl Fn(&Path) -> bool) -> Option<(String, String)> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix('"') {
+        let (program, args) = rest.split_once('"')?;
+        return Some((program.into(), args.trim().into()));
+    }
+    let ends = || line.match_indices(' ').map(|m| m.0).chain([line.len()]);
+    let first = ends().next().filter(|&e| e > 0)?;
+    let end = if line[..first].contains(['/', '\\']) { ends().find(|&e| exists(Path::new(&line[..e]))).unwrap_or(first) } else { first };
+    Some((line[..end].into(), line[end..].trim().into()))
+}
+
+#[test]
+fn a_program_ends_where_its_path_does() {
+    let split = |line: &str| split_program(line, |p| p == Path::new(r"C:\Program Files\Git\git-bash.exe"));
+    let is = |line: &str, program: &str, args: &str| assert_eq!(split(line), Some((program.into(), args.into())), "{line}");
+    is("wt", "wt", "");
+    is("code . --new", "code", ". --new");
+    is(r#""C:\a b\x.exe" -y"#, r"C:\a b\x.exe", "-y");
+    is(r"C:\Program Files\Git\git-bash.exe --cd=C:\x", r"C:\Program Files\Git\git-bash.exe", r"--cd=C:\x");
+    is(r"C:\tools\x.exe a b", r"C:\tools\x.exe", "a b");
+    assert_eq!(split(r#""never closed"#), None);
 }
 
 pub(super) fn open_downloads() {

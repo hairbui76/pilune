@@ -163,6 +163,8 @@ pub struct Settings {
     pub highlight_until: Option<Ms>,
     /// Kết quả xuất hoặc nhập file cấu hình `.pilune` (`true` khi lỗi).
     pub io_note: Option<(String, bool)>,
+    /// The outcome of taking over the settings of GlazeWM, `true` for an error.
+    pub glaze_note: Option<(String, bool)>,
     pub diagnostics_note: Option<&'static str>,
     /// Trang Thanh và trang Pill: đang xem phần sắp xếp (`false` là "Kiểu dáng").
     pub arrange: bool,
@@ -431,6 +433,8 @@ pub enum Do {
     ExportConfig,
     /// Nhập cấu hình từ file `.pilune`.
     ImportConfig,
+    /// Take over the settings file of GlazeWM.
+    ImportGlaze,
     /// Xoá toàn bộ bộ nhớ đệm bìa album động.
     ClearArtworkCache,
     /// Chọn một chủ đề có sẵn, trong kho (`store:<id>`) hoặc riêng (`custom:<id>`).
@@ -510,6 +514,7 @@ pub enum Ask {
     CopyDiagnostics,
     ExportConfig,
     ImportConfig,
+    ImportGlaze,
     ClearArtworkCache,
     /// Ghi `%APPDATA%\Pilune\themes.toml` ở luồng nền.
     SaveThemes(String),
@@ -1100,6 +1105,7 @@ impl App {
                     fx.push(Effect::Settings(Ask::Reset(keys)));
                 }
             }
+            Do::ImportGlaze => fx.push(Effect::Settings(Ask::ImportGlaze)),
             Do::ImportConfig => fx.push(Effect::Settings(Ask::ImportConfig)),
             Do::ClearArtworkCache => {
                 self.artwork.clear();
@@ -1587,6 +1593,7 @@ impl App {
             ("tiling", "float_apps") => c.tiling.float_apps.clone(),
             ("tiling", "ignore_apps") => c.tiling.ignore_apps.clone(),
             ("tiling", "workspace_apps") => c.tiling.workspace_apps.clone(),
+            ("tiling", "keys") => c.tiling.keys.clone(),
             ("start", "project_folders") => c.start.project_folders.clone(),
             ("cleanup", "ignored") => c.cleanup.ignored.clone(),
             ("ram", "excluded") => c.ram.excluded.clone(),
@@ -1824,6 +1831,21 @@ pub fn fits(query: &str, name: &str, about: &str) -> Option<f32> {
 
 fn put(fx: &mut Vec<Effect>, section: &str, key: &str, value: Value) {
     fx.push(Effect::EditConfig(Edit::Put(section.into(), key.into(), value)));
+}
+
+/// What the user reads after taking over the settings of GlazeWM.
+pub fn glaze_said(skipped: &[String]) -> String {
+    const MOST: usize = 12;
+    let done = crate::t!("Đã nhập và áp dụng ngay. Bản cũ được lưu ở config.before-import.toml.", "Imported and applied. The old settings are in config.before-import.toml.");
+    if skipped.is_empty() {
+        return done.into();
+    }
+    let mut lines = vec![done.to_owned(), crate::t!("Pilune không có những phần này nên đã bỏ qua:", "Pilune does not have these, so they were left out:").into()];
+    lines.extend(skipped.iter().take(MOST).cloned());
+    if let more @ 1.. = skipped.len().saturating_sub(MOST) {
+        lines.push(crate::tf!("và {more} dòng khác", "and {more} more"));
+    }
+    lines.join("\n")
 }
 
 fn is_web(url: &str) -> bool {

@@ -335,6 +335,8 @@ pub enum Hot {
     LastWorkspace,
     /// A window of Pilune's own workspaces takes another place.
     Tile(crate::desks::Tile),
+    /// A line of `[tiling] keys`, counted from 0. With `held` it goes on while the key is down.
+    Own { line: usize, held: bool },
     /// Alt+Tab, hoặc Alt+Shift+Tab khi `back`. Lần đầu thì mở, những lần sau thì đi tiếp.
     Switch { back: bool },
     // Các phím dưới đây chỉ gửi khi đang giữ Alt để chọn cửa sổ.

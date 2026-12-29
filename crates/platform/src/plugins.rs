@@ -404,6 +404,7 @@ impl Plugins {
             | Ask::ExportConfig
             | Ask::CopyDiagnostics
             | Ask::ImportConfig
+            | Ask::ImportGlaze
             | Ask::ClearArtworkCache
             | Ask::SaveThemes(_)
             | Ask::PickColor(_)

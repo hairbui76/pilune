@@ -8,7 +8,7 @@ Everything that ships inside `pilune.exe` and `pilune-clean.exe`. Mockup artwork
 
 ## Window tiling
 
-- The tiling rules in `crates/core/src/tiling.rs` and `crates/core/src/desks.rs`, and the list in `crates/platform/src/ignore.rs`, follow [GlazeWM](https://github.com/glzr-io/glazewm) by the GlazeWM contributors ([GPL-3.0](https://github.com/glzr-io/glazewm/blob/main/LICENSE.md)).
+- The tiling rules in `crates/core/src/tiling.rs` and `crates/core/src/desks.rs`, the commands in `crates/core/src/binds.rs`, the sample rules in `crates/core/src/glaze.rs`, and the list in `crates/platform/src/ignore.rs`, follow [GlazeWM](https://github.com/glzr-io/glazewm) by the GlazeWM contributors ([GPL-3.0](https://github.com/glzr-io/glazewm/blob/main/LICENSE.md)).
 
 ## Device protocols
 
@@ -31,9 +31,9 @@ Generated from `cargo metadata --format-version 1 --locked` for the whole worksp
 | Apache-2.0 OR MIT | atomic-waker, concurrent-queue, equivalent, fastrand, indexmap, pin-project-lite, polling, vte |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | linux-raw-sys, rustix, rustix-openpty |
 | MIT | libsqlite3-sys, redox_syscall, rsqlite-vfs, rusqlite, sqlite-wasm-rs, winnow, zmij |
-| MIT OR Apache-2.0 | arrayvec, base64, bitflags, cc, cfg-if, crossbeam-utils, errno, find-msvc-tools, futures-io, hashbrown, hashlink, hermit-abi, home, itoa, libc, lock_api, log, miow, parking_lot, parking_lot_core, piper, pkg-config, proc-macro2, quote, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, serde_spanned, shlex, signal-hook, signal-hook-registry, smallvec, syn, thiserror, thiserror-impl, toml_datetime, toml_edit, toml_parser, toml_writer, unicode-width, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-reference, windows-result, windows-strings, windows-sys, windows-targets, windows-threading, windows-time, windows_aarch64_gnullvm, windows_aarch64_msvc, windows_i686_gnu, windows_i686_gnullvm, windows_i686_msvc, windows_x86_64_gnu, windows_x86_64_gnullvm, windows_x86_64_msvc |
+| MIT OR Apache-2.0 | arrayvec, base64, bitflags, cc, cfg-if, crossbeam-utils, errno, find-msvc-tools, futures-io, hashbrown, hashlink, hermit-abi, home, itoa, libc, lock_api, log, miow, parking_lot, parking_lot_core, piper, pkg-config, proc-macro2, quote, regex-automata, regex-syntax, roxmltree, scopeguard, serde, serde_core, serde_derive, serde_json, serde_spanned, shlex, signal-hook, signal-hook-registry, smallvec, syn, thiserror, thiserror-impl, toml_datetime, toml_edit, toml_parser, toml_writer, unicode-width, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-reference, windows-result, windows-strings, windows-sys, windows-targets, windows-threading, windows-time, windows_aarch64_gnullvm, windows_aarch64_msvc, windows_i686_gnu, windows_i686_gnullvm, windows_i686_msvc, windows_x86_64_gnu, windows_x86_64_gnullvm, windows_x86_64_msvc, yaml-rust2 |
 | MIT OR Apache-2.0 OR Zlib | cursor-icon |
-| MIT/Apache-2.0 | fallible-iterator, fallible-streaming-iterator, vcpkg |
+| MIT/Apache-2.0 | arraydeque, fallible-iterator, fallible-streaming-iterator, vcpkg |
 | Unlicense OR MIT | aho-corasick, memchr |
 | Zlib | foldhash |
 

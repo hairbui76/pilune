@@ -155,6 +155,7 @@ impl Widgets {
                 MachineAsk::TouchKeyboard => about::touch_keyboard(),
                 MachineAsk::OpenDownloads => about::open_downloads(),
                 MachineAsk::Run(line) => about::run(line),
+                MachineAsk::Start { line, hidden } => about::start_program(line, hidden),
             },
             Ask::Online(a) => match a {
                 pilune_core::widget::online::Ask::SearchCity(query) => {

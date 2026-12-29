@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::artwork::{self, ArtworkState};
+use crate::binds::Act;
 use crate::code;
 use crate::coding::Coding;
 use crate::settings::Settings;
@@ -2801,6 +2802,19 @@ impl App {
                     crate::desks::Tile::Terminal => Effect::Sys(crate::msg::Sys::Terminal),
                     _ => Effect::Tile(what),
                 });
+            }
+            Action::Hot(Hot::Own { line, .. }) => {
+                self.set_open(None, fx);
+                let all = self.config.tiling.binds();
+                for act in all.get(line).into_iter().flat_map(|b| b.acts.iter()) {
+                    match act {
+                        Act::Hot(hot) => self.on_action(now, mon, Action::Hot(*hot), fx),
+                        Act::Run { line, hidden } => {
+                            let run = crate::widget::machine::Ask::Start { line: line.clone(), hidden: *hidden };
+                            fx.push(Effect::Widget(crate::widget::Ask::Machine(run)));
+                        }
+                    }
+                }
             }
             Action::Hot(Hot::Control) => {
                 let open = matches!(self.open, Some(Open { place: Place::Card(Card::Control(_)), .. }));
@@ -7550,6 +7564,17 @@ mod tests {
         assert_eq!(app.notices.iter().map(|n| n.id).collect::<Vec<_>>(), [4, 3, 1]);
         let fx = app.on(4, Msg::Do(0, Action::NoticesClear));
         assert!(fx.contains(&Effect::CloseNotice(None)) && app.notices.is_empty());
+    }
+
+    #[test]
+    fn a_key_of_the_user_does_all_its_commands() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.config.tiling.keys = vec!["nonsense".into(), "alt+e: focus --workspace 2; shell-exec wt -d .".into()];
+        let fx = app.on(0, Msg::Do(0, Action::Hot(Hot::Own { line: 0, held: false })));
+        let run = crate::widget::machine::Ask::Start { line: "wt -d .".into(), hidden: false };
+        assert!(fx.contains(&Effect::FocusWorkspace("2".into())), "lines that make no sense do not count: {fx:?}");
+        assert!(fx.contains(&Effect::Widget(crate::widget::Ask::Machine(run))));
+        assert!(app.on(0, Msg::Do(0, Action::Hot(Hot::Own { line: 5, held: false }))).iter().all(|e| !matches!(e, Effect::FocusWorkspace(_))));
     }
 
     #[test]

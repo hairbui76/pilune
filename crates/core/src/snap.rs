@@ -83,6 +83,25 @@ fn parse_key_token(tok: &str) -> Option<(u16, bool)> {
         "home" => Some((0x24, false)),
         "end" => Some((0x23, false)),
         "space" => Some((0x20, false)),
+        "enter" | "return" => Some((0x0D, false)),
+        "pageup" | "page_up" => Some((0x21, false)),
+        "pagedown" | "page_down" => Some((0x22, false)),
+        "left" => Some((0x25, false)),
+        "up" => Some((0x26, false)),
+        "right" => Some((0x27, false)),
+        "down" => Some((0x28, false)),
+        // Where a US keyboard has them.
+        ";" => Some((0xBA, false)),
+        "=" => Some((0xBB, false)),
+        "," => Some((0xBC, false)),
+        "-" => Some((0xBD, false)),
+        "." => Some((0xBE, false)),
+        "/" => Some((0xBF, false)),
+        "`" => Some((0xC0, false)),
+        "[" => Some((0xDB, false)),
+        "\\" => Some((0xDC, false)),
+        "]" => Some((0xDD, false)),
+        "'" => Some((0xDE, false)),
         _ => None,
     }
 }
@@ -1298,6 +1317,9 @@ mod tests {
             Some(Shortcut { ctrl: false, alt: false, shift: false, win: false, vk: 0x2C })
         );
         assert_eq!(parse_shortcut("S"), None);
+        assert_eq!(parse_shortcut("Alt+Left").map(|s| s.vk), Some(0x25));
+        assert_eq!(parse_shortcut("Alt+,").map(|s| s.vk), Some(0xBC));
+        assert_eq!((parse_shortcut("Enter"), parse_shortcut("Shift+,")), (None, None), "still typed text");
         assert_eq!(parse_shortcut(""), None);
         assert_eq!(parse_shortcut("Ctrl+"), None);
     }
