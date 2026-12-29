@@ -342,6 +342,9 @@ pub struct Desks {
     /// Those that came there since they were last asked for.
     #[serde(skip)]
     arrived: Vec<WindowId>,
+    /// See [`Desks::hand`].
+    #[serde(skip)]
+    hand: Option<WindowId>,
 }
 
 /// What a switch asks of the real windows, besides hiding and showing them.
@@ -447,6 +450,7 @@ impl Desks {
     /// Take in the windows on the desktop. `alive` tells whether a window missing from the list can come back to its place,
     /// for example from another virtual desktop. One that was closed or went to the tray cannot.
     pub fn sync(&mut self, now: Ms, seen: &[Seen], alive: impl Fn(WindowId, u32) -> bool) {
+        let seen: Vec<Seen> = seen.iter().filter_map(|&s| self.seen_in_hand(s)).collect();
         self.windows.retain(|w| seen.iter().any(|s| (s.id, s.pid) == (w.id, w.pid)) || alive(w.id, w.pid));
         for w in &mut self.windows {
             w.away = !seen.iter().any(|s| s.id == w.id);
@@ -454,7 +458,7 @@ impl Desks {
         let first = self.outside.is_none();
         let mut outside = self.outside.take().unwrap_or_default();
         outside.retain(|&(id, pid)| alive(id, pid));
-        for s in seen {
+        for s in &seen {
             let Some(shown) = self.displays.get(s.display).map(|d| d.shown) else {
                 let tiles = match self.windows.iter().position(|w| w.id == s.id).map(|i| self.windows.remove(i)) {
                     // Not when Windows moves it because a display came or went.
@@ -497,6 +501,20 @@ impl Desks {
         }
         self.outside = Some(outside);
         self.retile();
+    }
+
+    /// The mouse holds this window. Until it lets go, the window counts as still where it was, on whatever display it is over.
+    pub fn hand(&mut self, id: Option<WindowId>) {
+        self.hand = id;
+    }
+
+    /// `None` for a window in hand that came from outside the workspaces.
+    fn seen_in_hand(&self, s: Seen) -> Option<Seen> {
+        if self.hand != Some(s.id) {
+            return Some(s);
+        }
+        let w = self.windows.iter().find(|w| w.id == s.id)?;
+        Some(Seen { display: self.shown_on(w.desk).unwrap_or(s.display), ..s })
     }
 
     /// Windows that would be tiled, but were just opened on or moved to a display without workspaces. As in GlazeWM they
@@ -1462,6 +1480,35 @@ mod tests {
         d.rules(None);
         d.sync(5 + SETTLING, &[at(7, out)], |_, _| true);
         assert!(d.arrived().is_empty(), "nothing without tiling");
+    }
+
+    #[test]
+    fn a_window_in_hand_changes_display_when_the_mouse_lets_go() {
+        let out = usize::MAX;
+        let mut d = tiles(&["a"], Rules::default());
+        d.sync(0, &[at(1, 0), at(2, 0)], |_, _| true);
+        d.hand(Some(1));
+        assert!(d.lift(1));
+        d.sync(1, &[at(1, out), at(2, 0)], |_, _| true);
+        assert_eq!((d.holds(1), d.arrived()), (true, vec![]), "it only passes over the other display");
+        d.sync(2, &[at(1, 0), at(2, 0)], |_, _| true);
+        assert!(!d.is_tiled(1), "still in hand");
+        d.hand(None);
+        d.drop_at(3, 1, (10, 60), false);
+        d.sync(3, &[at(1, out), at(2, 0)], |_, _| true);
+        assert_eq!((d.holds(1), d.arrived()), (false, vec![1]));
+        // And back. The tiles do not make room before it is there.
+        let before = d.places();
+        d.hand(Some(1));
+        d.sync(4, &[at(1, 0), at(2, 0)], |_, _| true);
+        assert_eq!((d.holds(1), d.places()), (false, before));
+        d.hand(None);
+        d.sync(5, &[at(1, 0), at(2, 0)], |_, _| true);
+        assert!(d.is_tiled(1));
+        // One that opens in hand, like a tab pulled out of a browser.
+        d.hand(Some(3));
+        d.sync(6, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
+        assert!(!d.holds(3));
     }
 
     const LEFT: Rect = Rect { x: 0, y: 0, w: 1000, h: 800 };

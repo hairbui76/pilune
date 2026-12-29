@@ -7,6 +7,7 @@
 - Windows in the workspaces can be a little see-through, have square or round corners, or go without a title bar. The mouse pointer can go along when a key takes you to another display or window, and the keyboard can follow the mouse. All of it is off at first, in Settings > Workspaces > Tiling.
 - With workspaces on the primary display only, a window that you move to another display or open there fills it once, like a single tile. After that it is yours to move.
 - The border of the window in use also goes around dialogs and around Pilune's own Settings window.
+- A window that you drag between displays no longer flickers. It takes its new place when you let go of it.
 - An icon after the workspaces shows whether the next window opens beside this one or below it. A click changes it, like Alt+V.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Workspaces > Single workspaces.
 - Pick a widget in Settings > Bar > Widgets to see its own settings right there.

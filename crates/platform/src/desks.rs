@@ -465,6 +465,10 @@ struct State {
     moved_to: Option<WindowId>,
     outline: Outline,
     drag: Option<Drag>,
+    /// A window the mouse just brought in from outside the workspaces, with the pointer and if it is maximized.
+    landing: Option<(WindowId, (i32, i32), bool)>,
+    /// The last window in use that was seen on the primary display without a workspace.
+    entered: Option<WindowId>,
     paused: Option<Active>,
     /// The window being resized with the keys.
     resizing: Option<(WindowId, Active)>,
@@ -510,6 +514,8 @@ impl State {
             moved_to: None,
             outline: Outline::default(),
             drag: None,
+            landing: None,
+            entered: None,
             paused: None,
             resizing: None,
             places: options.rules.map(|_| Hooks::places()),
@@ -611,6 +617,11 @@ impl State {
         let id = root(foreground());
         let moved = self.desks.holds(id) && self.display_of(id).is_some_and(|d| self.desks.display_of(id) != Some(d));
         let entered = self.options.primary_only && !self.desks.holds(id) && self.display_of(id) == Some(0);
+        // Settings and windows left alone stay outside, so one look is enough.
+        let entered = entered && self.entered.replace(id) != Some(id);
+        if !entered && self.display_of(id) != Some(0) {
+            self.entered = None;
+        }
         if moved || entered || !self.desks.astray().is_empty() || self.displays_changed() {
             self.later();
         }
@@ -686,6 +697,7 @@ impl State {
                 *self.strikes.entry(root(id)).or_default() += 1;
             }
         }
+        self.desks.hand(self.drag.as_ref().map(|d| d.id));
         // SAFETY: Only reads.
         let own = unsafe { GetCurrentProcessId() };
         let mut seen: Vec<Seen> = vec![];
@@ -730,6 +742,11 @@ impl State {
         let known = self.desks.holds(front);
         self.desks.sync(now, &seen, |id, pid| alive(id, pid) && visible(id) && fates.get(&(id, pid)).is_none_or(|f| !f.ignored));
         self.fill.extend(self.desks.arrived());
+        if let Some((id, at, zoomed)) = self.landing.take()
+            && self.desks.lift(id)
+        {
+            self.desks.drop_at(now, id, at, zoomed);
+        }
         for (id, face) in before {
             if self.desks.holds(id) {
                 self.faces.entry(id).or_insert(face);
@@ -890,6 +907,10 @@ impl State {
                 self.fill.remove(&id);
                 continue;
             }
+            // Moving it now would fight with the mouse. Letting go brings another look.
+            if in_hand(h.0 as WindowId) {
+                continue;
+            }
             let told = self.told.get(&id).filter(|t| t.place == place);
             let tries = match told {
                 Some(t) if t.at.elapsed() < SETTLED => {
@@ -1027,9 +1048,10 @@ impl State {
         }
         let main = root(id);
         let h = self.face(main);
-        if h.0 as WindowId != id || !self.desks.holds(main) {
+        if h.0 as WindowId != id {
             return;
         }
+        // Also one from outside the workspaces, because it may come in.
         if let Some(from) = arrange::visible(h) {
             self.drag = Some(Drag { id: main, from, zoomed: arrange::zoomed(h), lifted: false });
         }
@@ -1059,7 +1081,8 @@ impl State {
         let Some(d) = self.drag.take() else { return };
         let h = self.face(d.id);
         self.told.remove(&d.id);
-        if d.lifted {
+        let outside = !self.desks.holds(d.id);
+        if d.lifted || outside {
             let mut at = POINT::default();
             // SAFETY: Only writes the point. On a locked screen it stays where the window is.
             if unsafe { GetCursorPos(&mut at) }.is_err()
@@ -1067,8 +1090,12 @@ impl State {
             {
                 at = POINT { x: r.x + r.w / 2, y: r.y + r.h / 2 };
             }
-            let now = self.now();
-            self.desks.drop_at(now, d.id, (at.x, at.y), arrange::zoomed(h));
+            let (now, at, zoomed) = (self.now(), (at.x, at.y), arrange::zoomed(h));
+            if outside {
+                self.landing = Some((d.id, at, zoomed));
+            } else {
+                self.desks.drop_at(now, d.id, at, zoomed);
+            }
         } else if let Some(r) = arrange::visible(h).filter(|r| (r.w, r.h) != (d.from.w, d.from.h) && !arrange::zoomed(h)) {
             self.desks.stretched(d.id, r);
         }
@@ -1776,6 +1803,66 @@ mod tests {
         ui.join().unwrap();
         fs::remove_dir_all(dir).unwrap();
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Needs a second display. Opens its own windows, which cannot be seen. No other window is moved.
+    #[test]
+    #[ignore = "real desktop"]
+    fn a_window_in_hand_is_left_alone_on_every_display() {
+        let dir = std::env::temp_dir().join(format!("pilune-hand-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        screens::ensure_dpi_aware();
+        let (all, thread, ui) = frames(2);
+        let _hooks = Hooks::install();
+        let options = Options { rules: Some(Rules::default()), primary_only: true, ..Options::default() };
+        let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        s.only.clone_from(&all);
+        s.fates = all.iter().map(|&id| ((id, std::process::id()), Fate::default())).collect();
+        s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
+        s.sync();
+        pump(&mut s, 600);
+        assert!(s.desks.is_tiled(all[0]) && s.screens.len() > 1);
+        let h = hwnd(all[0]);
+        let mut wrong = vec![];
+        // The mouse puts it there and nothing else moves it.
+        let mut carry = |s: &mut State, display: usize, what: &str| {
+            let work = s.screens[display].work;
+            for step in 0..5 {
+                let to = Rect { x: work.x + 100 + 20 * step, y: work.y + 80, w: 500, h: 400 };
+                arrange::set(h, arrange::fit(h, to).unwrap());
+                pump(s, 60);
+                // Not through the timer, which sees that no mouse holds it.
+                s.sync();
+                pump(s, 60);
+                if !arrange::visible(h).is_some_and(|r| near(r, to)) {
+                    wrong.push(format!("{what} {step}: {:?}, not {to:?}", arrange::visible(h)));
+                }
+            }
+        };
+        s.grab(all[0]);
+        assert!(s.drag.is_some());
+        carry(&mut s, 0, "out of its tile");
+        carry(&mut s, 1, "over the other display");
+        carry(&mut s, 0, "back in one go");
+        carry(&mut s, 1, "over it again");
+        s.let_go();
+        pump(&mut s, 1200);
+        assert!(!s.desks.holds(all[0]), "it went to the other display");
+        s.grab(all[0]);
+        assert!(s.drag.is_some());
+        carry(&mut s, 0, "in from the other display");
+        s.let_go();
+        pump(&mut s, 1200);
+        let (tiled, place) = (s.desks.is_tiled(all[0]), s.desks.places().into_iter().find(|p| p.0 == all[0]));
+        let there = matches!(place, Some((_, Place::At(r))) if arrange::visible(h).is_some_and(|now| near(now, r)));
+        println!("tiled {tiled}, in its place {there}");
+        s.active = None;
+        s.show_all();
+        // SAFETY: Ends the loop of the windows.
+        unsafe { PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
+        ui.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty() && tiled && there, "{wrong:#?}");
     }
 
     /// Needs a real Windows 11 desktop. Opens and closes its own Character Map and Calculator, no other window is touched.
