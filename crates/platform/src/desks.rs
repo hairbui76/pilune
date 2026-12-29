@@ -1590,7 +1590,7 @@ mod tests {
         (all, thread, ui)
     }
 
-    /// Opens its own windows, which cannot be seen. No other window is touched, and the keyboard stays where it is.
+    /// Opens its own windows, which cannot be seen. No other window is touched. One of them takes the keyboard for a moment.
     #[test]
     #[ignore = "real desktop"]
     fn tiles_real_windows() {
@@ -1703,11 +1703,10 @@ mod tests {
             scale: s.screens[0].info.scale,
         };
         assert!(s.outline.try_out(around, color), "right in front of the window");
-        // Smaller than the window can be: asked a few times, then left alone.
+        // Not smaller than the window can be, so none covers another.
         step(&mut s, all[2], Tile::Resize(Axis::Column, -900));
         pump(&mut s, 2_000);
-        println!("too small: tries {:?}", s.told.get(&all[2]).map(|t| t.tries));
-        assert!(s.told.get(&all[2]).is_some_and(|t| t.tries == TRIES));
+        check(&mut s, "as small as it gets");
 
         s.active = None;
         s.show_all();

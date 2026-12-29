@@ -859,7 +859,10 @@ impl Desks {
         let w = &mut self.windows[i];
         match w.mode {
             Mode::Tile => {
-                self.trees[w.desk].grow(w.id, axis, by);
+                let desk = w.desk;
+                self.trees[desk].grow(w.id, axis, by);
+                self.crowded[desk] = true;
+                self.retile();
             }
             Mode::Float => {
                 let Some(area) = self.areas.get(w.display) else { return };
@@ -989,6 +992,8 @@ impl Desks {
         if (to.h - was.h).abs() > 2 {
             tree.set_length(id, Axis::Column, to.h, room, gap);
         }
+        self.crowded[desk] = true;
+        self.retile();
     }
 
     /// The user is working in this window.
@@ -1594,7 +1599,20 @@ mod tests {
         assert!(wide(&d), "{:?}", d.places());
         let spots: HashSet<_> = d.places().iter().map(|(_, p)| match p { Place::At(r) => (r.x, r.y), Place::Zoomed => (0, 0) }).collect();
         assert_eq!(spots.len(), 4, "none covers another");
-        // An app only tells later, and what the user does afterwards stays.
+        // Neither the keys nor the mouse make one smaller than it gets.
+        let apart = |d: &Desks| {
+            let all: Vec<Rect> = d.places().iter().filter_map(|(_, p)| match p { Place::At(r) => Some(*r), Place::Zoomed => None }).collect();
+            all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y))
+        };
+        for axis in [Axis::Row, Axis::Column] {
+            for by in [-900, 900] {
+                d.tile(1, 1, Tile::Resize(axis, by));
+                assert!(wide(&d) && apart(&d), "{:?}", d.places());
+            }
+        }
+        d.stretched(1, Rect { x: 0, y: 0, w: 950, h: 100 });
+        assert!(wide(&d) && apart(&d), "{:?}", d.places());
+        // An app only tells later.
         let mut d = tiles(&["a"], Rules::default());
         d.sync(0, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
         d.sync(1, &[big(1), big(2), big(3)], |_, _| true);
