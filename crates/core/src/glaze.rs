@@ -11,7 +11,7 @@ use crate::desks::{COUNT, KEYS, Tile};
 use crate::msg::Hot;
 use crate::snap::{Shortcut, parse_shortcut};
 
-/// Rules that come with GlazeWM's own sample. Pilune has them built in, see `ignore.rs`.
+/// Rules from GlazeWM's own sample and other common ones. Pilune has them built in, see `ignore.rs`.
 const SAMPLE_RULES: &str = r"
 - window_process: { equals: 'zebar' }
 - window_title: { regex: '[Pp]icture.in.[Pp]icture' }
@@ -31,6 +31,9 @@ const SAMPLE_RULES: &str = r"
 - window_process: { equals: 'POWERPNT' }
   window_class: { not_regex: 'PPTFrameClass' }
 - window_process: { equals: 'CleanShot X' }
+- window_process: { equals: 'TextInputHost' }
+- window_process: { equals: 'ClickToDo' }
+- window_class: { equals: 'Windows.UI.Core.CoreWindow' }
 ";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,7 +56,8 @@ pub fn import(text: &str, old: &Config) -> Result<Import, String> {
     to.gaps(&doc["gaps"]);
     to.effects(&doc["window_effects"]);
     to.behavior(&doc["window_behavior"]);
-    let names = to.workspaces(&doc["workspaces"]);
+    let one = doc["general"]["multi_monitor_workspaces"].as_bool() == Some(false);
+    let names = to.workspaces(&doc["workspaces"], one);
     to.rules(&doc["window_rules"], &names, old);
     to.keys(&doc["keybindings"], &names, old);
     for mode in list(&doc["binding_modes"]) {
@@ -132,6 +136,10 @@ impl Import {
                 self.put("tiling", solid, Value::Int(percent.clamp(20, 100)));
             }
         }
+        // Only some versions have it.
+        if let Some(px) = pixels(&front["border"]["thickness"]) {
+            self.put("tiling", "border_width", Value::Int(px.clamp(1, 20)));
+        }
         // Pilune has one choice for all windows, so the window in use decides.
         if let Some(on) = front["hide_title_bar"]["enabled"].as_bool() {
             self.put("tiling", "hide_title_bars", Value::Bool(on));
@@ -161,8 +169,8 @@ impl Import {
         }
     }
 
-    /// Returns the names in order. Pilune counts its workspaces, so the first one becomes number 1.
-    fn workspaces(&mut self, all: &Yaml) -> Vec<String> {
+    /// With workspaces on one display only, there is nothing to tie them to. Returns the names in order. Pilune counts its workspaces, so the first one becomes number 1.
+    fn workspaces(&mut self, all: &Yaml, one_display: bool) -> Vec<String> {
         let (mut names, mut keep, mut displays, mut known) = (vec![], vec![], vec![], vec![]);
         for (i, w) in list(all).iter().enumerate() {
             let Some(name) = word(&w["name"]) else { continue };
@@ -178,7 +186,7 @@ impl Import {
             if w["keep_alive"].as_bool() == Some(true) {
                 keep.push(n.to_string());
             }
-            if let Some(display) = w["bind_to_monitor"].as_i64() {
+            if let Some(display) = w["bind_to_monitor"].as_i64().filter(|_| !one_display) {
                 displays.push(format!("{n}: {}", display + 1));
             }
             known.push(name);
@@ -388,7 +396,6 @@ general:
   startup_commands: ['shell-exec zebar']
   toggle_workspace_on_refocus: true
   cursor_jump: { enabled: true, trigger: 'monitor_focus' }
-  multi_monitor_workspaces: false
   something_new: { a: 1 }
 gaps:
   inner_gap: '5px'
@@ -409,14 +416,17 @@ workspaces:
   - { name: web, display_name: Web, keep_alive: true }
 ",
         );
-        assert!(c.dock.workspaces && c.dock.workspace_toggle && c.dock.workspace_primary_only && c.tiling.enabled);
+        assert!(c.dock.workspaces && c.dock.workspace_toggle && c.tiling.enabled);
         assert_eq!((c.tiling.gap, c.tiling.edge, c.tiling.edge_top), (5, 2, 1));
         assert_eq!((c.tiling.cursor_jump, c.tiling.full_screen), (CursorJump::Display, FullScreen::Cover));
         assert_eq!((c.tiling.border.as_str(), c.tiling.border_other.as_str()), ("#F54927", ""));
         assert_eq!((c.tiling.opacity, c.tiling.opacity_other), (90, 20), "never quite out of sight");
         assert_eq!((c.tiling.corners, c.tiling.center_floating), (WindowCorners::Small, false));
         assert_eq!((c.dock.workspace_names, c.dock.workspace_keep), (vec!["2: Web".to_string()], vec!["2".to_string()]));
-        assert_eq!(c.dock.workspace_displays, ["1: 1"]);
+        assert_eq!((c.dock.workspace_displays, c.tiling.border_width), (vec!["1: 1".to_string()], 4));
+        let one = "general: { multi_monitor_workspaces: false }\nworkspaces: [{ name: a, bind_to_monitor: 0 }]";
+        let (c, _) = after(one);
+        assert!(c.dock.workspace_primary_only && c.dock.workspace_displays.is_empty());
         assert_eq!(skipped, ["startup_commands: shell-exec zebar"]);
     }
 
@@ -456,6 +466,7 @@ window_rules:
     match:
       - window_process: { equals: 'EXCEL' }
         window_class: { not_regex: 'XLMAIN' }
+      - window_class: { equals: 'Windows.UI.Core.CoreWindow' }
       - window_process: { equals: 'Flow' }
       - window_process: { regex: 'a.*' }
   - commands: ['set-floating', 'move --workspace chat']
