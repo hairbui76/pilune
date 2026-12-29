@@ -687,7 +687,9 @@ impl State {
             }
         }
         // A rule opened it in another workspace. The user just opened it, so go there.
-        match self.desks.reveal(now, front).filter(|_| !known) {
+        // A known one may only still have the keyboard from the workspace just left.
+        let elsewhere = if known { None } else { self.desks.reveal(now, front) };
+        match elsewhere {
             Some(then) => self.switch(then),
             None => self.apply(Then::default()),
         }
@@ -1432,22 +1434,22 @@ mod tests {
         }
     }
 
-    /// Like the test below. The engine only gets to see these two windows.
+    /// Opens its own windows, which cannot be seen, and gives them the keyboard for a while. No other window is moved.
     #[test]
     #[ignore = "real desktop"]
     fn a_quick_switch_away_and_back_ends_where_the_person_went() {
         let dir = std::env::temp_dir().join(format!("pilune-quick-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let mut ours = Opened(vec![]);
-        ours.0.push(open("charmap.exe", "charmap.exe"));
-        ours.0.push(open("calc.exe", "CalculatorApp.exe"));
+        let before = foreground();
+        let (ours, thread, ui) = frames(2);
         let _hooks = Hooks::install();
         let mut s = State::new(journal_path(&dir), Options::default(), Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
-        s.only.clone_from(&ours.0);
-        s.active = Active::hold(ACTIVE);
+        s.only.clone_from(&ours);
+        s.fates = ours.iter().map(|&id| ((id, std::process::id()), Fate::default())).collect();
+        s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
         s.sync();
         let now = s.now();
-        let then = s.desks.send(now, ours.0[1], 1);
+        let then = s.desks.send(now, ours[1], 1);
         s.switch(then);
         pump(&mut s, 800);
         let mut wrong = vec![];
@@ -1456,12 +1458,17 @@ mod tests {
                 s.command(Cmd::Focus(home));
                 pump(&mut s, 1200);
                 s.command(Cmd::Focus(there));
+                // The window just left may still have the keyboard. That must not lead back to it.
+                s.sync();
+                if s.desks.front() != Some(ours[there]) {
+                    wrong.push((gap, there));
+                }
                 pump(&mut s, gap);
                 s.command(Cmd::Focus(home));
                 pump(&mut s, 1200);
-                let hidden = [cloak::is_hidden(ours.0[0]), cloak::is_hidden(ours.0[1])];
+                let hidden = [cloak::is_hidden(ours[0]), cloak::is_hidden(ours[1])];
                 let front = s.desks.front();
-                let ok = hidden == [home == 1, home == 0] && front == Some(ours.0[home]);
+                let ok = hidden == [home == 1, home == 0] && front == Some(ours[home]);
                 println!("gap {gap} home {home}: hidden {hidden:?} front {front:?} keyboard {:#x} ok {ok}", foreground());
                 if !ok {
                     wrong.push((gap, home));
@@ -1470,7 +1477,12 @@ mod tests {
         }
         s.active = None;
         s.show_all();
-        drop(ours);
+        // SAFETY: Ends the loop of the windows, then gives the keyboard back.
+        unsafe {
+            PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)).unwrap();
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(before));
+        }
+        ui.join().unwrap();
         fs::remove_dir_all(dir).unwrap();
         assert!(wrong.is_empty(), "{wrong:?}");
     }
