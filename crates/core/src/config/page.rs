@@ -32,9 +32,12 @@ pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
             check! { pill { notice_seconds, hide_banners, notice_icon, notice_pop, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
         }
         Tab::Apps => check! {
-            dock { magnify, middle_click_closes, labels, split_windows, previews, workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_toggle, workspace_names, workspace_keep, workspace_displays }
-            tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border, border_other, border_width, opacity, opacity_other, corners, hide_title_bars, cursor_jump, focus_follows_mouse, float_apps, ignore_apps, workspace_apps, keys }
+            dock { magnify, middle_click_closes, labels, split_windows, previews }
             tray { hidden } apps { hidden, icons } coding_time { enabled, apps } screen_time { enabled } dev_ports { extra }
+        },
+        Tab::Desks => check! {
+            dock { workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_toggle, workspace_names, workspace_keep, workspace_displays }
+            tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border, border_other, border_width, opacity, opacity_other, corners, hide_title_bars, cursor_jump, focus_follows_mouse, float_apps, ignore_apps, workspace_apps, keys }
         },
         Tab::Start => check! {
             start { terminal, hidden, pinned_only, project_folders, win_key, alt_tab, alt_tab_this_screen, alt_tab_this_workspace, alt_tab_delay, web_search, search_engines }

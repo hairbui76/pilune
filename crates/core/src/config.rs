@@ -2676,7 +2676,7 @@ mod tests {
         assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft = [\"workspaces\", \"apps\"]"), "|workspaces apps||", "beside the apps they stood by the pill");
         // Once the file knows the edges, what it says counts.
         assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft_edge = []\nleft = [\"workspaces\", \"machine\"]"), "|workspaces machine||");
-        // The switch in Settings > Apps only writes its own key.
+        // The switch in Settings > Workspaces only writes its own key.
         assert_eq!(bar("[dock]\nworkspaces = true\n[bar]\nleft_edge = []\nleft = [\"machine\", \"apps\"]"), "workspaces|machine||");
         assert_eq!(bar("[bar]\nleft_edge = [\"workspaces\", \"machine\"]\nleft = []"), "apps machine|||", "Start and the app icons are never lost");
         assert_eq!(bar("[bar]\nleft_edge = [\"workspaces\"]\nleft = [\"apps\"]"), "|apps||");

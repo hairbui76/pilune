@@ -245,6 +245,7 @@ fn tab_icon(t: Tab) -> &'static str {
         Tab::Alerts => "f-alert",
         Tab::Plugins => "k-puzzle-piece",
         Tab::Apps => "k-apps",
+        Tab::Desks => "k-table",
         Tab::Start => "i-windows11",
         Tab::Ai => "k-bot-sparkle",
         Tab::Clock => "k-calendar",
@@ -278,7 +279,7 @@ fn side(s: &Settings, win_h: f32) -> N {
     let sections = [
         ("", &[Tab::Hello][..]),
         (t!("Giao diện", "Appearance"), &[Tab::Bar, Tab::Pill, Tab::Look, Tab::Walls][..]),
-        (t!("Hằng ngày", "Everyday"), &[Tab::Apps, Tab::Music, Tab::Alerts, Tab::Clock, Tab::Start][..]),
+        (t!("Hằng ngày", "Everyday"), &[Tab::Apps, Tab::Desks, Tab::Music, Tab::Alerts, Tab::Clock, Tab::Start][..]),
         (t!("Hệ thống", "System"), &[Tab::Memory, Tab::Privacy, Tab::About][..]),
     ];
     let mut tabs = Vec::new();
@@ -647,6 +648,7 @@ fn body(cx: &Cx, s: &Settings) -> Vec<N> {
             None => plugins(cx),
         },
         Tab::Apps => apps(cx, s),
+        Tab::Desks => workspaces(cx, s),
         Tab::Start => start(cx, s),
         Tab::Ai => ai(cx, s),
         Tab::Clock => clock(cx, s),
@@ -876,20 +878,87 @@ fn workspaces(cx: &Cx, s: &Settings) -> Vec<N> {
     }
     let own = d.workspaces && d.workspace_source != WorkspaceSource::Glazewm;
     let mut all = vec![group("Workspace", rows)];
+    if own {
+        if cx.app.config.tiling.enabled {
+            all.push(borders(cx, s));
+        }
+        all.push(tiling(cx));
+        all.push(own_keys(cx, s));
+    }
     if d.workspaces {
         all.push(workspace_list(cx, s));
     }
     if own {
-        all.push(tiling(cx, s));
-        all.push(own_keys(cx, s));
         all.push(app_rules(cx, s));
     }
     all.push(glaze(s));
     all
 }
 
+/// The frames around windows.
+fn borders(cx: &Cx, s: &Settings) -> N {
+    let t = &cx.app.config.tiling;
+    let colors = [
+        (t!("Theo Windows", "Windows"), ""),
+        (t!("Đỏ", "Red"), "#f54927"),
+        (t!("Cam", "Orange"), "#f0a36b"),
+        (t!("Vàng", "Yellow"), "#f2cf63"),
+        (t!("Xanh lá", "Green"), "#8fd98a"),
+        (t!("Xanh ngọc", "Teal"), "#5fd3c4"),
+        (t!("Xanh dương", "Blue"), "#8ab4ff"),
+        (t!("Tím", "Purple"), "#b9a0f5"),
+        (t!("Hồng", "Pink"), "#f191b2"),
+    ];
+    let row_of = |name: &str, now: &str, key: &str, kind| {
+        let now = now.trim().to_lowercase();
+        let shown = match colors.iter().find(|c| c.1 == now) {
+            Some((name, "")) => (*name).to_owned(),
+            Some((name, hex)) => format!("{name}, {hex}"),
+            None => now.clone(),
+        };
+        let live = pilune_core::color::hex(&now).unwrap_or(WHITE.alpha(0.0));
+        color_row(cx, s, name, shown, live, Slot::Text("tiling".into(), key.into()), kind)
+    };
+    let now = t.border.trim().to_lowercase();
+    let dot = |(name, hex): (&str, &str)| {
+        let inside = match pilune_core::color::hex(hex) {
+            Some(c) => blank(Len::Px(22.0), 22.0).bg(c).radius(11.0),
+            // No color of its own.
+            None => row([icon("i-windows11", 13.0)]).size(22.0, 22.0).center().bg(CHIP).radius(11.0),
+        };
+        let ring = row([inside]).size(30.0, 30.0).center().radius(15.0);
+        let ring = if now == hex { ring.bg(WHITE.alpha(0.55)) } else { ring.hover(CHIP) };
+        ring.button(name, choose("tiling", "border", hex))
+    };
+    let mut rows = vec![
+        row_of(t!("Màu viền cửa sổ đang dùng", "Border of the window in use"), &t.border, "border", ThemeColorSlot::Border),
+        row(colors.map(dot)).gap(3.0).h(Len::Px(38.0)).pad(11.0, 0.0, 15.0, 6.0),
+    ];
+    if !now.is_empty() {
+        rows.push(width_slider(cx, s));
+    }
+    rows.push(row_of(t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, "border_other", ThemeColorSlot::BorderOther));
+    if !t.border_other.is_empty() {
+        let back = button(t!("Theo Windows", "Windows"), choose("tiling", "border_other", ""));
+        rows.push(setting(t!("Bỏ màu viền cửa sổ khác", "No color for other windows"), "", back));
+    }
+    group(t!("Viền cửa sổ", "Window borders"), rows)
+}
+
+fn width_slider(cx: &Cx, s: &Settings) -> N {
+    const MOST: f32 = 12.0;
+    let value = s.border_width.map_or(cx.app.config.tiling.border_width, u16::from).clamp(1, 20);
+    let part = ((f32::from(value) - 1.0) / (MOST - 1.0)).min(1.0);
+    let bar = track(part, cx.theme().accent)
+        .drag(0, 10., |_, f| act(Do::BorderWidth(1 + (f * (MOST - 1.0)).round() as u8)))
+        .on(Gesture::DragEnd, act(Do::FinishSize))
+        .key(Key::of("border-width"), Motion::Slide);
+    let num = row([text(format!("{value} px"), 12.5, 600).color(MUTED)]).w(Len::Px(46.)).justify(Align::End);
+    setting(t!("Độ dày viền", "Border width"), "", row([bar, num]).gap(6.).align(Align::Center))
+}
+
 /// How the windows of Pilune's own workspaces share the screen.
-fn tiling(cx: &Cx, s: &Settings) -> N {
+fn tiling(cx: &Cx) -> N {
     let t = &cx.app.config.tiling;
     let mut rows = vec![toggle(
         cx,
@@ -941,14 +1010,6 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
                 full(t!("Phủ kín", "Cover"), FullScreen::Cover, "cover"),
             ]),
         ));
-        let hint = t!("Trống thì theo Windows, ví dụ #ff8800", "Empty follows Windows, e.g. #ff8800");
-        rows.push(editable(cx, s, t!("Màu viền cửa sổ đang dùng", "Border of the window in use"), &t.border, hint, Slot::Text("tiling".into(), "border".into())));
-        if !t.border.is_empty() {
-            let wide = [("1 px", 1), ("2 px", 2), ("3 px", 3), ("4 px", 4), ("6 px", 6)]
-                .map(|(label, px)| (label, t.border_width == px, put("tiling", "border_width", Value::Int(px.into()))));
-            rows.push(setting(t!("Độ dày viền", "Border width"), "", segments(cx, t!("Độ dày viền", "Border width"), &wide)));
-        }
-        rows.push(editable(cx, s, t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, hint, Slot::Text("tiling".into(), "border_other".into())));
         let mut solid = |name: &str, now: u8, put: &dyn Fn(i64) -> Action| {
             let options = [("100%", 100), ("95%", 95), ("90%", 90), ("80%", 80), ("70%", 70)].map(|(label, n)| (label, now == n, put(n.into())));
             rows.push(setting(name, "", segments(cx, name, &options)));
@@ -2182,15 +2243,22 @@ fn material_group(cx: &Cx, s: &Settings) -> N {
 
 /// Dòng chỉnh một màu (nền trên / nền dưới): ô màu thật, mã hex, nút Sửa và nút lấy màu trên màn hình.
 fn bg_color_row(cx: &Cx, s: &Settings, name: &str, key: &str, raw_hex: &str, live: Color, slot_kind: ThemeColorSlot) -> N {
-    let slot = Slot::Text("appearance".into(), key.into());
-    if s.editing.as_ref() == Some(&slot) {
-        return typing(cx, s, t!("Ví dụ #1a202c (để trống là theo chủ đề)", "E.g. #1a202c (blank for theme color)"), false);
-    }
     let shown = if raw_hex.trim().is_empty() {
         tf!("{} (theo chủ đề)", "{} (theme)", look::hex_string(live))
     } else {
         raw_hex.trim().to_lowercase()
     };
+    color_row(cx, s, name, shown, live, Slot::Text("appearance".into(), key.into()), slot_kind)
+}
+
+fn color_row(cx: &Cx, s: &Settings, name: &str, shown: String, live: Color, slot: Slot, kind: ThemeColorSlot) -> N {
+    if s.editing.as_ref() == Some(&slot) {
+        let hint = match kind {
+            ThemeColorSlot::Border | ThemeColorSlot::BorderOther => t!("Ví dụ #ff8800 (để trống là theo Windows)", "E.g. #ff8800 (blank for Windows)"),
+            _ => t!("Ví dụ #1a202c (để trống là theo chủ đề)", "E.g. #1a202c (blank for theme color)"),
+        };
+        return typing(cx, s, hint, false);
+    }
     let swatch = stack([
         blank(Len::Px(26.0), 26.0).bg(live).radius(7.0),
         shape(Shape::Edge { width: 1.0, value: 1.0, color: WHITE.alpha(0.24) }, Len::Px(26.0), Len::Px(26.0)).radius(7.0),
@@ -2202,7 +2270,7 @@ fn bg_color_row(cx: &Cx, s: &Settings, name: &str, key: &str, raw_hex: &str, liv
         .bg(CHIP)
         .hover(CHIP_HOVER)
         .radius(9.0)
-        .button(tf!("Lấy {name} trên màn hình", "Pick {name} on screen"), act(Do::PickThemeColor(slot_kind)))
+        .button(tf!("Lấy {name} trên màn hình", "Pick {name} on screen"), act(Do::PickThemeColor(kind)))
         .tip(t!("Lấy màu trên màn hình", "Pick screen color"));
     let right = row([swatch, button(t!("Sửa", "Edit"), act(Do::Edit(Some(slot)))), drop]).gap(8.0);
     setting(name, &shown, right)
@@ -3789,8 +3857,9 @@ fn apps(cx: &Cx, s: &Settings) -> Vec<N> {
             toggle(cx, t!("Xem trước cửa sổ", "Window previews"), t!("Dừng chuột trên app đang mở", "Hover over a running app"), c.dock.previews, "dock", "previews"),
         ],
     )];
-    out.extend(workspaces(cx, s));
     out.insert(0, note(t!("Để ghim hoặc bỏ ghim, bấm phải vào biểu tượng ứng dụng trên thanh.", "Right-click an app on the bar to pin or unpin it.")).pad(4., 0., 4., 14.));
+    out.push(link(Tab::Desks));
+    out.push(blank(Len::Px(1.), 8.));
     out.push(link(Tab::Ai));
     out.push(blank(Len::Px(1.), 16.));
     out.push(focus_rules(cx, s));

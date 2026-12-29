@@ -25,6 +25,7 @@ pub enum Tab {
     Alerts,
     Plugins,
     Apps,
+    Desks,
     Start,
     Ai,
     Clock,
@@ -35,7 +36,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 16] = [
         Tab::Bar,
         Tab::Pill,
         Tab::Look,
@@ -44,6 +45,7 @@ impl Tab {
         Tab::Alerts,
         Tab::Plugins,
         Tab::Apps,
+        Tab::Desks,
         Tab::Start,
         Tab::Ai,
         Tab::Clock,
@@ -53,7 +55,7 @@ impl Tab {
         Tab::About,
     ];
 
-    pub const ALL_WITH_HELLO: [Tab; 16] = [
+    pub const ALL_WITH_HELLO: [Tab; 17] = [
         Tab::Hello,
         Tab::Bar,
         Tab::Pill,
@@ -63,6 +65,7 @@ impl Tab {
         Tab::Alerts,
         Tab::Plugins,
         Tab::Apps,
+        Tab::Desks,
         Tab::Start,
         Tab::Ai,
         Tab::Clock,
@@ -84,6 +87,7 @@ impl Tab {
             Tab::Alerts => crate::t!("Tin hiện trên pill, app bị chặn và tải xuống", "Alerts on the pill, muted apps and downloads"),
             Tab::Plugins => crate::t!("Nối thêm dịch vụ khác vào thanh và pill", "Connect other services to the bar and pill"),
             Tab::Apps => crate::t!("Biểu tượng ứng dụng trên thanh và giờ tập trung", "App icons on the bar and focus time"),
+            Tab::Desks => crate::t!("Xếp cửa sổ, viền, phím và quy tắc", "Tiling, borders, keys and rules"),
             Tab::Start => crate::t!("Phím Win, Alt+Tab, terminal và chụp màn hình", "Win key, Alt+Tab, terminal and screenshots"),
             Tab::Ai => crate::t!("Trợ lý AI, GitHub và lệnh nhanh", "AI assistants, GitHub and quick commands"),
             Tab::Clock => crate::t!("Đồng hồ, lịch, nhắc hẹn và nơi xem thời tiết", "Clock, calendar, reminders and weather location"),
@@ -105,6 +109,7 @@ impl Tab {
             Tab::Alerts => crate::t!("Thông báo", "Notifications"),
             Tab::Plugins => crate::t!("Plugin", "Plugins"),
             Tab::Apps => crate::t!("Ứng dụng", "Apps"),
+            Tab::Desks => crate::t!("Workspace", "Workspaces"),
             Tab::Start => crate::t!("Phím tắt và Start", "Shortcuts and Start"),
             Tab::Ai => crate::t!("AI và GitHub", "AI and GitHub"),
             Tab::Clock => crate::t!("Lịch và thời tiết", "Date and weather"),
@@ -151,6 +156,8 @@ pub struct Settings {
     pub bar_size: Option<(bool, u8)>,
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
+    /// While its slider moves.
+    pub border_width: Option<u8>,
     pub bar_side: Option<u8>,
     /// Size of the open window before scaling. `None` is the default size.
     pub window: Option<(f32, f32)>,
@@ -242,6 +249,9 @@ pub enum ThemeColorSlot {
     Accent,
     Top,
     Deep,
+    /// The frame around the window in use, and around the others.
+    Border,
+    BorderOther,
 }
 
 /// Bản chụp chủ đề trước khi đổi để "Hoàn tác" trong 10 giây.
@@ -421,6 +431,7 @@ pub enum Do {
     BarSize(bool, u8),
     BarStyle(bool, u8),
     BarRadius(u8),
+    BorderWidth(u8),
     BarSide(u8),
     ToggleSpacing,
     FinishSize,
@@ -1021,7 +1032,16 @@ impl App {
                     s.bar_radius = Some(value);
                 }
             }
+            Do::BorderWidth(value) => {
+                if let Some(s) = &mut self.settings {
+                    s.border_width = Some(value);
+                }
+            }
             Do::FinishSize => {
+                if let Some(value) = self.settings.as_mut().and_then(|s| s.border_width.take()) {
+                    self.config.tiling.border_width = value.into();
+                    put(fx, "tiling", "border_width", Value::Int(value.into()));
+                }
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_side.take()) {
                     put(fx, "bar", "side_gap", Value::Int(value.into()));
                 }
@@ -1208,6 +1228,8 @@ impl App {
                         self.config.appearance.background_bottom = hex.clone();
                         put(fx, "appearance", "background_bottom", Value::Text(hex));
                     }
+                    ThemeColorSlot::Border => put(fx, "tiling", "border", Value::Text(hex)),
+                    ThemeColorSlot::BorderOther => put(fx, "tiling", "border_other", Value::Text(hex)),
                 }
                 self.tint();
             }

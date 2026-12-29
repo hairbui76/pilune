@@ -329,7 +329,7 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+Shift+O | Number the workspaces in use from 1, without gaps |
 | Alt+Shift+A, F, D, S | Take the workspace to the display on the left, right, above or below |
 | Alt+Shift+Q, P, W, N | Close the window, pause tiling, put every window back in place, take in a window that was left alone |
-| Your own | Settings > Apps > Your own keys, for example `alt+g: toggle-floating` or `alt+e: shell-exec notepad`. Commands are written as in GlazeWM, and `none` leaves a key to the app |
+| Your own | Settings > Workspaces > Your own keys, for example `alt+g: toggle-floating` or `alt+e: shell-exec notepad`. Commands are written as in GlazeWM, and `none` leaves a key to the app |
 | Alt+C | Ask AI |
 | Ctrl+Shift+Esc | Task manager |
 | Print Screen | Screenshot |

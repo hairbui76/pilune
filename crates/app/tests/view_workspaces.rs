@@ -452,7 +452,7 @@ fn the_bell_counts_and_its_card_marks_all_read() {
 fn settings_offer_a_source_and_keys_only_when_they_matter() {
     let ink = Ink::new().unwrap();
     let mut app = app(&ink);
-    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Apps))));
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Desks))));
     let keys = |app: &App| {
         let text = format!("{:?}", found(&view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap())));
         (text.contains("workspace_source"), text.contains("workspace_keys"))
@@ -540,4 +540,29 @@ fn picture() {
     let n = col(lines).gap(16.0).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x35506e));
     let l = layout(&ink, &n, 1100.0, 600.0);
     save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(&dir).join("workspaces.png")).unwrap();
+}
+
+#[test]
+fn the_frame_has_colors_to_pick_and_a_width() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Desks))));
+    let page = |app: &App| view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+    let red = Action::Settings(Do::Put("tiling".into(), "border".into(), Value::Text("#f54927".into())));
+    assert!(!found(&page(&app)).contains(&red), "Pilune draws frames only when it tiles");
+    app.config.tiling.enabled = true;
+    let actions = found(&page(&app));
+    assert!(actions.contains(&red) && !actions.contains(&Action::Settings(Do::FinishSize)), "no width without a color");
+    app.config.tiling.border = "#f54927".into();
+    app.config.tiling.border_other = "#a1a1a1".into();
+    assert!(found(&page(&app)).contains(&Action::Settings(Do::FinishSize)));
+    assert!(app.on(2, Msg::Do(0, Action::Settings(Do::BorderWidth(7)))).iter().all(|e| !matches!(e, Effect::EditConfig(_))));
+    let saved = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
+    assert!(saved.contains(&Effect::EditConfig(Edit::Put("tiling".into(), "border_width".into(), Value::Int(7)))));
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    for (name, w) in [("workspaces.png", 900.0), ("workspaces-narrow.png", 720.0)] {
+        let n = page(&app);
+        let l = layout(&ink, &n, w, 640.0);
+        save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join(name)).unwrap();
+    }
 }
