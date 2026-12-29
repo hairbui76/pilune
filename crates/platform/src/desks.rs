@@ -640,7 +640,7 @@ impl State {
         // SAFETY: Only reads.
         let own = unsafe { GetCurrentProcessId() };
         let mut seen: Vec<Seen> = vec![];
-        self.faces.clear();
+        let before = std::mem::take(&mut self.faces);
         for h in apps::enumerate_app_windows(&[]) {
             let id = root(h.0 as WindowId);
             let Some(pid) = owner(id).filter(|&p| p != own || cfg!(test)) else { continue };
@@ -671,9 +671,17 @@ impl State {
         let now = self.now();
         // SAFETY: Only reads.
         let alive = |id, pid| unsafe { IsWindow(Some(hwnd(id))) }.as_bool() && owner(id) == Some(pid);
+        // Many apps only hide their window when it is closed, and go on in the tray.
+        // SAFETY: Only reads.
+        let visible = |id| unsafe { IsWindowVisible(before.get(&id).copied().unwrap_or(hwnd(id))) }.as_bool();
         self.ignored.retain(|&(id, pid), _| alive(id, pid));
         let ignored = &self.ignored;
-        self.desks.sync(now, &seen, |id, pid| alive(id, pid) && ignored.get(&(id, pid)) != Some(&true));
+        self.desks.sync(now, &seen, |id, pid| alive(id, pid) && visible(id) && ignored.get(&(id, pid)) != Some(&true));
+        for (id, face) in before {
+            if self.desks.holds(id) {
+                self.faces.entry(id).or_insert(face);
+            }
+        }
         self.apply(Then::default());
     }
 
@@ -1074,7 +1082,7 @@ impl State {
                     }
                 }
                 EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE | EVENT_SYSTEM_MINIMIZESTART => {
-                    if self.desks.holds(id) {
+                    if self.desks.holds(id) || self.faces.values().any(|&f| f == hwnd(id)) {
                         self.closed = Some(Instant::now());
                         self.later();
                     }
@@ -1130,7 +1138,7 @@ impl State {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, FindWindowExW, PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
+        CreateWindowExW, FindWindowExW, PM_REMOVE, PeekMessageW, PostQuitMessage, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
         PostMessageW,
     };
 
@@ -1353,6 +1361,14 @@ mod tests {
             if s.desks.places().len() != places {
                 wrong_count(&s, what);
             }
+        }
+        // An app that goes to the tray hides its window and keeps it.
+        for (show, what, places) in [(SW_HIDE, "closed to the tray", 2), (SW_SHOWNOACTIVATE, "back from the tray", 3)] {
+            arrange::show(hwnd(all[0]), show);
+            pump(&mut s, 300);
+            check(&mut s, what);
+            let listed = s.list().iter().map(|w| w.windows.len()).sum::<usize>();
+            assert_eq!((s.desks.places().len(), listed), (places, places), "{what}");
         }
         fn wrong_count(s: &State, what: &str) {
             panic!("{what}: {:?}", s.desks.places());
