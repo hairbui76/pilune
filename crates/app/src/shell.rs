@@ -4035,7 +4035,7 @@ fn cloaked(window: HWND) -> bool {
 #[test]
 fn the_pill_comes_back_over_an_ordinary_window() {
     use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
-    use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, WS_VISIBLE};
+    use windows::Win32::UI::WindowsAndMessaging::{BeginDeferWindowPos, DeferWindowPos, DestroyWindow, EndDeferWindowPos, WS_VISIBLE};
     // SAFETY: Only this thread uses the desktop, and it is never shown.
     unsafe {
         let desk = CreateDesktopW(w!("PiluneTestOrder"), None, None, Default::default(), 0x1ff, None).unwrap();
@@ -4052,14 +4052,23 @@ fn the_pill_comes_back_over_an_ordinary_window() {
     assert!(!buried(pill.hwnd()), "an ordinary window belongs below");
     let top = make(WS_EX_TOPMOST, None);
     assert!(!buried(pill.hwnd()), "another one that stays on top may be above");
-    // An owned window is always above its owner.
-    let owned = make(Default::default(), Some(top));
+    let owner = make(WS_EX_TOPMOST, None);
+    let owned = make(WS_EX_TOPMOST, Some(owner));
+    // This makes Windows itself mix them up: `owner` becomes ordinary and stays where it is.
+    // SAFETY: Windows of this thread.
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let batch = BeginDeferWindowPos(2).unwrap();
+        let batch = DeferWindowPos(batch, plain, Some(top), 0, 0, 0, 0, flags).unwrap();
+        let batch = DeferWindowPos(batch, owner, Some(plain), 0, 0, 0, 0, flags).unwrap();
+        EndDeferWindowPos(batch).unwrap();
+    }
     assert!(buried(pill.hwnd()));
     raise(&pill);
     assert!(!buried(pill.hwnd()));
     // SAFETY: Windows of this thread.
     unsafe {
-        for h in [owned, top, plain] {
+        for h in [owned, owner, top, plain] {
             DestroyWindow(h).unwrap();
         }
     }
