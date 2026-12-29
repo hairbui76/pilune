@@ -8,6 +8,8 @@
 - With workspaces on the primary display only, a window that you move to another display or open there fills it once, like a single tile. After that it is yours to move.
 - The border of the window in use also goes around dialogs and around Pilune's own Settings window.
 - A window that you drag between displays no longer flickers. It takes its new place when you let go of it.
+- Windows that do not get as small as their tiles are stacked on top of each other instead of covering each other or leaving the screen.
+- A window that opens from a link or another app comes to the front at once instead of flashing behind the others.
 - An icon after the workspaces shows whether the next window opens beside this one or below it. A click changes it, like Alt+V.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Workspaces > Single workspaces.
 - Pick a widget in Settings > Bar > Widgets to see its own settings right there.

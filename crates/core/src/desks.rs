@@ -41,6 +41,8 @@ pub struct Seen {
     pub float: bool,
     /// The user wants it to open in this workspace.
     pub desk: Option<usize>,
+    /// The smallest width and height it takes, 0 when unknown.
+    pub least: (i32, i32),
 }
 
 /// Which windows a rule of the user is about.
@@ -295,6 +297,9 @@ struct Held {
     /// The mouse holds it.
     #[serde(skip)]
     lifted: bool,
+    /// See [`Seen::least`].
+    #[serde(skip)]
+    least: (i32, i32),
 }
 
 impl Held {
@@ -345,6 +350,12 @@ pub struct Desks {
     /// See [`Desks::hand`].
     #[serde(skip)]
     hand: Option<WindowId>,
+    /// See [`Desks::opened`].
+    #[serde(skip)]
+    opened: Option<WindowId>,
+    /// Workspaces whose tiles have to be checked against the size their windows need.
+    #[serde(skip)]
+    crowded: [bool; COUNT],
 }
 
 /// What a switch asks of the real windows, besides hiding and showing them.
@@ -474,7 +485,7 @@ impl Desks {
                 outside.insert((s.id, s.pid));
                 continue;
             };
-            outside.remove(&(s.id, s.pid));
+            let came = outside.remove(&(s.id, s.pid));
             let Some(i) = self.windows.iter().position(|w| w.id == s.id) else {
                 self.clock += 1;
                 let (used, minimized, display) = (self.clock, s.minimized, s.display);
@@ -483,13 +494,20 @@ impl Desks {
                 if self.shown_on(desk).is_none() && !self.windows.iter().any(|w| w.desk == desk) {
                     self.homes[desk] = Some(self.displays[self.opens_on(desk, s.display)].key.clone());
                 }
-                self.windows.push(Held { id: s.id, pid: s.pid, desk, used, minimized, display, ..Held::default() });
+                self.windows.push(Held { id: s.id, pid: s.pid, desk, used, minimized, display, least: s.least, ..Held::default() });
                 self.look(now, self.windows.len() - 1, s);
+                if !first && !came && !s.minimized && now >= self.settled {
+                    self.opened = Some(s.id);
+                }
                 continue;
             };
             let home = self.shown_on(self.windows[i].desk);
             let w = &mut self.windows[i];
             (w.minimized, w.display) = (s.minimized, s.display);
+            if w.least != s.least {
+                w.least = s.least;
+                self.crowded[w.desk] = true;
+            }
             if home == Some(s.display) || w.moving.is_some_and(|until| now >= until) {
                 w.moving = None;
             }
@@ -501,6 +519,16 @@ impl Desks {
         }
         self.outside = Some(outside);
         self.retile();
+    }
+
+    /// The window that opened last since the last call, to go to. As in GlazeWM it gets the keyboard, because Windows leaves it
+    /// behind the others when the app that opened it was not in use. Not while another one covers the display.
+    pub fn opened(&mut self, now: Ms, front: WindowId) -> Option<Then> {
+        let id = self.opened.take().filter(|&id| id != front && self.holds(id))?;
+        if self.windows.iter().any(|w| w.id == front && w.mode == Mode::Full { zoomed: false }) {
+            return None;
+        }
+        Some(self.reveal(now, id).unwrap_or(Then { front: Some(id), desktop: false }))
     }
 
     /// The mouse holds this window. Until it lets go, the window counts as still where it was, on whatever display it is over.
@@ -609,7 +637,29 @@ impl Desks {
         for i in new {
             let slot = windows[i].slot.take();
             trees[windows[i].desk].insert(windows[i].id, slot, &used_in(windows));
+            self.crowded[windows[i].desk] = true;
         }
+        for desk in 0..COUNT {
+            if std::mem::take(&mut self.crowded[desk])
+                && let Some((room, gap)) = self.room(self.home(desk), self.trees[desk].windows().len())
+            {
+                let windows = &self.windows;
+                self.trees[desk].make_room(room, gap, &|id| least_of(windows, id));
+            }
+        }
+    }
+
+    /// The place of each tile in a workspace. A window that does not get this small covers others, but stays on the display.
+    fn tile_rects(&self, desk: usize) -> Vec<(WindowId, Rect)> {
+        let tree = &self.trees[desk];
+        let Some((room, gap)) = self.room(self.home(desk), tree.windows().len()) else { return vec![] };
+        let mut all = tree.rects(room, gap);
+        for (id, r) in &mut all {
+            let least = least_of(&self.windows, *id);
+            (r.w, r.h) = (r.w.max(least.0.min(room.w)), r.h.max(least.1.min(room.h)));
+            (r.x, r.y) = (r.x.min(room.x + room.w - r.w), r.y.min(room.y + room.h - r.h));
+        }
+        all
     }
 
     /// The room for tiles on this display, and the gap between them.
@@ -620,11 +670,8 @@ impl Desks {
     /// Where windows have to be. A window that is missing here may stay where it is.
     pub fn places(&self) -> Vec<(WindowId, Place)> {
         let mut all = vec![];
-        for (n, tree) in self.trees.iter().enumerate() {
-            let tiles = tree.windows().len();
-            if let Some((room, gap)) = self.room(self.home(n), tiles).filter(|_| tiles > 0) {
-                all.extend(tree.rects(room, gap).into_iter().map(|(id, r)| (id, Place::At(r))));
-            }
+        for n in 0..COUNT {
+            all.extend(self.tile_rects(n).into_iter().map(|(id, r)| (id, Place::At(r))));
         }
         for w in self.windows.iter().filter(|w| w.known && w.asked.is_some() && !w.minimized && !w.away && !w.lifted) {
             let place = match w.mode {
@@ -922,6 +969,7 @@ impl Desks {
         w.moving = (w.display != display).then_some(now + MOVING);
         if let Some((room, gap)) = self.room(display, self.trees[desk].windows().len()) {
             self.trees[desk].drop_at(id, (x, y), room, gap);
+            self.crowded[desk] = true;
         }
         self.used(id);
         self.retile();
@@ -932,8 +980,8 @@ impl Desks {
         let Some(w) = self.windows.iter().find(|w| w.id == id && w.tiled()) else { return };
         let desk = w.desk;
         let Some((room, gap)) = self.room(self.home(desk), self.trees[desk].windows().len()) else { return };
+        let Some((_, was)) = self.tile_rects(desk).into_iter().find(|w| w.0 == id) else { return };
         let tree = &mut self.trees[desk];
-        let Some((_, was)) = tree.rects(room, gap).into_iter().find(|w| w.0 == id) else { return };
         // Taken along by one pixel is not pulled.
         if (to.w - was.w).abs() > 2 {
             tree.set_length(id, Axis::Row, to.w, room, gap);
@@ -1124,6 +1172,10 @@ fn within(rules: Rules, area: Area, tiles: usize) -> (Rect, i32) {
     let r = area.work;
     let room = Rect { x: r.x + edge, y: r.y + top, w: (r.w - 2 * edge).max(1), h: (r.h - top - edge).max(1) };
     (room, px(rules.gap))
+}
+
+fn least_of(windows: &[Held], id: WindowId) -> (i32, i32) {
+    windows.iter().find(|w| w.id == id).map_or((0, 0), |w| w.least)
 }
 
 fn used_in(windows: &[Held]) -> impl Fn(WindowId) -> u64 + '_ {
@@ -1509,6 +1561,48 @@ mod tests {
         d.hand(Some(3));
         d.sync(6, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
         assert!(!d.holds(3));
+    }
+
+    #[test]
+    fn a_window_that_opens_behind_gets_the_keyboard_once() {
+        let mut d = tiles(&["a"], Rules::default());
+        let to = |id| Some(Then { front: Some(id), desktop: false });
+        d.sync(0, &[at(1, 0), at(2, usize::MAX)], |_, _| true);
+        assert_eq!(d.opened(0, 0), None, "it was there at the start");
+        d.sync(1, &[at(1, 0), at(2, 0), Seen { minimized: true, ..at(3, 0) }], |_, _| true);
+        assert_eq!(d.opened(1, 1), None, "one only came over, the other is minimized");
+        d.sync(2, &[at(1, 0), at(4, 0)], |_, _| true);
+        assert_eq!((d.opened(2, 1), d.opened(2, 1)), (to(4), None));
+        d.sync(3, &[at(1, 0), at(5, 0)], |_, _| true);
+        assert_eq!(d.opened(3, 5), None, "Windows did it already");
+        // A rule sends it to a workspace that is not on screen.
+        d.sync(4, &[at(1, 0), Seen { desk: Some(3), ..at(6, 0) }], |_, _| true);
+        assert_eq!((d.opened(4, 1), d.list()[3].shown), (to(6), true));
+        // A film or a game stays in front.
+        d.sync(5, &[Seen { rect: LEFT, ..at(6, 0) }], |_, _| true);
+        d.sync(6, &[Seen { rect: LEFT, ..at(6, 0) }, at(7, 0)], |_, _| true);
+        assert_eq!(d.opened(6, 6), None);
+    }
+
+    #[test]
+    fn windows_that_stay_large_are_stacked_and_never_leave_the_display() {
+        let mut d = tiles(&["a"], Rules::default());
+        let big = |id| Seen { least: (430, 300), ..at(id, 0) };
+        let wide = |d: &Desks| d.places().iter().all(|(_, p)| matches!(p, Place::At(r) if r.w >= 430 && r.h >= 300 && r.x + r.w <= 1000 && r.y + r.h <= 800));
+        d.sync(0, &[big(1), big(2)], |_, _| true);
+        d.sync(1, &[big(1), big(2), big(3), big(4)], |_, _| true);
+        assert!(wide(&d), "{:?}", d.places());
+        let spots: HashSet<_> = d.places().iter().map(|(_, p)| match p { Place::At(r) => (r.x, r.y), Place::Zoomed => (0, 0) }).collect();
+        assert_eq!(spots.len(), 4, "none covers another");
+        // An app only tells later, and what the user does afterwards stays.
+        let mut d = tiles(&["a"], Rules::default());
+        d.sync(0, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
+        d.sync(1, &[big(1), big(2), big(3)], |_, _| true);
+        assert!(wide(&d), "{:?}", d.places());
+        // No room for them in any way.
+        let huge = |id| Seen { least: (900, 700), ..at(id, 0) };
+        d.sync(2, &[huge(1), huge(2), huge(3)], |_, _| true);
+        assert!(d.places().iter().all(|(_, p)| matches!(p, Place::At(r) if r.x >= 0 && r.x + r.w <= 1000 && r.y >= 0 && r.y + r.h <= 800)));
     }
 
     const LEFT: Rect = Rect { x: 0, y: 0, w: 1000, h: 800 };

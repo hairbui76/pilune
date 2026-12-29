@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use pilune_core::data::{MonitorId, Rect, WindowId};
 use pilune_core::layout::{self, Grid, Spot, cell_of, place, rect_of};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow, IsZoomed, SHOW_WINDOW_CMD, SW_MAXIMIZE,
-    SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos, ShowWindowAsync,
-    WINDOWPLACEMENT, WPF_ASYNCWINDOWPLACEMENT, WS_CAPTION, WS_THICKFRAME,
+    GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow, IsZoomed, MINMAXINFO, SHOW_WINDOW_CMD, SW_MAXIMIZE,
+    SW_SHOWNOACTIVATE, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos, ShowWindowAsync,
+    SendMessageTimeoutW, WINDOWPLACEMENT, WM_GETMINMAXINFO, WPF_ASYNCWINDOWPLACEMENT, WS_CAPTION, WS_THICKFRAME,
 };
 
 /// Màn hình theo đúng thứ tự của `Event::Monitors`: khung và tỉ lệ.
@@ -217,6 +217,22 @@ pub(crate) fn set(h: HWND, r: RECT) -> bool {
     let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER;
     // SAFETY: Chỉ gửi yêu cầu, handle cũ hoặc khác quyền thì Windows từ chối.
     unsafe { SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags).is_ok() }
+}
+
+/// The smallest size the app gives this window, without the edges one cannot see. 0 when it does not care, `None` when it does
+/// not answer in time.
+pub(crate) fn least(h: HWND, wait_ms: u32) -> Option<(i32, i32)> {
+    let info = Box::into_raw(Box::new(MINMAXINFO::default()));
+    // SAFETY: The record lives on when the answer is late. Otherwise nobody else has it any more.
+    let least = unsafe {
+        let done = SendMessageTimeoutW(h, WM_GETMINMAXINFO, WPARAM(0), LPARAM(info as isize), SMTO_ABORTIFHUNG, wait_ms, None);
+        if done.0 == 0 {
+            return None;
+        }
+        Box::from_raw(info).ptMinTrackSize
+    };
+    let (full, seen) = (from_win(frame(h)?), from_win(bounds(h)?));
+    Some(((least.x - (full.w - seen.w)).max(0), (least.y - (full.h - seen.h)).max(0)))
 }
 
 pub(crate) fn fit(h: HWND, to: Rect) -> Option<RECT> {

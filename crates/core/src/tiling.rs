@@ -127,6 +127,9 @@ pub enum Moved {
     No,
 }
 
+/// The smallest width and height a window takes, 0 when unknown.
+type Least<'a> = &'a dyn Fn(WindowId) -> (i32, i32);
+
 /// Larger is more recent.
 type Used<'a> = &'a dyn Fn(WindowId) -> u64;
 
@@ -306,6 +309,71 @@ impl Split {
             .collect()
     }
 
+    /// The smallest width and height its tiles need together.
+    fn least(&self, gap: i32, least: Least) -> (i32, i32) {
+        let gaps = gap * (self.tiles.len() as i32 - 1).max(0);
+        let all = self.tiles.iter().map(|t| t.least(gap, least));
+        match self.axis {
+            Axis::Row => all.fold((gaps, 0), |(w, h), t| (w + t.0, h.max(t.1))),
+            Axis::Column => all.fold((0, gaps), |(w, h), t| (w.max(t.0), h + t.1)),
+        }
+    }
+
+    /// Stack tiles until the rest fits next to each other, then give each the length it needs.
+    fn make_room(&mut self, area: Rect, gap: i32, least: Least, next: &mut u32) {
+        let row = self.axis == Axis::Row;
+        // Along the split and across it.
+        let turned = |(w, h): (i32, i32)| if row { (w, h) } else { (h, w) };
+        let (long, wide) = turned((area.w, area.h));
+        while turned(self.least(gap, least)).0 > long {
+            let all: Vec<_> = self.tiles.iter().map(|t| (turned(t.least(gap, least)), t.count())).collect();
+            let pairs = (1..all.len()).flat_map(|j| (0..j).map(move |i| (i, j)));
+            // The fewest windows on top of each other, and from the end, where new ones come in.
+            let best = pairs
+                .filter(|&(i, j)| all[i].0.0.min(all[j].0.0) > 0 && all[i].0.1 + gap + all[j].0.1 <= wide)
+                .min_by_key(|&(i, j)| (all[i].1 + all[j].1, std::cmp::Reverse((j, i))));
+            let Some((i, j)) = best else { break };
+            self.stack(i, j, *next);
+            *next += 1;
+        }
+        let room = self.room(area, gap) as f32;
+        // One more pixel, because places are rounded.
+        let needs: Vec<f32> = self.tiles.iter().map(|t| (turned(t.least(gap, least)).0 + 1) as f32 / room).collect();
+        let sum = |part: &dyn Fn(f32, f32) -> f32| self.tiles.iter().zip(&needs).map(|(t, &need)| part(t.size, need).max(0.0)).sum::<f32>();
+        let (short, spare) = (sum(&|size, need| need - size), sum(&|size, need| size - need));
+        if short > 0.0 && spare >= short {
+            for (t, need) in self.tiles.iter_mut().zip(needs) {
+                t.size = if t.size < need { need } else { t.size - (t.size - need) * short / spare };
+            }
+        }
+        for (t, r) in self.places(area, gap).into_iter().enumerate() {
+            if let What::Split(s) = &mut self.tiles[t].what {
+                s.make_room(r, gap, least, next);
+            }
+        }
+    }
+
+    /// Put tile `j` behind the end of tile `i`, across this split. All get the same share.
+    fn stack(&mut self, i: usize, j: usize, key: u32) {
+        let from = self.tiles.remove(j);
+        if matches!(self.tiles[i].what, What::Window(_)) {
+            self.wrap(i..i + 1, key, self.axis.other());
+        }
+        if let What::Split(s) = &mut self.tiles[i].what {
+            match from.what {
+                What::Split(other) if other.axis == s.axis => s.tiles.extend(other.tiles),
+                what => s.tiles.push(Tile { size: 0.0, what }),
+            }
+            s.level();
+        }
+        self.level();
+    }
+
+    fn level(&mut self) {
+        let size = 1.0 / self.tiles.len() as f32;
+        self.tiles.iter_mut().for_each(|t| t.size = size);
+    }
+
     fn rects(&self, area: Rect, gap: i32, all: &mut Vec<(WindowId, Rect)>) {
         for (t, r) in self.tiles.iter().zip(self.places(area, gap)) {
             match &t.what {
@@ -330,6 +398,20 @@ impl Split {
 }
 
 impl Tile {
+    fn least(&self, gap: i32, least: Least) -> (i32, i32) {
+        match &self.what {
+            What::Window(id) => least(*id),
+            What::Split(s) => s.least(gap, least),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match &self.what {
+            What::Window(_) => 1,
+            What::Split(s) => s.tiles.iter().map(Tile::count).sum(),
+        }
+    }
+
     fn used(&self, used: Used) -> u64 {
         match &self.what {
             What::Window(id) => used(*id),
@@ -417,6 +499,12 @@ impl Tiling {
         let mut all = vec![];
         self.root.rects(area, gap, &mut all);
         all
+    }
+
+    /// Change the layout where windows do not get as small as their tiles, so they do not cover each other. What fits stays.
+    pub fn make_room(&mut self, area: Rect, gap: i32, least: Least) {
+        self.root.make_room(area, gap, least, &mut self.next);
+        self.root.tidy();
     }
 
     /// The window to go to from this one.
@@ -938,7 +1026,7 @@ mod tests {
             let used = move |w: WindowId| (w as u64 + recent) % 9;
             let had = t.windows().len();
             let mut change = 0i32;
-            match roll(7) {
+            match roll(8) {
                 0 | 1 if !t.holds(id) => {
                     t.insert(id, slots[id as usize - 1].1, &used);
                     change = 1;
@@ -959,6 +1047,10 @@ mod tests {
                 6 if !t.holds(id) => {
                     t.drop_at(id, (roll(1000) as i32, roll(800) as i32), AREA, 4);
                     change = 1;
+                }
+                7 => {
+                    let size = (roll(600) as i32, roll(500) as i32);
+                    t.make_room(AREA, 4, &|w| if w % 2 == 0 { size } else { (0, 0) });
                 }
                 _ => {}
             }

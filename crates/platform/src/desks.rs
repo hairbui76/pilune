@@ -64,6 +64,8 @@ const STRIKES: u8 = 3;
 const SETTLED: Duration = Duration::from_millis(150);
 /// A window that will not take its place is asked this often, then left as it is for a while.
 const TRIES: u8 = 4;
+/// How long an app may take to tell its smallest size.
+const LEAST_MS: u32 = 40;
 const REST: Duration = Duration::from_secs(10);
 /// The mouse has to pull a tile this far to take it out.
 const PULL: i32 = 10;
@@ -469,6 +471,8 @@ struct State {
     landing: Option<(WindowId, (i32, i32), bool)>,
     /// The last window in use that was seen on the primary display without a workspace.
     entered: Option<WindowId>,
+    /// The display each window was on when it told its smallest size, and that size.
+    leasts: HashMap<WindowId, (usize, (i32, i32))>,
     paused: Option<Active>,
     /// The window being resized with the keys.
     resizing: Option<(WindowId, Active)>,
@@ -516,6 +520,7 @@ impl State {
             drag: None,
             landing: None,
             entered: None,
+            leasts: HashMap::new(),
             paused: None,
             resizing: None,
             places: options.rules.map(|_| Hooks::places()),
@@ -726,7 +731,7 @@ impl State {
             // SAFETY: Only reads.
             let (minimized, style) = unsafe { (IsIconic(face).as_bool(), GetWindowLongPtrW(face, GWL_STYLE) as u32) };
             let rect = arrange::visible(face).unwrap_or_default();
-            seen.push(Seen { id, pid, display, minimized, zoomed: arrange::zoomed(face), fixed: style & WS_THICKFRAME.0 == 0, rect, float: fate.float, desk: fate.desk });
+            seen.push(Seen { id, pid, display, minimized, zoomed: arrange::zoomed(face), fixed: style & WS_THICKFRAME.0 == 0, rect, float: fate.float, desk: fate.desk, least: self.least(id, face, display, minimized) });
         }
         // The list runs from front to back, and what comes in last counts as last used.
         seen.reverse();
@@ -737,6 +742,7 @@ impl State {
         // SAFETY: Only reads.
         let visible = |id| unsafe { IsWindowVisible(before.get(&id).copied().unwrap_or(hwnd(id))) }.as_bool();
         self.fates.retain(|&(id, pid), _| alive(id, pid));
+        self.leasts.retain(|id, _| owner(*id).is_some());
         let fates = &self.fates;
         let front = root(foreground());
         let known = self.desks.holds(front);
@@ -755,7 +761,7 @@ impl State {
         // A rule opened it in another workspace. The user just opened it, so go there.
         // A known one may only still have the keyboard from the workspace just left.
         let elsewhere = if known { None } else { self.desks.reveal(now, front) };
-        match elsewhere {
+        match elsewhere.or_else(|| self.desks.opened(now, front)) {
             Some(then) => self.switch(then),
             None => self.apply(Then::default()),
         }
@@ -873,6 +879,34 @@ impl State {
         self.desks.alone(Area { full, work: screen.work, scale: screen.info.scale })
     }
 
+    /// The size this window needs at least. Each is asked once per display, because its scale matters.
+    fn least(&mut self, id: WindowId, face: HWND, display: usize, minimized: bool) -> (i32, i32) {
+        let known = self.leasts.get(&id).copied();
+        if let Some((_, least)) = known.filter(|k| k.0 == display || minimized) {
+            return least;
+        }
+        if minimized || display == usize::MAX || self.options.rules.is_none() {
+            return (0, 0);
+        }
+        let least = arrange::least(face, LEAST_MS).unwrap_or_default();
+        self.leasts.insert(id, (display, least));
+        least
+    }
+
+    /// It did not get as small as its tile. An app may have been too busy to say so, or only shows it by staying large.
+    fn too_large(&mut self, id: WindowId, h: HWND, tile: Rect, last: bool) {
+        let (Some(now), Some((_, known))) = (arrange::visible(h), self.leasts.get(&id).copied()) else { return };
+        if now.w <= tile.w + 1 && now.h <= tile.h + 1 {
+            return;
+        }
+        let Some(told) = arrange::least(h, 2 * LEAST_MS) else { return };
+        let needs = |told: i32, now: i32, tile: i32| if last && now > tile + 1 { now } else { told.min(now) };
+        let least = (needs(told.0, now.w, tile.w).max(known.0), needs(told.1, now.h, tile.h).max(known.1));
+        if let Some(k) = self.leasts.get_mut(&id) {
+            k.1 = least;
+        }
+    }
+
     /// Bring every tile to its place, also in workspaces that are hidden, so a switch shows them in place.
     fn place(&mut self) {
         if self.paused.is_some() {
@@ -925,6 +959,12 @@ impl State {
                 Some(t) => t.tries,
                 None => 0,
             };
+            if let Place::At(r) = place
+                && !zoomed
+                && tries > 0
+            {
+                self.too_large(id, h, r, tries + 1 == TRIES);
+            }
             self.told.insert(id, Told { place, tries: tries + 1, at: Instant::now() });
             self.later();
             match place {
