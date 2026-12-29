@@ -1119,6 +1119,11 @@ impl Desks {
         self.windows.iter().find(|w| w.id == id).map(|w| w.display)
     }
 
+    /// It belongs to a workspace that is not on screen.
+    pub fn is_elsewhere(&self, id: WindowId) -> bool {
+        self.windows.iter().any(|w| w.id == id && self.shown_on(w.desk).is_none())
+    }
+
     /// Windows with their process that must not be on screen now.
     pub fn hidden(&self) -> Vec<(WindowId, u32)> {
         self.windows.iter().filter(|w| self.shown_on(w.desk).is_none()).map(|w| (w.id, w.pid)).collect()
@@ -1582,7 +1587,9 @@ mod tests {
         assert_eq!(d.opened(3, 5), None, "Windows did it already");
         // A rule sends it to a workspace that is not on screen.
         d.sync(4, &[at(1, 0), Seen { desk: Some(3), ..at(6, 0) }], |_, _| true);
+        assert!(d.is_elsewhere(6) && !d.is_elsewhere(1) && !d.is_elsewhere(99));
         assert_eq!((d.opened(4, 1), d.list()[3].shown), (to(6), true));
+        assert!(!d.is_elsewhere(6) && d.is_elsewhere(1));
         // A film or a game stays in front.
         d.sync(5, &[Seen { rect: LEFT, ..at(6, 0) }], |_, _| true);
         d.sync(6, &[Seen { rect: LEFT, ..at(6, 0) }, at(7, 0)], |_, _| true);

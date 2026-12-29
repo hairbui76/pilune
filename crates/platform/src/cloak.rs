@@ -77,6 +77,13 @@ pub(crate) fn is_ours(id: WindowId) -> bool {
     ours_with(|o| o.contains(&id))
 }
 
+/// As if Windows had shown a window that Pilune hides.
+#[cfg(test)]
+pub(crate) fn set_ours(id: WindowId) {
+    ours_with(|o| o.insert(id));
+    coming_with(|c| c.remove(&id));
+}
+
 pub(crate) fn ours() -> Vec<WindowId> {
     ours_with(|o| o.iter().copied().collect())
 }

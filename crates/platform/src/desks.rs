@@ -60,6 +60,8 @@ const CLOSED: Duration = Duration::from_millis(150);
 const QUICK: Duration = Duration::from_millis(500);
 /// A window that keeps coming back is left on screen.
 const STRIKES: u8 = 3;
+/// For this long after a switch the window just left may still have the keyboard.
+const LEFT_MS: u32 = 300;
 /// An app gets this long to take the place it was given.
 const SETTLED: Duration = Duration::from_millis(150);
 /// A window that will not take its place is asked this often, then left as it is for a while.
@@ -471,6 +473,8 @@ struct State {
     landing: Option<(WindowId, (i32, i32), bool)>,
     /// The last window in use that was seen on the primary display without a workspace.
     entered: Option<WindowId>,
+    /// Came to the front with the time of that, but had no keyboard yet.
+    late: Option<(WindowId, u32)>,
     /// The display each window was on when it told its smallest size, and that size.
     leasts: HashMap<WindowId, (usize, (i32, i32))>,
     paused: Option<Active>,
@@ -520,6 +524,7 @@ impl State {
             drag: None,
             landing: None,
             entered: None,
+            late: None,
             leasts: HashMap::new(),
             paused: None,
             resizing: None,
@@ -693,10 +698,27 @@ impl State {
         self.desks.displays(self.now(), &keys);
         let area = |s: &Screen| Area { full: s.info.rect, work: s.work, scale: s.info.scale };
         self.desks.areas(self.used_screens().iter().map(area).collect());
+        if let Some((id, time)) = self.late.take()
+            && id == foreground()
+        {
+            self.fronted(id, time);
+        }
+        // An app that brings its window to the front, as for a link, makes Windows show it.
+        // After one closes, Windows itself picks the next and does not care about workspaces.
+        let picked = self.closed.is_some_and(|at| at.elapsed() < QUICK);
+        let mut called = false;
+        // SAFETY: Only reads the clock events are stamped with.
+        let since = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(self.switched);
         for id in cloak::ours() {
             if owner(id).is_none() {
                 cloak::forget(id);
             } else if !cloak::is_hidden(id) {
+                let main = root(id);
+                if main == root(foreground()) && self.desks.is_elsewhere(main) && since > LEFT_MS && !picked && !self.is_quick(main) {
+                    called = true;
+                    cloak::forget(id);
+                    continue;
+                }
                 // Explorer restarted, or the app came back by itself.
                 cloak::forget(id);
                 *self.strikes.entry(root(id)).or_default() += 1;
@@ -760,7 +782,7 @@ impl State {
         }
         // A rule opened it in another workspace. The user just opened it, so go there.
         // A known one may only still have the keyboard from the workspace just left.
-        let elsewhere = if known { None } else { self.desks.reveal(now, front) };
+        let elsewhere = if known && !called { None } else { self.desks.reveal(now, front) };
         match elsewhere.or_else(|| self.desks.opened(now, front)) {
             Some(then) => self.switch(then),
             None => self.apply(Then::default()),
@@ -1371,17 +1393,29 @@ impl State {
         self.outline();
     }
 
+    fn is_quick(&self, main: WindowId) -> bool {
+        self.quick.get(&main).is_some_and(|at| at.elapsed() < QUICK)
+    }
+
     /// Another window came to the front.
     fn fronted(&mut self, id: WindowId, time: u32) {
         // It may be gone again, or be from before the last switch.
-        if id != foreground() || (time.wrapping_sub(self.switched) as i32) < 0 {
+        let front = foreground();
+        if front == 0 && self.desks.is_elsewhere(root(id)) {
+            // Windows is still handing over the keyboard.
+            self.late = Some((id, time));
+            return self.later();
+        }
+        if id != front || (time.wrapping_sub(self.switched) as i32) < 0 {
             return;
         }
         let main = root(id);
         if !self.desks.holds(main) {
             return self.later();
         }
-        if !cloak::is_ours(id) && !cloak::is_ours(main) {
+        // One that is being hidden right now does not count as called.
+        let called = self.desks.is_elsewhere(main) && !cloak::is_coming(main);
+        if !cloak::is_ours(id) && !cloak::is_ours(main) && !called {
             self.desks.used(main);
             if self.desks.is_tiled(main) {
                 self.lift_floating();
@@ -1390,7 +1424,7 @@ impl State {
             return self.tell(Ok(self.list()));
         }
         // It took the keyboard for the switch before the last one.
-        if self.quick.get(&main).is_some_and(|at| at.elapsed() < QUICK) {
+        if self.is_quick(main) {
             return self.refocus();
         }
         let then = if self.closed.is_some_and(|at| at.elapsed() < CLOSED) {
@@ -1772,6 +1806,63 @@ mod tests {
                 println!("gap {gap} home {home}: hidden {hidden:?} front {front:?} keyboard {:#x} ok {ok}", foreground());
                 if !ok {
                     wrong.push((gap, home));
+                }
+            }
+        }
+        s.active = None;
+        s.show_all();
+        // SAFETY: Ends the loop of the windows, then gives the keyboard back.
+        unsafe {
+            PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)).unwrap();
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(before));
+        }
+        ui.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Opens its own windows, which cannot be seen, and gives them the keyboard for a while. No other window is moved.
+    #[test]
+    #[ignore = "real desktop"]
+    fn a_window_brought_up_by_its_app_takes_the_person_to_its_workspace() {
+        let dir = std::env::temp_dir().join(format!("pilune-called-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let before = foreground();
+        let (ours, thread, ui) = frames(2);
+        let _hooks = Hooks::install();
+        let options = Options { rules: Some(Rules::default()), ..Options::default() };
+        let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        s.only.clone_from(&ours);
+        s.fates = ours.iter().map(|&id| ((id, std::process::id()), Fate::default())).collect();
+        s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
+        s.sync();
+        let now = s.now();
+        let far = pilune_core::desks::COUNT - 1;
+        let then = s.desks.send(now, ours[1], far);
+        s.switch(then);
+        pump(&mut s, 800);
+        let mut wrong = vec![];
+        // `seen`: Windows shows the window before the engine hears that it is in front, and before the look at all windows.
+        for (round, seen) in [false, true, false, true, false, true].into_iter().enumerate() {
+            for i in [0, 1] {
+                s.command(Cmd::Focus([0, far][i]));
+                pump(&mut s, 1200);
+                let other = ours[1 - i];
+                assert_eq!((foreground(), cloak::is_hidden(other)), (ours[i], true));
+                // SAFETY: Its own window, while this process has the keyboard.
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(other)) };
+                if seen {
+                    cloak::set(other, false).unwrap();
+                    cloak::set_ours(other);
+                    thread::sleep(Duration::from_millis(100));
+                    s.sync();
+                }
+                pump(&mut s, 1000);
+                let hidden = [cloak::is_hidden(other), cloak::is_hidden(ours[i])];
+                let ok = foreground() == other && hidden == [false, true] && !s.desks.is_elsewhere(other);
+                println!("round {round} from {i} seen {seen}: hidden {hidden:?} ok {ok}");
+                if !ok {
+                    wrong.push((round, i, seen));
                 }
             }
         }
