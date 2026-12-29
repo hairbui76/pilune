@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use pilune_core::color::Color;
 use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
-use pilune_core::desks::{Area, Desks, Place, Rules, Seen, Then, Tile};
+use pilune_core::desks::{AppRules, Area, Desks, Fate, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
@@ -70,7 +70,7 @@ const WM_WAKE: u32 = WM_APP + 1;
 pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 
 /// What the user can change while the workspaces run.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     /// Only the primary display has workspaces.
     pub primary_only: bool,
@@ -82,6 +82,7 @@ pub struct Options {
     pub borders: [Option<Color>; 2],
     /// How thick the frame of the window in use is, in pixels at 100%. Windows itself draws one pixel.
     pub border_width: u16,
+    pub apps: AppRules,
 }
 
 enum Cmd {
@@ -424,7 +425,7 @@ struct State {
     /// The window to move for each main window, when that is another one.
     faces: HashMap<WindowId, HWND>,
     /// Looked up once for each window.
-    ignored: HashMap<(WindowId, u32), bool>,
+    fates: HashMap<(WindowId, u32), Fate>,
     told: HashMap<WindowId, Told>,
     /// The frames that have a color now.
     painted: HashMap<WindowId, u32>,
@@ -463,10 +464,9 @@ impl State {
             log,
             emit,
             desks,
-            options,
             screens: vec![],
             faces: HashMap::new(),
-            ignored: HashMap::new(),
+            fates: HashMap::new(),
             told: HashMap::new(),
             painted: HashMap::new(),
             outline: Outline::default(),
@@ -474,6 +474,7 @@ impl State {
             paused: None,
             resizing: None,
             places: options.rules.map(|_| Hooks::places()),
+            options,
             active: None,
             broken: false,
             glaze_seen: None,
@@ -651,7 +652,8 @@ impl State {
             if !self.only.contains(&id) {
                 continue;
             }
-            if *self.ignored.entry((id, pid)).or_insert_with(|| ignore::is_ignored(id, pid)) {
+            let fate = *self.fates.entry((id, pid)).or_insert_with(|| ignore::fate(id, pid, &self.options.apps));
+            if fate.ignored {
                 continue;
             }
             let Some(display) = self.display_of(h.0 as WindowId) else { continue };
@@ -664,7 +666,7 @@ impl State {
             // SAFETY: Only reads.
             let (minimized, style) = unsafe { (IsIconic(face).as_bool(), GetWindowLongPtrW(face, GWL_STYLE) as u32) };
             let rect = arrange::visible(face).unwrap_or_default();
-            seen.push(Seen { id, pid, display, minimized, zoomed: arrange::zoomed(face), fixed: style & WS_THICKFRAME.0 == 0, rect });
+            seen.push(Seen { id, pid, display, minimized, zoomed: arrange::zoomed(face), fixed: style & WS_THICKFRAME.0 == 0, rect, float: fate.float, desk: fate.desk });
         }
         // The list runs from front to back, and what comes in last counts as last used.
         seen.reverse();
@@ -674,15 +676,21 @@ impl State {
         // Many apps only hide their window when it is closed, and go on in the tray.
         // SAFETY: Only reads.
         let visible = |id| unsafe { IsWindowVisible(before.get(&id).copied().unwrap_or(hwnd(id))) }.as_bool();
-        self.ignored.retain(|&(id, pid), _| alive(id, pid));
-        let ignored = &self.ignored;
-        self.desks.sync(now, &seen, |id, pid| alive(id, pid) && visible(id) && ignored.get(&(id, pid)) != Some(&true));
+        self.fates.retain(|&(id, pid), _| alive(id, pid));
+        let fates = &self.fates;
+        let front = root(foreground());
+        let known = self.desks.holds(front);
+        self.desks.sync(now, &seen, |id, pid| alive(id, pid) && visible(id) && fates.get(&(id, pid)).is_none_or(|f| !f.ignored));
         for (id, face) in before {
             if self.desks.holds(id) {
                 self.faces.entry(id).or_insert(face);
             }
         }
-        self.apply(Then::default());
+        // A rule opened it in another workspace. The user just opened it, so go there.
+        match self.desks.reveal(now, front).filter(|_| !known) {
+            Some(then) => self.switch(then),
+            None => self.apply(Then::default()),
+        }
     }
 
     fn command(&mut self, cmd: Cmd) {
@@ -711,10 +719,13 @@ impl State {
 
     fn set_options(&mut self, options: Options) {
         self.places = options.rules.map(|_| self.places.take().unwrap_or_else(Hooks::places));
+        if self.options.apps != options.apps {
+            self.fates.clear();
+        }
+        self.desks.rules(options.rules);
         self.options = options;
         (self.drag, self.paused, self.resizing) = (None, None, None);
         self.told.clear();
-        self.desks.rules(options.rules);
         self.sync();
     }
 
@@ -748,7 +759,7 @@ impl State {
             }
             Tile::Manage => {
                 if let Some(pid) = owner(id).filter(|_| !own) {
-                    self.ignored.insert((id, pid), false);
+                    self.fates.insert((id, pid), Fate::default());
                 }
                 self.sync();
             }
@@ -1307,7 +1318,7 @@ mod tests {
         let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
         s.only.clone_from(&all);
         // Their name keeps the Pilune in use away. This engine takes them.
-        s.ignored = all.iter().map(|&id| ((id, std::process::id()), false)).collect();
+        s.fates = all.iter().map(|&id| ((id, std::process::id()), Fate::default())).collect();
         // Not the real name, so the Pilune in use does not take the keys.
         s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
         s.sync();
@@ -1375,14 +1386,14 @@ mod tests {
         fn wrong_count(s: &State, what: &str) {
             panic!("{what}: {:?}", s.desks.places());
         }
-        s.set_options(Options { rules: Some(Rules { gap: 0, edge: 0, edge_top: 0, ..rules }), ..options });
+        s.set_options(Options { rules: Some(Rules { gap: 0, edge: 0, edge_top: 0, ..rules }), ..s.options.clone() });
         check(&mut s, "without gaps");
         // Windows does not tell the color, only whether it took it.
         border(hwnd(all[0]), 0x0000_ff00).unwrap();
         let color = Color::rgb(0xf54927);
-        s.set_options(Options { borders: [None, Some(color)], ..s.options });
+        s.set_options(Options { borders: [None, Some(color)], ..s.options.clone() });
         assert_eq!(s.painted, all.iter().map(|&id| (id, 0x0027_49f5)).collect());
-        s.set_options(Options { borders: [None; 2], ..s.options });
+        s.set_options(Options { borders: [None; 2], ..s.options.clone() });
         assert!(s.painted.is_empty());
         // The keyboard stays where it is, so the thick frame is tried by itself.
         let around = Around {

@@ -33,6 +33,70 @@ pub struct Seen {
     pub fixed: bool,
     /// The part one can see.
     pub rect: Rect,
+    /// The user wants it to open floating.
+    pub float: bool,
+    /// The user wants it to open in this workspace.
+    pub desk: Option<usize>,
+}
+
+/// Which windows a rule of the user is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Match {
+    /// The program without `.exe`, in lower case.
+    app: String,
+    /// Part of the title in lower case. Empty fits all.
+    title: String,
+}
+
+impl Match {
+    /// `app` or `app: part of the title`.
+    fn parse(text: &str) -> Option<Self> {
+        let (app, title) = text.split_once(':').unwrap_or((text, ""));
+        let app = app.trim().to_lowercase();
+        let app = app.strip_suffix(".exe").unwrap_or(&app).to_owned();
+        (!app.is_empty()).then(|| Self { app, title: title.trim().to_lowercase() })
+    }
+
+    fn fits(&self, app: &str, title: &str) -> bool {
+        app == self.app && title.contains(&self.title)
+    }
+}
+
+/// What the user wants for single apps, looked at when a window opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppRules {
+    float: Vec<Match>,
+    ignore: Vec<Match>,
+    desks: Vec<(Match, usize)>,
+}
+
+/// The outcome of [`AppRules`] for one window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fate {
+    pub ignored: bool,
+    pub float: bool,
+    pub desk: Option<usize>,
+}
+
+impl AppRules {
+    /// Lines that make no sense are left out. `desks` has the number of the workspace at the end, like `telegram: 3`.
+    pub fn parse(float: &[String], ignore: &[String], desks: &[String]) -> Self {
+        let all = |lines: &[String]| lines.iter().filter_map(|l| Match::parse(l)).collect();
+        let desk = |line: &String| {
+            let (what, number) = line.rsplit_once(':')?;
+            let desk = number.trim().parse::<usize>().ok()?.checked_sub(1).filter(|&n| n < COUNT)?;
+            Some((Match::parse(what)?, desk))
+        };
+        Self { float: all(float), ignore: all(ignore), desks: desks.iter().filter_map(desk).collect() }
+    }
+
+    /// `app` is the file name of the program without its ending.
+    pub fn fate(&self, app: &str, title: &str) -> Fate {
+        let (app, title) = (app.to_lowercase(), title.to_lowercase());
+        let any = |all: &[Match]| all.iter().any(|m| m.fits(&app, &title));
+        let desk = self.desks.iter().find(|d| d.0.fits(&app, &title)).map(|d| d.1);
+        Fate { ignored: any(&self.ignore), float: any(&self.float), desk }
+    }
 }
 
 /// A display as Windows has it now.
@@ -308,7 +372,12 @@ impl Desks {
             let Some(i) = self.windows.iter().position(|w| w.id == s.id) else {
                 self.clock += 1;
                 let (used, minimized, display) = (self.clock, s.minimized, s.display);
-                self.windows.push(Held { id: s.id, pid: s.pid, desk: shown, used, minimized, display, ..Held::default() });
+                let desk = s.desk.filter(|&n| n < COUNT).unwrap_or(shown);
+                // An empty workspace opens on the display the window came up on.
+                if self.shown_on(desk).is_none() && !self.windows.iter().any(|w| w.desk == desk) {
+                    self.homes[desk] = Some(self.displays[s.display].key.clone());
+                }
+                self.windows.push(Held { id: s.id, pid: s.pid, desk, used, minimized, display, ..Held::default() });
                 self.look(now, self.windows.len() - 1, s);
                 continue;
             };
@@ -343,10 +412,10 @@ impl Desks {
             // A window that comes maximized is tiled.
             w.mode = match () {
                 () if covers => Mode::Full { zoomed: false },
-                () if s.fixed || rules.float_new => Mode::Float,
+                () if s.fixed || s.float || rules.float_new => Mode::Float,
                 () => Mode::Tile,
             };
-            w.back = if s.fixed || rules.float_new { Mode::Float } else { Mode::Tile };
+            w.back = if s.fixed || s.float || rules.float_new { Mode::Float } else { Mode::Tile };
             if w.mode == Mode::Float {
                 w.asked = Some(now + ASKED);
             }
@@ -1221,6 +1290,38 @@ mod tests {
         d.focus(30, 4);
         see(&mut d, 40, &[win(1), win(2)]);
         assert_eq!((windows(&d, 1), windows(&d, 5), place(&d, 1)), (vec![2], vec![1], column(0, 1000)));
+    }
+
+    #[test]
+    fn rules_name_an_app_and_part_of_its_title() {
+        let lines = |all: &[&str]| all.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let rules = AppRules::parse(
+            &lines(&["Calc.exe", "chrome: DevTools", " "]),
+            &lines(&["ditto"]),
+            &lines(&["telegram: 3", "chrome: Gmail: 9", "word: 0", "excel: 10", "nonsense"]),
+        );
+        let float = Fate { float: true, ..Fate::default() };
+        assert_eq!((rules.fate("CALC", "Calculator"), rules.fate("calculator", "")), (float, Fate::default()));
+        assert_eq!((rules.fate("chrome", "devtools - page"), rules.fate("chrome", "Page")), (float, Fate::default()));
+        assert!(rules.fate("Ditto", "").ignored);
+        assert_eq!((rules.fate("Telegram", "x").desk, rules.fate("chrome", "Inbox - Gmail").desk), (Some(2), Some(8)));
+        assert_eq!((rules.fate("word", "").desk, rules.fate("excel", "").desk), (None, None));
+    }
+
+    #[test]
+    fn a_new_window_opens_floating_or_elsewhere_when_the_user_wants_it() {
+        let mut d = tiles(&["a", "b"], Rules { center: true, ..Rules::default() });
+        let there = Seen { desk: Some(4), ..win(2) };
+        see(&mut d, 0, &[win(1), there, Seen { float: true, ..win(3) }]);
+        assert_eq!((windows(&d, 1), windows(&d, 5), hidden(&d)), (vec![1, 3], vec![2], vec![2]));
+        assert_eq!((place(&d, 1), d.floating()), (column(0, 1000), vec![3]));
+        d.tile(0, 3, Tile::Tile);
+        assert_eq!(place(&d, 1), column(0, 500), "a key still tiles it");
+        assert_eq!(d.reveal(0, 2).unwrap().front, Some(2));
+        // Moved away by the user, it stays there.
+        d.send(0, 2, 0);
+        see(&mut d, 5_000, &[win(1), there, win(3)]);
+        assert_eq!(windows(&d, 1), [1, 2, 3]);
     }
 
     #[test]

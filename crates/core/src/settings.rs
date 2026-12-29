@@ -1581,6 +1581,9 @@ impl App {
         match (section, key) {
             ("pill", "ignored_apps") => c.pill.ignored_apps.clone(),
             ("start", "search_engines") => c.start.search_engines.clone(),
+            ("tiling", "float_apps") => c.tiling.float_apps.clone(),
+            ("tiling", "ignore_apps") => c.tiling.ignore_apps.clone(),
+            ("tiling", "workspace_apps") => c.tiling.workspace_apps.clone(),
             ("start", "project_folders") => c.start.project_folders.clone(),
             ("cleanup", "ignored") => c.cleanup.ignored.clone(),
             ("ram", "excluded") => c.ram.excluded.clone(),

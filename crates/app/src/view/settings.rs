@@ -878,6 +878,7 @@ fn workspaces(cx: &Cx, s: &Settings) -> Vec<N> {
     let mut all = vec![group("Workspace", rows)];
     if own {
         all.push(tiling(cx, s));
+        all.push(app_rules(cx, s));
     }
     all
 }
@@ -945,6 +946,20 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
         rows.push(editable(cx, s, t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, hint, Slot::Text("tiling".into(), "border_other".into())));
     }
     group(t!("Xếp cửa sổ", "Tiling"), rows)
+}
+
+/// What single apps do when they open a window.
+fn app_rules(cx: &Cx, s: &Settings) -> N {
+    let t = &cx.app.config.tiling;
+    let app = t!("Tên file của app, ví dụ calc, hoặc chrome: DevTools", "The app's file name, e.g. calc, or chrome: DevTools");
+    let desk = t!("Tên file và số workspace, ví dụ telegram: 3", "The file name and a workspace, e.g. telegram: 3");
+    let mut rows = vec![];
+    if t.enabled {
+        rows.extend(plain_list(cx, s, &t.float_apps, "tiling", "float_apps", t!("Thêm app luôn nổi", "Add an app that floats"), app));
+    }
+    rows.extend(plain_list(cx, s, &t.ignore_apps, "tiling", "ignore_apps", t!("Thêm app để yên ở mọi workspace", "Add an app to leave alone"), app));
+    rows.extend(plain_list(cx, s, &t.workspace_apps, "tiling", "workspace_apps", t!("Thêm app mở ở một workspace", "Add an app that opens in one workspace"), desk));
+    group(t!("Quy tắc khi app mở cửa sổ", "Rules for new windows"), rows)
 }
 
 /// Chọn một trong vài lựa chọn. Nền của mục đang chọn trượt tới mục mới.

@@ -502,6 +502,10 @@ pub struct TilingConfig {
     pub border_other: String,
     /// How thick the frame around the window in use is. The others keep the thin one of Windows.
     pub border_width: u16,
+    /// Apps that open floating, that Pilune leaves alone, and that open in one workspace. See [`crate::desks::AppRules`].
+    pub float_apps: Vec<String>,
+    pub ignore_apps: Vec<String>,
+    pub workspace_apps: Vec<String>,
 }
 
 impl Default for TilingConfig {
@@ -518,11 +522,18 @@ impl Default for TilingConfig {
             border: String::new(),
             border_other: String::new(),
             border_width: 3,
+            float_apps: vec![],
+            ignore_apps: vec![],
+            workspace_apps: vec![],
         }
     }
 }
 
 impl TilingConfig {
+    pub fn apps(&self) -> crate::desks::AppRules {
+        crate::desks::AppRules::parse(&self.float_apps, &self.ignore_apps, &self.workspace_apps)
+    }
+
     /// The colors of the frames around the window in use and around the others.
     pub fn borders(&self) -> [Option<crate::color::Color>; 2] {
         [&self.border, &self.border_other].map(|c| crate::color::hex(c).filter(|_| self.enabled))
@@ -1687,6 +1698,12 @@ border = \"\"
 border_other = \"\"
 # Pixels, for the window in use. 1 is the thin frame of Windows.
 border_width = 3
+# Rules for new windows: the program, and if you like part of the title after a colon, like \"chrome: DevTools\".
+# These float, these are left alone in every workspace.
+float_apps = []
+ignore_apps = []
+# These open in one workspace, like \"telegram: 3\". They work without tiling too.
+workspace_apps = []
 
 [music]
 # Lyrics on the pill. The song title and artist are sent to lrclib.net to find them.

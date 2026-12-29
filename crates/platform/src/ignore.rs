@@ -1,4 +1,4 @@
-//! Windows that belong to no workspace: they stay on screen, wherever the user goes, and get no tile.
+//! Windows that belong to no workspace: they stay on screen, wherever the user goes, and get no tile. The user can add more.
 //!
 //! The list starts from GlazeWM's sample configuration (<https://github.com/glzr-io/glazewm>, GPL-3.0).
 
@@ -6,6 +6,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowTextW};
 
 use pilune_core::data::WindowId;
+use pilune_core::desks::{AppRules, Fate};
 
 /// `exe` is the file name without its ending.
 fn listed(exe: &str, class: &str, title: &str) -> bool {
@@ -32,7 +33,8 @@ fn listed(exe: &str, class: &str, title: &str) -> bool {
         || is("POWERPNT") && !class.contains("PPTFrameClass")
 }
 
-pub(crate) fn is_ignored(id: WindowId, pid: u32) -> bool {
+/// What to do with a window that just opened.
+pub(crate) fn fate(id: WindowId, pid: u32, rules: &AppRules) -> Fate {
     let h = HWND(id as _);
     let text = |read: fn(HWND, &mut [u16]) -> i32| {
         let mut buf = [0; 256];
@@ -43,7 +45,9 @@ pub(crate) fn is_ignored(id: WindowId, pid: u32) -> bool {
     let (class, title) = unsafe { (text(|h, b| GetClassNameW(h, b)), text(|h, b| GetWindowTextW(h, b))) };
     let path = crate::apps::query_exe_and_start(pid).map(|p| p.0).unwrap_or_default();
     let file = path.rsplit('\\').next().unwrap_or_default();
-    listed(file.rsplit_once('.').map_or(file, |f| f.0), &class, &title)
+    let exe = file.rsplit_once('.').map_or(file, |f| f.0);
+    let fate = rules.fate(exe, &title);
+    Fate { ignored: fate.ignored || listed(exe, &class, &title), ..fate }
 }
 
 #[cfg(test)]
