@@ -27,11 +27,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GWL_STYLE,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE,
     GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
     HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
     PostThreadMessageW, SW_MAXIMIZE, SetCursorPos, WindowFromPoint, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
-    SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_THICKFRAME,
+    SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_EX_APPWINDOW, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -967,15 +967,32 @@ impl State {
         self.outline();
     }
 
+    /// The window that gets the frame when this one is in use: a window of the workspaces, its dialog in front of it, or one
+    /// of Pilune's own such as Settings. Not the bar, menus or windows left alone.
+    fn framed(&self, front: WindowId) -> Option<HWND> {
+        let (id, h) = (root(front), hwnd(front));
+        if self.desks.holds(id) {
+            let face = self.face(id);
+            return Some(if h != face && dress::has_title(h) { h } else { face });
+        }
+        // SAFETY: Only reads.
+        let (own, style) = unsafe { (GetCurrentProcessId(), GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) };
+        (owner(front) == Some(own) && style & WS_EX_APPWINDOW.0 != 0).then_some(h)
+    }
+
     /// Draw the thick frame around the window in use, as long as it is on screen and does not fill it.
     fn outline(&mut self) {
         let around = || {
-            let color = self.options.borders[0].filter(|_| self.active.is_some() && self.options.border_width > 1)?;
-            let id = root(foreground());
-            let h = self.face(id);
+            let color = self.options.borders[0].filter(|_| self.active.is_some())?;
+            let front = foreground();
+            let h = self.framed(front)?;
+            // Windows itself draws a single pixel, but only around the windows Pilune dresses.
+            if self.options.border_width < 2 && h == self.face(root(front)) && self.desks.holds(root(front)) {
+                return None;
+            }
             // SAFETY: Only reads.
             let gone = unsafe { IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() };
-            if !self.desks.holds(id) || gone || cloak::is_hidden(h.0 as WindowId) || arrange::zoomed(h) {
+            if gone || cloak::is_hidden(h.0 as WindowId) || arrange::zoomed(h) {
                 return None;
             }
             let screen = &self.screens[self.display_of(h.0 as WindowId)?];
@@ -986,7 +1003,7 @@ impl State {
             Some((Around { window: h, at, room: screen.work, scale: screen.info.scale }, color))
         };
         match around() {
-            Some((around, color)) => self.outline.show(around, color, self.options.border_width),
+            Some((around, color)) => self.outline.show(around, color, self.options.border_width.max(1)),
             None => self.outline.hide(),
         }
     }
@@ -1340,6 +1357,31 @@ mod tests {
         restore(&path);
         let left = Journal::read(&path);
         assert!(left.hidden.is_empty() && left.painted.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_frame_goes_to_dialogs_and_to_windows_of_pilune_too() {
+        let dir = std::env::temp_dir().join(format!("pilune-framed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut s = State::new(journal_path(&dir), Options::default(), Box::new(|_| {}), Box::new(|_| {}));
+        let make = |ex, style, parent: Option<HWND>| {
+            // SAFETY: A window of this thread that is never shown, destroyed below.
+            unsafe { CreateWindowExW(ex, w!("STATIC"), w!("Pilune test"), style, 0, 0, 400, 300, parent, None, None, None) }.unwrap()
+        };
+        let main = make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, None);
+        let dialog = make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, Some(main));
+        let menu = make(WINDOW_EX_STYLE(0), WS_POPUPWINDOW, Some(main));
+        let settings = make(WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, None);
+        let framed = |s: &State, h: HWND| s.framed(h.0 as WindowId);
+        assert_eq!((framed(&s, settings), framed(&s, main)), (Some(settings), None));
+        s.desks.displays(0, &["a".into()]);
+        s.desks.sync(0, &[Seen { id: main.0 as WindowId, pid: std::process::id(), ..Seen::default() }], |_, _| true);
+        assert_eq!([main, dialog, menu].map(|h| framed(&s, h)), [Some(main), Some(dialog), Some(main)]);
+        for h in [settings, main] {
+            // SAFETY: Made above on this thread. The windows it owns go with it.
+            unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h) }.unwrap();
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
