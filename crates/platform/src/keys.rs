@@ -1845,7 +1845,9 @@ mod tests {
         assert_eq!(press(ALL, &[VK_LMENU], three), Some(Hot::Workspace(2)));
         assert_eq!(press(ALL, &[VK_LMENU, VK_LSHIFT], three), Some(Hot::ToWorkspace(2)));
         assert_eq!(press(ALL, &[VK_LMENU], d), Some(Hot::LastWorkspace));
-        assert_eq!(press(ALL, &[VK_LMENU, VK_LSHIFT], d), None);
+        let up = Hot::Tile(Tile::Workspace(pilune_core::tiling::Dir::Up));
+        assert_eq!(press(ALL, &[VK_LMENU, VK_LSHIFT], d), Some(up));
+        assert_eq!(press(Want { tiles: false, ..ALL }, &[VK_LMENU, VK_LSHIFT], d), None);
         assert_eq!(press(ALL, &[VK_LCONTROL, VK_LMENU], three), None, "AltGr types a character");
         assert_eq!(press(ctrl, &[VK_LCONTROL, VK_LMENU], three), Some(Hot::Workspace(2)));
         assert_eq!(press(ctrl, &[VK_LMENU], three), None);
