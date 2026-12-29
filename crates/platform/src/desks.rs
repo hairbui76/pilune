@@ -1306,6 +1306,8 @@ mod tests {
         let options = Options { rules: Some(rules), ..Options::default() };
         let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
         s.only.clone_from(&all);
+        // Their name keeps the Pilune in use away. This engine takes them.
+        s.ignored = all.iter().map(|&id| ((id, std::process::id()), false)).collect();
         // Not the real name, so the Pilune in use does not take the keys.
         s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
         s.sync();
