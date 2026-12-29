@@ -327,6 +327,7 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Float, tile, fill the screen, minimize. The same key again goes back |
 | Alt+A, Alt+S | Previous or next workspace that has windows |
 | Alt+Shift+O | Number the workspaces in use from 1, without gaps |
+| Alt+Shift+A, F, D, S | Take the workspace to the display on the left, right, above or below |
 | Alt+Shift+Q, P, W, N | Close the window, pause tiling, put every window back in place, take in a window that was left alone |
 | Alt+C | Ask AI |
 | Ctrl+Shift+Esc | Task manager |

@@ -151,6 +151,8 @@ pub struct Workspace {
     pub focused: bool,
     /// On screen now. With several displays more than one can be.
     pub shown: bool,
+    /// The display it is on or opens on, when that is known.
+    pub monitor: Option<MonitorId>,
     pub windows: Vec<WindowId>,
 }
 

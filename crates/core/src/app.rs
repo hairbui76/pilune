@@ -3540,10 +3540,13 @@ impl App {
     }
 
     /// The workspaces to draw in place of the app icons. `None` draws the app icons.
-    /// An empty workspace is listed only while it is on screen.
-    pub fn bar_workspaces(&self) -> Option<Vec<&Workspace>> {
+    /// An empty workspace is listed only while it is on screen. Each display can list only its own.
+    pub fn bar_workspaces(&self, monitor: MonitorId) -> Option<Vec<&Workspace>> {
         let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces)?;
-        Some(list.iter().filter(|w| w.shown || !w.windows.is_empty()).collect())
+        let all = || list.iter().filter(|w| w.shown || !w.windows.is_empty());
+        let here: Vec<_> = all().filter(|w| !self.config.bar.apps_per_screen || w.monitor.is_none_or(|m| m == monitor)).collect();
+        // A display without workspaces shows those of the others.
+        Some(if here.is_empty() { all().collect() } else { here })
     }
 
     /// The window is in a workspace that is not on screen.
@@ -5003,15 +5006,23 @@ mod tests {
     fn workspaces_replace_the_apps_only_when_wanted_and_running() {
         let mut app = mk_app();
         let ws = |name: &str, shown, windows: &[WindowId]| Workspace {
-            name: name.into(), label: name.into(), focused: shown, shown, windows: windows.into(),
+            name: name.into(), label: name.into(), focused: shown, shown, monitor: None, windows: windows.into(),
         };
         let send = |app: &mut App, list| app.on(1, Msg::Event(Event::Workspaces(list)));
         let list = vec![ws("1", false, &[11, 12, 13]), ws("2", true, &[]), ws("3", false, &[])];
         assert!(send(&mut app, Some(list.clone())).contains(&Effect::NameWindows(vec![11, 12, 13])));
-        assert_eq!(app.bar_workspaces(), None, "off by default");
+        assert_eq!(app.bar_workspaces(0), None, "off by default");
         app.config.dock.workspaces = true;
-        let names: Vec<_> = app.bar_workspaces().unwrap().iter().map(|w| w.name.clone()).collect();
+        let names: Vec<_> = app.bar_workspaces(0).unwrap().iter().map(|w| w.name.clone()).collect();
         assert_eq!(names, ["1", "2"], "an empty workspace shows only while it is on screen");
+
+        app.config.bar.apps_per_screen = true;
+        for (w, monitor) in app.workspaces.iter_mut().flatten().zip([0, 1, 1]) {
+            w.monitor = Some(monitor);
+        }
+        let on = |monitor| app.bar_workspaces(monitor).unwrap().iter().map(|w| w.name.as_str()).collect::<Vec<_>>();
+        assert_eq!((on(0), on(1), on(2)), (vec!["1"], vec!["2"], vec!["1", "2"]), "each display lists its own");
+        app.config.bar.apps_per_screen = false;
 
         // Moving focus keeps the same windows, so nothing has to be looked up again.
         let mut moved = list.clone();
@@ -5025,7 +5036,7 @@ mod tests {
 
         assert!(app.on(3, Msg::Do(0, Action::Workspace("2".into()))).contains(&Effect::FocusWorkspace("2".into())));
         assert!(send(&mut app, None).contains(&Effect::NameWindows(vec![])));
-        assert_eq!(app.bar_workspaces(), None, "GlazeWM closed: the app icons come back");
+        assert_eq!(app.bar_workspaces(0), None, "GlazeWM closed: the app icons come back");
     }
 
     #[test]

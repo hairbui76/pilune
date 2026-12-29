@@ -100,7 +100,7 @@ impl Cluster {
             Cluster::GitHub => cx.app.coding.github.is_some() || !cx.app.coding.commits.days.is_empty(),
             Cluster::Walls => cx.theme().thumb.is_some(),
             Cluster::Widget(id) => widget::has(cx, id),
-            Cluster::Workspaces => main_cluster(cx) == self || cx.app.bar_workspaces().is_some(),
+            Cluster::Workspaces => main_cluster(cx) == self || cx.app.bar_workspaces(cx.monitor).is_some(),
             Cluster::Machine | Cluster::Apps | Cluster::Status => true,
         }
     }
@@ -116,7 +116,7 @@ pub fn main_cluster(cx: &Cx) -> Cluster {
 pub(crate) fn boxed<'a>(cx: &Cx<'a>) -> Option<Vec<&'a Workspace>> {
     let bar = &cx.app.config.bar;
     let both = bar.has(Cluster::Workspaces.id()) && bar.has(Cluster::Apps.id());
-    cx.app.bar_workspaces().filter(|_| !both)
+    cx.app.bar_workspaces(cx.monitor).filter(|_| !both)
 }
 
 /// Next to the app icons the workspaces only get a part of the bar, see [`WORKSPACE_STEPS`].
@@ -180,7 +180,7 @@ fn body(cx: &Cx, c: Cluster) -> Node<Action> {
         Cluster::Apps => cluster_apps(cx),
         Cluster::Workspaces if main_cluster(cx) == c => cluster_apps(cx),
         Cluster::Workspaces => {
-            let list = cx.app.bar_workspaces().unwrap_or_default();
+            let list = cx.app.bar_workspaces(cx.monitor).unwrap_or_default();
             workspace_row(cx, &list, aside_step(cx, &list), false)
         }
         Cluster::Status => cluster_status(cx),

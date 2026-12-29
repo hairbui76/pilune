@@ -5,6 +5,7 @@
 - Pilune has its own workspaces. The bar shows them, with the apps in each one, instead of the app icons. Alt+1…9 switches, Alt+Shift+1…9 takes the window along and Alt+D goes back. While GlazeWM runs, the bar shows its workspaces instead. Turn it on in Settings > Apps.
 - The windows of a workspace can share the screen instead of covering each other. Each window can also float or fill the screen, and the mouse or the keys move, resize and swap tiles. The window in use can have a colored border as thick as you like, and Alt+Shift+O numbers the workspaces in use from 1 again. The rules and keys follow GlazeWM. Turn it on in Settings > Apps > Tiling.
 - An app can always float, be left alone or open in a chosen workspace. Set this in Settings > Apps > Rules for new windows.
+- Workspaces return to a display when it is plugged in again. Alt+Shift+A, F, D and S take a workspace to the display on the left, right, above or below, and each bar can list only the workspaces of its display.
 - Alt+Tab can stay within the workspace in use. Turn it on in Settings > Apps > Workspace.
 - Notifications can wait behind an icon on the bar. New ones still show on the pill for a few seconds first, or not at all if you prefer. Turn it on in Settings > Notifications.
 - Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.

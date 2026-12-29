@@ -776,7 +776,7 @@ fn monitor_options(cx: &Cx, s: &Settings) -> Option<N> {
         }
     }
     let mode = |name, value, key| (name, b.notices_on == value, choose("bar", "notices_on", key));
-    rows.push(toggle(cx, t!("Chỉ hiện app có cửa sổ ở màn hình này", "Only show apps on this display"), "", b.apps_per_screen, "bar", "apps_per_screen"));
+    rows.push(toggle(cx, t!("Chỉ hiện app và workspace của màn hình này", "Only show apps and workspaces of this display"), "", b.apps_per_screen, "bar", "apps_per_screen"));
     rows.push(setting(t!("Thông báo", "Notifications"), "", segments(cx, t!("Thông báo", "Notifications"), &[
         mode(t!("Tất cả", "All"), NoticeScreen::All, "all"),
         mode(t!("Chính", "Main"), NoticeScreen::Main, "main"),

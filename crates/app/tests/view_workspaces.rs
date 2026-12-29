@@ -22,7 +22,7 @@ fn app(ink: &Ink) -> App {
             app.window_apps.push(WindowApp { window, id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone() });
         }
         let name = (i + 1).to_string();
-        list.push(Workspace { label: name.clone(), name, focused: i == 4, shown: i == 4, windows });
+        list.push(Workspace { label: name.clone(), name, focused: i == 4, shown: i == 4, monitor: None, windows });
     }
     app.workspaces = Some(list);
     app

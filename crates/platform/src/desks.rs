@@ -620,13 +620,17 @@ impl State {
         }
         if self.screens.is_empty() || self.displays_changed() {
             match screens::screens() {
-                Ok(list) if !list.is_empty() => self.screens = list,
+                Ok(list) if !list.is_empty() => {
+                    self.screens = list;
+                    // Every tile has a new place, also one that did not follow before.
+                    self.told.clear();
+                }
                 // Between two display setups there may be none.
                 _ => return self.later(),
             }
         }
         let keys: Vec<_> = self.used_screens().iter().map(|s| s.key.clone()).collect();
-        self.desks.displays(&keys);
+        self.desks.displays(self.now(), &keys);
         let area = |s: &Screen| Area { full: s.info.rect, work: s.work, scale: s.info.scale };
         self.desks.areas(self.used_screens().iter().map(area).collect());
         for id in cloak::ours() {
