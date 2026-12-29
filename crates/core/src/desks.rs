@@ -5,6 +5,8 @@
 //! With tiling on, each workspace also shares its screen between its windows, see [`crate::tiling`]. When a window tiles,
 //! floats or fills the screen follows GlazeWM.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::data::{Ms, Rect, WindowId, Workspace};
@@ -332,6 +334,12 @@ pub struct Desks {
     /// The display the user wants each empty workspace to open on.
     #[serde(skip)]
     bound: [Option<usize>; COUNT],
+    /// Windows with their process on displays without workspaces. `None` before the first look.
+    #[serde(skip)]
+    outside: Option<HashSet<(WindowId, u32)>>,
+    /// Those that came there since they were last asked for.
+    #[serde(skip)]
+    arrived: Vec<WindowId>,
 }
 
 /// What a switch asks of the real windows, besides hiding and showing them.
@@ -441,11 +449,26 @@ impl Desks {
         for w in &mut self.windows {
             w.away = !seen.iter().any(|s| s.id == w.id);
         }
+        let first = self.outside.is_none();
+        let mut outside = self.outside.take().unwrap_or_default();
+        outside.retain(|&(id, pid)| alive(id, pid));
         for s in seen {
             let Some(shown) = self.displays.get(s.display).map(|d| d.shown) else {
-                self.windows.retain(|w| w.id != s.id);
+                let tiles = match self.windows.iter().position(|w| w.id == s.id).map(|i| self.windows.remove(i)) {
+                    // Not when Windows moves it because a display came or went.
+                    Some(w) => {
+                        let tile = w.mode == Mode::Tile || w.mode.full() && w.back == Mode::Tile;
+                        w.known && tile && now >= self.settled && self.shown_on(w.desk).is_some()
+                    }
+                    None => !first && !outside.contains(&(s.id, s.pid)) && now >= self.settled && !s.fixed && !s.float && self.rules.is_some_and(|r| !r.float_new),
+                };
+                if tiles && self.rules.is_some() && !s.minimized {
+                    self.arrived.push(s.id);
+                }
+                outside.insert((s.id, s.pid));
                 continue;
             };
+            outside.remove(&(s.id, s.pid));
             let Some(i) = self.windows.iter().position(|w| w.id == s.id) else {
                 self.clock += 1;
                 let (used, minimized, display) = (self.clock, s.minimized, s.display);
@@ -470,7 +493,19 @@ impl Desks {
             }
             self.look(now, i, s);
         }
+        self.outside = Some(outside);
         self.retile();
+    }
+
+    /// Windows that would be tiled, but were just opened on or moved to a display without workspaces. As in GlazeWM they
+    /// fill it once, see [`Desks::alone`], and are left alone from then on.
+    pub fn arrived(&mut self) -> Vec<WindowId> {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// The place of a window that has this area for itself.
+    pub fn alone(&self, area: Area) -> Option<Rect> {
+        Some(within(self.rules?, area, 1).0)
     }
 
     /// Take note of how a window looks, for tiling.
@@ -559,12 +594,7 @@ impl Desks {
 
     /// The room for tiles on this display, and the gap between them.
     fn room(&self, display: usize, tiles: usize) -> Option<(Rect, i32)> {
-        let (rules, area) = (self.rules?, self.areas.get(display)?);
-        let px = |n: i32| (n as f32 * area.scale).round() as i32;
-        let (edge, top) = if rules.smart_edges && tiles < 2 { (0, 0) } else { (px(rules.edge), px(rules.edge_top)) };
-        let r = area.work;
-        let room = Rect { x: r.x + edge, y: r.y + top, w: (r.w - 2 * edge).max(1), h: (r.h - top - edge).max(1) };
-        Some((room, px(rules.gap)))
+        Some(within(self.rules?, *self.areas.get(display)?, tiles))
     }
 
     /// Where windows have to be. A window that is missing here may stay where it is.
@@ -1058,6 +1088,14 @@ impl Desks {
     }
 }
 
+fn within(rules: Rules, area: Area, tiles: usize) -> (Rect, i32) {
+    let px = |n: i32| (n as f32 * area.scale).round() as i32;
+    let (edge, top) = if rules.smart_edges && tiles < 2 { (0, 0) } else { (px(rules.edge), px(rules.edge_top)) };
+    let r = area.work;
+    let room = Rect { x: r.x + edge, y: r.y + top, w: (r.w - 2 * edge).max(1), h: (r.h - top - edge).max(1) };
+    (room, px(rules.gap))
+}
+
 fn used_in(windows: &[Held]) -> impl Fn(WindowId) -> u64 + '_ {
     |id| windows.iter().find(|w| w.id == id).map_or(0, |w| w.used)
 }
@@ -1357,6 +1395,35 @@ mod tests {
         d.displays(0, &names);
         d.sync(0, &[at(1, 10), at(2, 8)], |_, _| false);
         assert!(!d.holds(1) && d.holds(2), "windows on the extra displays are left alone");
+    }
+
+    #[test]
+    fn a_window_fills_a_display_without_workspaces_once() {
+        // Only display 0 has workspaces.
+        let out = usize::MAX;
+        let mut d = tiles(&["a"], Rules { edge: 10, edge_top: 20, ..Rules::default() });
+        let start = [at(1, 0), at(2, 0), at(3, out), Seen { float: true, ..at(4, 0) }];
+        d.sync(0, &start, |_, _| true);
+        assert!(d.arrived().is_empty(), "what is there at the start stays as it is");
+        d.sync(1, &[at(1, out), at(2, 0), at(3, out), Seen { float: true, ..at(4, out) }], |_, _| true);
+        assert_eq!(d.arrived(), [1], "a floating one keeps its size");
+        assert!(!d.holds(1));
+        d.sync(2, &[at(1, out), at(2, 0), at(3, out)], |_, _| true);
+        assert!(d.arrived().is_empty(), "after that it is the user's");
+        // Opened there, back and out again.
+        d.sync(3, &[at(1, 0), at(2, 0), at(3, out), at(5, out), Seen { fixed: true, ..at(6, out) }], |_, _| true);
+        assert_eq!((d.arrived(), d.holds(1)), (vec![5], true));
+        d.sync(4, &[at(1, out), at(2, 0)], |_, _| true);
+        assert_eq!(d.arrived(), [1]);
+        let area = Area { full: Rect { x: 1000, ..LEFT }, work: Rect { x: 1000, y: 40, w: 1000, h: 760 }, scale: 1.0 };
+        assert_eq!(d.alone(area), Some(Rect { x: 1010, y: 60, w: 980, h: 730 }));
+        // Windows moves them itself when displays change.
+        d.displays(5, &keys(&["b"]));
+        d.sync(5, &[at(2, out)], |_, _| true);
+        assert!(d.arrived().is_empty());
+        d.rules(None);
+        d.sync(5 + SETTLING, &[at(7, out)], |_, _| true);
+        assert!(d.arrived().is_empty(), "nothing without tiling");
     }
 
     const LEFT: Rect = Rect { x: 0, y: 0, w: 1000, h: 800 };

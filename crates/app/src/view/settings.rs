@@ -281,7 +281,8 @@ fn link(tab: Tab) -> N {
 }
 
 fn side(s: &Settings, win_h: f32) -> N {
-    const H: f32 = 35.0;
+    // All pages fit the default window.
+    const H: f32 = 33.0;
     const TITLE_H: f32 = 48.0;
     const FIND_H: f32 = 44.0;
     let searching = !s.find.trim().is_empty();
@@ -613,6 +614,7 @@ fn mark_changes(nodes: &mut [N], changes: &[pilune_core::config::page::Field], a
                     || n.key == Some(Key::at(id, false)) && changes.contains(&("bar", b))
             }) || n.key == Some(Key::of("bar-radius")) && changes.contains(&("bar", "radius"))
             || n.key == Some(Key::of("bar-spacing")) && ["gap", "side_gap"].iter().any(|k| changes.contains(&("bar", k)))
+            || n.key == Some(Key::of("border-width")) && changes.contains(&("tiling", "border_width"))
             || n.key == Some(Key::of("bar-side")) && changes.contains(&("bar", "side_gap"))
             || match &n.kind {
                 Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter().any(|k| changed(k, changes)),
@@ -864,7 +866,7 @@ fn workspace_group(cx: &Cx) -> N {
             let keys = |name, value, key: &str| (name, d.workspace_keys == value, put("dock", "workspace_keys", Value::Text(key.into())));
             rows.push(setting(
                 t!("Phím workspace", "Workspace keys"),
-                t!("Kèm 1…9 để chuyển, D để quay lại, thêm Shift để mang cửa sổ theo", "With 1–9 to switch, D to go back, Shift to take the window"),
+                t!("1…9 chuyển, D quay lại, Shift mang theo cửa sổ", "1–9 switches, D goes back, Shift takes the window"),
                 segments(cx, t!("Phím workspace", "Workspace keys"), &[
                     keys("Alt", WorkspaceKeys::Alt, "alt"),
                     keys("Ctrl+Alt", WorkspaceKeys::CtrlAlt, "ctrl_alt"),

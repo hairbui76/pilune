@@ -455,6 +455,8 @@ struct State {
     /// Looked up once for each window.
     fates: HashMap<(WindowId, u32), Fate>,
     told: HashMap<WindowId, Told>,
+    /// On their way to filling a display without workspaces.
+    fill: HashSet<WindowId>,
     painted: HashMap<WindowId, Dress>,
     /// Timer and last place of the mouse, while the keyboard follows it.
     hover: usize,
@@ -501,6 +503,7 @@ impl State {
             faces: HashMap::new(),
             fates: HashMap::new(),
             told: HashMap::new(),
+            fill: HashSet::new(),
             painted: HashMap::new(),
             hover: 0,
             mouse: Default::default(),
@@ -726,6 +729,7 @@ impl State {
         let front = root(foreground());
         let known = self.desks.holds(front);
         self.desks.sync(now, &seen, |id, pid| alive(id, pid) && visible(id) && fates.get(&(id, pid)).is_none_or(|f| !f.ignored));
+        self.fill.extend(self.desks.arrived());
         for (id, face) in before {
             if self.desks.holds(id) {
                 self.faces.entry(id).or_insert(face);
@@ -837,12 +841,40 @@ impl State {
         all
     }
 
+    /// The place of a window that fills a display without workspaces. `None` when it is not there or already covers it.
+    fn whole(&self, id: WindowId) -> Option<Rect> {
+        let h = self.face(id);
+        if self.desks.holds(id) || owner(id).is_none() || arrange::zoomed(h) {
+            return None;
+        }
+        let display = self.display_of(h.0 as WindowId).filter(|&d| d >= self.used_screens().len())?;
+        let (screen, now) = (&self.screens[display], arrange::visible(h)?);
+        let full = screen.info.rect;
+        if now.w >= full.w && now.h >= full.h {
+            return None;
+        }
+        self.desks.alone(Area { full, work: screen.work, scale: screen.info.scale })
+    }
+
     /// Bring every tile to its place, also in workspaces that are hidden, so a switch shows them in place.
     fn place(&mut self) {
         if self.paused.is_some() {
+            self.fill.clear();
             return;
         }
-        let places = self.desks.places();
+        let mut places = self.desks.places();
+        for id in self.fill.clone() {
+            // Its size counts from where the mouse lets go of it. That brings a look of its own.
+            if in_hand(self.face(id).0 as WindowId) {
+                continue;
+            }
+            match self.whole(id) {
+                Some(r) => places.push((id, Place::At(r))),
+                None => {
+                    self.fill.remove(&id);
+                }
+            }
+        }
         self.told.retain(|id, _| places.iter().any(|p| p.0 == *id));
         for (id, place) in places {
             let h = self.face(id);
@@ -855,6 +887,7 @@ impl State {
                 Place::Zoomed => zoomed,
             };
             if there {
+                self.fill.remove(&id);
                 continue;
             }
             let told = self.told.get(&id).filter(|t| t.place == place);
@@ -863,7 +896,10 @@ impl State {
                     self.later();
                     continue;
                 }
-                Some(t) if t.tries >= TRIES && t.at.elapsed() < REST => continue,
+                Some(t) if t.tries >= TRIES && (t.at.elapsed() < REST || self.fill.contains(&id)) => {
+                    self.fill.remove(&id);
+                    continue;
+                }
                 Some(t) if t.tries >= TRIES => 0,
                 Some(t) => t.tries,
                 None => 0,
@@ -879,6 +915,7 @@ impl State {
                     if !arrange::set(h, to) && windows::core::Error::from_thread().code() == E_ACCESSDENIED {
                         // It runs with administrator rights.
                         self.desks.refuses(id);
+                        self.fill.remove(&id);
                     }
                 }
             }
@@ -1633,6 +1670,63 @@ mod tests {
             PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)).unwrap();
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(before));
         }
+        ui.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Needs two displays. Opens and closes its own windows, no other window is touched and the keyboard stays where it is.
+    #[test]
+    #[ignore = "real desktop with two displays"]
+    fn a_real_window_fills_a_display_without_workspaces() {
+        let dir = std::env::temp_dir().join(format!("pilune-fill-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        screens::ensure_dpi_aware();
+        let (all, thread, ui) = frames(2);
+        let _hooks = Hooks::install();
+        let rules = Rules { gap: 8, edge: 6, edge_top: 2, ..Rules::default() };
+        let options = Options { rules: Some(rules), primary_only: true, ..Options::default() };
+        let mut s = State::new(journal_path(&dir), options, Box::new(|e| println!("log: {e}")), Box::new(|_| {}));
+        s.only.clone_from(&all);
+        s.fates = all.iter().map(|&id| ((id, std::process::id()), Fate::default())).collect();
+        s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
+        s.sync();
+        pump(&mut s, 600);
+        assert!(s.desks.holds(all[0]) && s.desks.holds(all[1]) && s.screens.len() > 1);
+        let mut wrong = vec![];
+        let h = hwnd(all[0]);
+        let home = arrange::visible(h).unwrap();
+        let put = |r: Rect| arrange::set(h, arrange::fit(h, r).unwrap());
+        for display in 1..s.screens.len() {
+            let screen = &s.screens[display];
+            let work = screen.work;
+            let want = s.desks.alone(Area { full: screen.info.rect, work, scale: screen.info.scale }).unwrap();
+            put(Rect { x: work.x + 90, y: work.y + 70, w: 500, h: 400 });
+            pump(&mut s, 1500);
+            let now = arrange::visible(h);
+            println!("display {display}: {now:?}, wanted {want:?}");
+            if s.desks.holds(all[0]) || !now.is_some_and(|r| near(r, want)) {
+                wrong.push(format!("fill {display}"));
+            }
+            // From then on it is the user's.
+            let small = Rect { x: work.x + 200, y: work.y + 100, w: 600, h: 500 };
+            put(small);
+            s.sync();
+            pump(&mut s, 800);
+            if !arrange::visible(h).is_some_and(|r| near(r, small)) {
+                wrong.push(format!("free {display}"));
+            }
+            put(Rect { w: 400, h: 300, ..home });
+            s.sync();
+            pump(&mut s, 1500);
+            if !s.desks.is_tiled(all[0]) || !s.fill.is_empty() {
+                wrong.push(format!("back {display}"));
+            }
+        }
+        s.active = None;
+        s.show_all();
+        // SAFETY: Ends the loop of the windows.
+        unsafe { PostThreadMessageW(thread, WM_WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
         ui.join().unwrap();
         fs::remove_dir_all(dir).unwrap();
         assert!(wrong.is_empty(), "{wrong:?}");

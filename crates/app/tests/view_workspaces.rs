@@ -560,11 +560,9 @@ fn the_frame_has_colors_to_pick_and_a_width() {
     let saved = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
     assert!(saved.contains(&Effect::EditConfig(Edit::Put("tiling".into(), "border_width".into(), Value::Int(7)))));
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
-    for (name, w) in [("workspaces.png", 900.0), ("workspaces-narrow.png", 720.0)] {
-        let n = page(&app);
-        let l = layout(&ink, &n, w, 640.0);
-        save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join(name)).unwrap();
-    }
+    let n = page(&app);
+    let l = layout(&ink, &n, view::settings::SIZE.0, view::settings::SIZE.1);
+    save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join("workspaces.png")).unwrap();
 }
 
 #[test]
