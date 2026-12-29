@@ -59,6 +59,7 @@ use pilune_ui::node::{Key, Kick};
 use pilune_ui::win::FileDrop;
 use pilune_ui::{Frame, Input, RectF, Ui, Win};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -67,13 +68,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow,
-    GetWindowRect, HWND_TOP, IsIconic, KillTimer, PBT_APMRESUMEAUTOMATIC,
+    GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsIconic, IsWindowVisible, KillTimer, PBT_APMRESUMEAUTOMATIC,
     PBT_APMSUSPEND, PostMessageW, PostQuitMessage,
     RegisterClassExW, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetCoalescableTimer, SetForegroundWindow, SetTimer, SetWindowPos, WA_INACTIVE, WM_ACTIVATE, WM_APP,
     WM_CAPTURECHANGED, WM_ENDSESSION, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
 
@@ -1976,6 +1977,7 @@ impl Shell {
             }
         }
         if !to_pop { self.render_pop(); }
+        self.keep_above();
         self.render_switch();
         self.render_settings();
         self.render_taskmgr();
@@ -1985,6 +1987,16 @@ impl Shell {
         self.place_tray();
         self.place_landing();
         self.set_wave();
+    }
+
+    /// Brings the bar and the pill back over app windows that got above them.
+    fn keep_above(&self) {
+        for m in &self.monitors {
+            let up = [&m.bar, &m.pill];
+            if up.iter().any(|w| w.is_visible() && buried(w.hwnd())) {
+                up.into_iter().chain([&self.pop]).filter(|w| w.is_visible()).for_each(raise);
+            }
+        }
     }
 
     fn cx(&self, monitor: MonitorId) -> Cx<'_> {
@@ -3986,9 +3998,70 @@ fn show(win: &Win<Action>, on: bool) -> bool {
 }
 
 fn raise(win: &Win<Action>) {
-    // SAFETY: Các lớp phủ đã có WS_EX_TOPMOST từ lúc tạo. Chỉ đưa lên đầu nhóm một lần.
+    // SAFETY: Chỉ đưa cửa sổ của Pilune lên đầu nhóm luôn-ở-trên một lần.
     unsafe {
-        let _ = SetWindowPos(win.hwnd(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(win.hwnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// An ordinary window is drawn above this one, which stays on top. Windows can get into that state:
+/// once an ordinary window is among those that stay on top, later ones that come to the front join it there.
+fn buried(window: HWND) -> bool {
+    let mut at = window;
+    // The order can change during the walk, so it must end by itself.
+    for _ in 0..2000 {
+        // SAFETY: Only reads. There is none above the first window.
+        let Ok(above) = (unsafe { GetWindow(at, GW_HWNDPREV) }) else { return false };
+        at = above;
+        // SAFETY: Only reads. A window that is gone has no styles.
+        let ordinary = unsafe {
+            IsWindowVisible(at).as_bool() && GetWindowLongPtrW(at, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
+        };
+        if ordinary && !cloaked(at) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Windows keeps it but does not draw it, like one in another workspace.
+fn cloaked(window: HWND) -> bool {
+    let mut why = 0u32;
+    // SAFETY: Writes one u32 of the given size.
+    let read = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut why).cast(), size_of::<u32>() as u32) };
+    read.is_ok() && why != 0
+}
+
+#[test]
+fn the_pill_comes_back_over_an_ordinary_window() {
+    use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, WS_VISIBLE};
+    // SAFETY: Only this thread uses the desktop, and it is never shown.
+    unsafe {
+        let desk = CreateDesktopW(w!("PiluneTestOrder"), None, None, Default::default(), 0x1ff, None).unwrap();
+        SetThreadDesktop(desk).unwrap();
+    }
+    let ui = Ui::new().unwrap();
+    let pill: Win<Action> = Win::new(&ui, false, |_| {}).unwrap();
+    show(&pill, true);
+    let make = |ex, owner| {
+        // SAFETY: Plain windows of this thread, destroyed below.
+        unsafe { CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, owner, None, None, None) }.unwrap()
+    };
+    let plain = make(Default::default(), None);
+    assert!(!buried(pill.hwnd()), "an ordinary window belongs below");
+    let top = make(WS_EX_TOPMOST, None);
+    assert!(!buried(pill.hwnd()), "another one that stays on top may be above");
+    // An owned window is always above its owner.
+    let owned = make(Default::default(), Some(top));
+    assert!(buried(pill.hwnd()));
+    raise(&pill);
+    assert!(!buried(pill.hwnd()));
+    // SAFETY: Windows of this thread.
+    unsafe {
+        for h in [owned, top, plain] {
+            DestroyWindow(h).unwrap();
+        }
     }
 }
 

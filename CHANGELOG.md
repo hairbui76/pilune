@@ -11,6 +11,7 @@
 - Windows that do not get as small as their tiles are stacked on top of each other instead of covering each other or leaving the screen.
 - Settings > Workspaces can leave the workspaces off the bars of the other displays, which then show the app icons.
 - A link that opens in a browser on another workspace takes you to that workspace.
+- The bar and the pill come back on top by themselves when an app window gets above them.
 - A window that opens from a link or another app comes to the front at once instead of flashing behind the others.
 - An icon after the workspaces shows whether new and dragged windows go side by side or below each other. A click changes it, like Alt+V, and each workspace keeps its direction until you change it.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Workspaces > Single workspaces.
