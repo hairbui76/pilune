@@ -36,7 +36,7 @@ pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
             tray { hidden } apps { hidden, icons } coding_time { enabled, apps } screen_time { enabled } dev_ports { extra }
         },
         Tab::Desks => check! {
-            dock { workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_toggle, workspace_names, workspace_keep, workspace_displays }
+            dock { workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_other_screens, workspace_toggle, workspace_names, workspace_keep, workspace_displays }
             tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border, border_other, border_width, opacity, opacity_other, corners, hide_title_bars, cursor_jump, focus_follows_mouse, float_apps, ignore_apps, workspace_apps, keys }
         },
         Tab::Start => check! {

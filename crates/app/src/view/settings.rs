@@ -843,6 +843,14 @@ fn workspace_group(cx: &Cx) -> N {
         "workspaces",
     )];
     if d.workspaces {
+        rows.push(toggle(
+            cx,
+            t!("Hiện trên màn hình phụ", "Show on other displays"),
+            t!("Khi tắt, thanh ở đó hiện icon app", "When off, the bars there show the app icons"),
+            d.workspace_other_screens,
+            "dock",
+            "workspace_other_screens",
+        ));
         let source = |name, value, key: &str| (name, d.workspace_source == value, put("dock", "workspace_source", Value::Text(key.into())));
         let about = match (d.workspace_source, cx.app.workspace_rest) {
             (WorkspaceSource::Glazewm, _) => t!("Chỉ hiện khi GlazeWM đang chạy", "Shown only while GlazeWM runs"),

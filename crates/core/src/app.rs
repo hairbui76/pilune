@@ -3556,7 +3556,7 @@ impl App {
     /// The workspaces to draw in place of the app icons. `None` draws the app icons.
     /// An empty workspace is listed only while it is on screen, or when the user wants to keep it. Each display can list only its own.
     pub fn bar_workspaces(&self, monitor: MonitorId) -> Option<Vec<&Workspace>> {
-        let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces)?;
+        let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces && (monitor == 0 || self.config.dock.workspace_other_screens))?;
         let all = || list.iter().filter(|w| w.shown || !w.windows.is_empty() || self.config.dock.workspace_keep.iter().any(|k| k.trim() == w.name));
         let here: Vec<_> = all().filter(|w| !self.config.bar.apps_per_screen || w.monitor.is_none_or(|m| m == monitor)).collect();
         // A display without workspaces shows those of the others.
@@ -5047,6 +5047,9 @@ mod tests {
         let on = |monitor| app.bar_workspaces(monitor).unwrap().iter().map(|w| w.name.as_str()).collect::<Vec<_>>();
         assert_eq!((on(0), on(1), on(2)), (vec!["1"], vec!["2"], vec!["1", "2"]), "each display lists its own");
         app.config.bar.apps_per_screen = false;
+        app.config.dock.workspace_other_screens = false;
+        assert!(app.bar_workspaces(0).is_some() && app.bar_workspaces(1).is_none(), "the other bars keep the app icons");
+        app.config.dock.workspace_other_screens = true;
 
         // Moving focus keeps the same windows, so nothing has to be looked up again.
         let mut moved = list.clone();

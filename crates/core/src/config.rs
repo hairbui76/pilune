@@ -478,6 +478,8 @@ pub struct DockConfig {
     pub workspace_keys: WorkspaceKeys,
     /// Only the primary display has workspaces. Windows on the others are left alone.
     pub workspace_primary_only: bool,
+    /// Bars on the other displays list workspaces too. Off, they keep the app icons.
+    pub workspace_other_screens: bool,
     /// Picking the workspace in use goes back to the one before.
     pub workspace_toggle: bool,
     /// Lines like `1: Web`.
@@ -664,7 +666,7 @@ pub enum WorkspaceKeys {
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt, workspace_primary_only: false, workspace_toggle: false, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![] }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt, workspace_primary_only: false, workspace_other_screens: true, workspace_toggle: false, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![] }
     }
 }
 
@@ -1744,6 +1746,8 @@ workspace_source = \"auto\"
 workspace_keys = \"alt\"
 # Only the primary display has workspaces. Windows on the others are left alone.
 workspace_primary_only = false
+# List workspaces on the bars of the other displays too. When off, those bars show the app icons.
+workspace_other_screens = true
 # Picking the workspace in use goes back to the one before.
 workspace_toggle = false
 # Names on the bar, like \"1: Web\", and workspaces that stay on the bar when they are empty, like \"1\".
