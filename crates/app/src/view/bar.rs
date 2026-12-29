@@ -888,7 +888,7 @@ fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
     let h = bar_h(cx) - 2.0 * CHIP_INSET;
     let side = (cx.app.bar_icon() - 4.0).min(h - 4.0);
     let color = if w.focused || w.shown { WHITE } else { WHITE.alpha(0.75) };
-    let mut kids = vec![super::ellipsis(&w.label, 13.0, 600).color(color).max_w(120.0)];
+    let mut kids = vec![super::ellipsis(cx.app.workspace_label(w), 13.0, 600).color(color).max_w(120.0)];
     for app in apps.iter().take(icons) {
         kids.push(match cx.app.app_icon(&app.id).or(app.icon.as_ref()) {
             Some(p) => pic(p, side, side),
@@ -906,7 +906,7 @@ fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {
         WHITE.alpha(0.08)
     };
     let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
-    let title = tf!("Workspace {}", "Workspace {}", w.label);
+    let title = tf!("Workspace {}", "Workspace {}", cx.app.workspace_label(w));
     let tip = if names.is_empty() { title.clone() } else { format!("{title}: {}", names.join(", ")) };
     row(kids)
         .gap(5.0)

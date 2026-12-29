@@ -318,6 +318,9 @@ pub struct Desks {
     /// See [`SETTLING`].
     #[serde(skip)]
     settled: Ms,
+    /// The display the user wants each empty workspace to open on.
+    #[serde(skip)]
+    bound: [Option<usize>; COUNT],
 }
 
 /// What a switch asks of the real windows, besides hiding and showing them.
@@ -360,7 +363,7 @@ impl Desks {
         }
         for i in 0..keys.len() {
             if shown[i].is_none() {
-                shown[i] = self.spare(&keys[i], |n| shown.contains(&Some(n)));
+                shown[i] = self.spare(i, &keys[i], |n| shown.contains(&Some(n)));
             }
         }
         // More displays than workspaces: Pilune leaves the rest alone.
@@ -377,14 +380,25 @@ impl Desks {
     }
 
     /// A workspace this display can show: its own that was used last, else an empty one, else any.
-    fn spare(&self, key: &str, taken: impl Fn(usize) -> bool) -> Option<usize> {
+    fn spare(&self, display: usize, key: &str, taken: impl Fn(usize) -> bool) -> Option<usize> {
         let free = || (0..COUNT).filter(|&n| !taken(n));
         let used = |n: usize| self.windows.iter().filter(|w| w.desk == n).map(|w| w.used).max();
         free()
             .filter(|&n| self.homes[n].as_deref() == Some(key) && used(n).is_some())
             .max_by_key(|&n| used(n))
+            .or_else(|| free().find(|&n| used(n).is_none() && self.bound[n] == Some(display)))
+            .or_else(|| free().find(|&n| used(n).is_none() && self.bound[n].is_none()))
             .or_else(|| free().find(|&n| used(n).is_none()))
             .or_else(|| free().next())
+    }
+
+    /// The display for an empty workspace, when the user is on `here`.
+    fn opens_on(&self, desk: usize, here: usize) -> usize {
+        self.bound[desk].filter(|&d| d < self.displays.len()).unwrap_or(here)
+    }
+
+    pub fn bind(&mut self, bound: [Option<usize>; COUNT]) {
+        self.bound = bound;
     }
 
     /// This display shows the workspace now. One with windows still belongs to a display that is unplugged.
@@ -425,9 +439,9 @@ impl Desks {
                 self.clock += 1;
                 let (used, minimized, display) = (self.clock, s.minimized, s.display);
                 let desk = s.desk.filter(|&n| n < COUNT).unwrap_or(shown);
-                // An empty workspace opens on the display the window came up on.
+                // An empty workspace opens on its display, or on the one the window came up on.
                 if self.shown_on(desk).is_none() && !self.windows.iter().any(|w| w.desk == desk) {
-                    self.homes[desk] = Some(self.displays[s.display].key.clone());
+                    self.homes[desk] = Some(self.displays[self.opens_on(desk, s.display)].key.clone());
                 }
                 self.windows.push(Held { id: s.id, pid: s.pid, desk, used, minimized, display, ..Held::default() });
                 self.look(now, self.windows.len() - 1, s);
@@ -654,7 +668,7 @@ impl Desks {
         let from = self.front;
         let Some(to) = self.beside(from, dir) else { return Then::default() };
         let desk = self.current();
-        let Some(next) = self.spare(&self.displays[from].key, |n| self.shown_on(n).is_some()) else { return Then::default() };
+        let Some(next) = self.spare(from, &self.displays[from].key, |n| self.shown_on(n).is_some()) else { return Then::default() };
         self.homes[desk] = Some(self.displays[to].key.clone());
         (self.displays[to].shown, self.displays[from].shown) = (desk, next);
         self.settle(next, from);
@@ -874,9 +888,9 @@ impl Desks {
         }
         let before = self.current();
         if self.shown_on(desk).is_none() {
-            // An empty workspace opens where the user is.
+            // An empty workspace opens on its display, or where the user is.
             let empty = !self.windows.iter().any(|w| w.desk == desk);
-            let on = if empty { self.front } else { self.home(desk) };
+            let on = if empty { self.opens_on(desk, self.front) } else { self.home(desk) };
             self.displays[on].shown = desk;
             self.settle(desk, on);
         }
@@ -906,7 +920,7 @@ impl Desks {
         let Some(i) = self.windows.iter().position(|w| w.id == id).filter(|_| desk < COUNT) else { return Then::default() };
         // Decide where an empty workspace opens before it has a window.
         if self.windows[i].desk != desk && !self.windows.iter().any(|w| w.desk == desk) && self.shown_on(desk).is_none() {
-            self.homes[desk] = self.displays.get(self.front).map(|d| d.key.clone());
+            self.homes[desk] = self.displays.get(self.opens_on(desk, self.front)).map(|d| d.key.clone());
         }
         if self.windows[i].desk != desk {
             (self.windows[i].desk, self.windows[i].slot) = (desk, None);
@@ -1205,6 +1219,21 @@ mod tests {
         assert_eq!((shown(&d), d.front(), hidden(&d)), (keys(&["3"]), Some(2), vec![1]));
         d.displays(20_000, &keys(&["laptop"]));
         assert_eq!((shown(&d), d.front()), (keys(&["3"]), Some(2)));
+    }
+
+    #[test]
+    fn an_empty_workspace_opens_on_the_display_the_user_chose() {
+        let mut d = desks(&["a", "b"], &[at(1, 0), at(2, 0)]);
+        let mut bound = [None; COUNT];
+        (bound[4], bound[5], bound[6]) = (Some(1), Some(1), Some(7));
+        d.bind(bound);
+        d.focus(0, 4);
+        assert_eq!((d.display(), shown(&d)), (1, keys(&["1", "5"])));
+        d.focus(0, 6);
+        assert_eq!((d.display(), shown(&d)), (1, keys(&["1", "7"])), "there is no eighth display");
+        d.focus(0, 0);
+        assert_eq!(d.send(0, 2, 5), Then { front: Some(2), desktop: false });
+        assert_eq!((d.display(), shown(&d)), (1, keys(&["1", "6"])));
     }
 
     #[test]

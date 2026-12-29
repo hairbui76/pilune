@@ -77,6 +77,8 @@ pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 pub struct Options {
     /// Only the primary display has workspaces.
     pub primary_only: bool,
+    /// The display each empty workspace opens on.
+    pub bound: [Option<usize>; pilune_core::desks::COUNT],
     /// Picking the workspace in use goes back to the one before.
     pub toggle: bool,
     /// `None` leaves windows where they are.
@@ -99,6 +101,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             primary_only: false,
+            bound: Default::default(),
             toggle: false,
             rules: None,
             borders: [None; 2],
@@ -115,7 +118,7 @@ impl Default for Options {
 
 enum Cmd {
     Tile(Tile),
-    Options(Options),
+    Options(Box<Options>),
     Focus(usize),
     Send(usize),
     Back,
@@ -274,7 +277,7 @@ impl Engine {
     }
 
     pub fn options(&self, options: Options) {
-        self.tell(Cmd::Options(options));
+        self.tell(Cmd::Options(options.into()));
     }
 
     /// Go to the workspace of a hidden window and bring it up. `false` when Pilune does not hide this window.
@@ -488,6 +491,7 @@ impl State {
         restore(&path);
         let mut desks = Journal::read(&path).desks.checked();
         desks.rules(options.rules);
+        desks.bind(options.bound);
         Self {
             path,
             log,
@@ -739,7 +743,7 @@ impl State {
     fn command(&mut self, cmd: Cmd) {
         if self.active.is_none() {
             if let Cmd::Options(options) = cmd {
-                self.set_options(options);
+                self.set_options(*options);
             }
             return;
         }
@@ -748,7 +752,7 @@ impl State {
         let now = self.now();
         let then = match cmd {
             Cmd::Tile(what) => return self.tile(what),
-            Cmd::Options(options) => return self.set_options(options),
+            Cmd::Options(options) => return self.set_options(*options),
             Cmd::Focus(n) => self.desks.pick(now, n, self.options.toggle),
             Cmd::Send(n) => self.desks.send(now, root(foreground()), n),
             Cmd::Back => self.desks.back(now),
@@ -766,6 +770,7 @@ impl State {
             self.fates.clear();
         }
         self.desks.rules(options.rules);
+        self.desks.bind(options.bound);
         self.options = options;
         (self.drag, self.paused, self.resizing) = (None, None, None);
         self.told.clear();

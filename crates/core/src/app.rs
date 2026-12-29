@@ -3540,13 +3540,18 @@ impl App {
     }
 
     /// The workspaces to draw in place of the app icons. `None` draws the app icons.
-    /// An empty workspace is listed only while it is on screen. Each display can list only its own.
+    /// An empty workspace is listed only while it is on screen, or when the user wants to keep it. Each display can list only its own.
     pub fn bar_workspaces(&self, monitor: MonitorId) -> Option<Vec<&Workspace>> {
         let list = self.workspaces.as_ref().filter(|_| self.config.dock.workspaces)?;
-        let all = || list.iter().filter(|w| w.shown || !w.windows.is_empty());
+        let all = || list.iter().filter(|w| w.shown || !w.windows.is_empty() || self.config.dock.workspace_keep.iter().any(|k| k.trim() == w.name));
         let here: Vec<_> = all().filter(|w| !self.config.bar.apps_per_screen || w.monitor.is_none_or(|m| m == monitor)).collect();
         // A display without workspaces shows those of the others.
         Some(if here.is_empty() { all().collect() } else { here })
+    }
+
+    /// What to call a workspace: as the user wants, else as GlazeWM does, else by its number.
+    pub fn workspace_label<'a>(&'a self, w: &'a Workspace) -> &'a str {
+        crate::config::about(&self.config.dock.workspace_names, &w.name).unwrap_or(&w.label)
     }
 
     /// The window is in a workspace that is not on screen.
@@ -5016,6 +5021,11 @@ mod tests {
         let names: Vec<_> = app.bar_workspaces(0).unwrap().iter().map(|w| w.name.clone()).collect();
         assert_eq!(names, ["1", "2"], "an empty workspace shows only while it is on screen");
 
+        app.config.dock.workspace_names = vec!["1: Web".into(), "2:".into()];
+        app.config.dock.workspace_keep = vec!["3".into()];
+        let labels: Vec<_> = app.bar_workspaces(0).unwrap().iter().map(|w| app.workspace_label(w).to_owned()).collect();
+        assert_eq!(labels, ["Web", "2", "3"], "the user's name, and one kept while it is empty");
+        app.config.dock.workspace_keep.clear();
         app.config.bar.apps_per_screen = true;
         for (w, monitor) in app.workspaces.iter_mut().flatten().zip([0, 1, 1]) {
             w.monitor = Some(monitor);

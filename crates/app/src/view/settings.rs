@@ -876,6 +876,9 @@ fn workspaces(cx: &Cx, s: &Settings) -> Vec<N> {
     }
     let own = d.workspaces && d.workspace_source != WorkspaceSource::Glazewm;
     let mut all = vec![group("Workspace", rows)];
+    if d.workspaces {
+        all.push(workspace_list(cx, s));
+    }
     if own {
         all.push(tiling(cx, s));
         all.push(app_rules(cx, s));
@@ -985,6 +988,17 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
         ));
     }
     group(t!("Xếp cửa sổ", "Tiling"), rows)
+}
+
+/// Names and places of single workspaces.
+fn workspace_list(cx: &Cx, s: &Settings) -> N {
+    let d = &cx.app.config.dock;
+    let mut rows = plain_list(cx, s, &d.workspace_names, "dock", "workspace_names", t!("Đặt tên workspace", "Name a workspace"), t!("Số và tên, ví dụ 1: Web", "Number and name, e.g. 1: Web"));
+    rows.extend(plain_list(cx, s, &d.workspace_keep, "dock", "workspace_keep", t!("Luôn hiện một workspace, cả khi trống", "Always show a workspace, even when empty"), t!("Số của workspace, ví dụ 1", "The number, e.g. 1")));
+    if d.workspace_source != WorkspaceSource::Glazewm && !d.workspace_primary_only {
+        rows.extend(plain_list(cx, s, &d.workspace_displays, "dock", "workspace_displays", t!("Gắn workspace với một màn hình", "Tie a workspace to a display"), t!("Số workspace và số màn hình, ví dụ 3: 2", "Workspace and display, e.g. 3: 2")));
+    }
+    group(t!("Từng workspace", "Single workspaces"), rows)
 }
 
 /// What single apps do when they open a window.

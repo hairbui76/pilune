@@ -480,6 +480,12 @@ pub struct DockConfig {
     pub workspace_primary_only: bool,
     /// Picking the workspace in use goes back to the one before.
     pub workspace_toggle: bool,
+    /// Lines like `1: Web`.
+    pub workspace_names: Vec<String>,
+    /// The numbers of workspaces that stay on the bar when they are empty.
+    pub workspace_keep: Vec<String>,
+    /// Lines like `3: 2`: an empty workspace 3 opens on the second display.
+    pub workspace_displays: Vec<String>,
 }
 
 /// How Pilune's own workspaces share the screen between their windows. Lengths are in pixels at 100%.
@@ -540,6 +546,19 @@ impl Default for TilingConfig {
             ignore_apps: vec![],
             workspace_apps: vec![],
         }
+    }
+}
+
+/// The part after `key:` of the first line about it.
+pub fn about<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
+    let part = |l: &'a String| l.split_once(':').filter(|l| l.0.trim() == key).map(|l| l.1.trim());
+    lines.iter().find_map(part).filter(|s| !s.is_empty())
+}
+
+impl DockConfig {
+    /// The display each workspace opens on, counted from 0.
+    pub fn bound(&self) -> [Option<usize>; crate::desks::COUNT] {
+        std::array::from_fn(|n| about(&self.workspace_displays, &(n + 1).to_string())?.parse::<usize>().ok()?.checked_sub(1))
     }
 }
 
@@ -638,7 +657,7 @@ pub enum WorkspaceKeys {
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt, workspace_primary_only: false, workspace_toggle: false }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Alt, workspace_primary_only: false, workspace_toggle: false, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![] }
     }
 }
 
@@ -1720,6 +1739,11 @@ workspace_keys = \"alt\"
 workspace_primary_only = false
 # Picking the workspace in use goes back to the one before.
 workspace_toggle = false
+# Names on the bar, like \"1: Web\", and workspaces that stay on the bar when they are empty, like \"1\".
+workspace_names = []
+workspace_keep = []
+# The display on which an empty workspace opens, like \"3: 2\". 1 is the primary one. The others open where you are.
+workspace_displays = []
 
 [tiling]
 # The windows of a workspace share the screen instead of covering each other. Only for Pilune's own workspaces.
