@@ -1829,8 +1829,11 @@ mod tests {
             let work = s.screens[display].work;
             for step in 0..5 {
                 let to = Rect { x: work.x + 100 + 20 * step, y: work.y + 80, w: 500, h: 400 };
-                arrange::set(h, arrange::fit(h, to).unwrap());
-                pump(s, 60);
+                // Its borders change with the scale of the display, so the first time over it only comes close.
+                for _ in 0..2 {
+                    arrange::set(h, arrange::fit(h, to).unwrap());
+                    pump(s, 60);
+                }
                 // Not through the timer, which sees that no mouse holds it.
                 s.sync();
                 pump(s, 60);
