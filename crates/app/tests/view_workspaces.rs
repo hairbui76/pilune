@@ -465,6 +465,22 @@ fn settings_offer_a_source_and_keys_only_when_they_matter() {
 }
 
 #[test]
+fn the_switch_for_new_notices_comes_with_the_icon() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.on(1, Msg::Do(0, Action::Settings(Do::Open(Tab::Alerts))));
+    let page = |app: &App| view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+    let off = Action::Settings(Do::Put("pill".into(), "notice_pop".into(), Value::Bool(false)));
+    assert!(!found(&page(&app)).contains(&off));
+    app.config.pill.notice_icon = true;
+    assert!(found(&page(&app)).contains(&off), "on by default");
+    let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
+    let n = page(&app);
+    let l = layout(&ink, &n, 900.0, 640.0);
+    save_png(&paint(&ink, &n, &l, 1.5), &std::path::Path::new(&dir).join("alerts.png")).unwrap();
+}
+
+#[test]
 fn picture_of_the_notices() {
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
     let ink = Ink::new().unwrap();

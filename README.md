@@ -97,7 +97,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 - Windows notifications arrive on the pill. The corner banner is hidden while Pilune runs, and restored when it stops.
 - Open a notification to reply, choose an option or press the app's own buttons. Calls, alarms and reminders stay until you act.
 - List of recent notifications, with dismiss, clear all, muted apps and a display time from 3 to 15 seconds.
-- Or collect them behind an icon on the bar, with a count and a button to mark all as read. Only calls still pop up.
+- Or collect them behind an icon on the bar, with a count and a button to mark all as read. New ones show for a few seconds first, or not at all.
 - Quiet mode, and a Messages widget for Zalo, Messenger, WhatsApp, Telegram and other chat apps.
 
 #### Start

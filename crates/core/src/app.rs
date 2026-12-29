@@ -660,7 +660,7 @@ impl App {
     pub fn on(&mut self, now: Ms, msg: Msg) -> Vec<Effect> {
         self.now = now.max(self.now);
         let now = self.now;
-        self.state.pill.set_notice_ms(self.config.pill.notice_ms());
+        self.state.pill.set_notices(self.config.pill.notice_ms(), self.config.pill.notice_icon);
         let mut fx = Vec::new();
         self.code_count(now);
         crate::widget::machine::count(self, now);
@@ -721,7 +721,9 @@ impl App {
                 self.on_config(now, *cfg);
                 if self.config.pill.notice_icon {
                     self.state.pill_unseen.clear();
-                    self.state.pill.retain_notices(|n| n.toast.call());
+                    if !self.config.pill.notice_pop {
+                        self.state.pill.retain_notices(|n| n.toast.call());
+                    }
                 }
                 self.sync_open_group(&mut fx);
                 self.advance_timers(now, &mut fx);
@@ -4636,11 +4638,18 @@ impl App {
             return;
         }
 
+        let focus = self.is_focus();
         if self.config.pill.notice_icon && !notice.toast.call() {
+            // The icon counts it from now on. The pill only shows it for a moment, unless that would be in the way.
+            let reading = matches!(self.open, Some(Open { place: Place::Card(Card::Notices) | Place::Panel(Page::Notices), .. }));
+            if self.config.pill.notice_pop && !self.any_fullscreen() && !reading && self.is_unread(&notice) {
+                // The newest takes the place of the last one, so a burst does not play for a minute.
+                self.state.pill.retain_notices(|n| n.toast.call());
+                self.state.pill.push(now, News::Notice(notice), focus);
+            }
             return;
         }
 
-        let focus = self.is_focus();
         if !notice.toast.persistent() && let Some(code) = code::find(&notice.title, &notice.body) {
             self.state.pill.push(
                 now,
@@ -4894,24 +4903,79 @@ mod tests {
     }
 
     #[test]
-    fn with_the_icon_notices_only_fill_the_list_and_calls_still_show() {
-        let mut app = mk_app();
-        app.on(0, Msg::Event(Event::Notice(mk_notice(1, "Zalo", "Lan", "Hi"))));
-        assert!(matches!(app.pill, Pill::Notice(_)));
-        let mut cfg = app.config.clone();
-        cfg.pill.notice_icon = true;
-        app.on(1, Msg::Event(Event::Config(Box::new(cfg))));
-        assert_eq!(app.pill, Pill::Date, "turning it on puts away what is showing");
+    fn with_the_icon_a_new_notice_shows_for_a_moment_or_not_at_all() {
+        let icon = |pop: bool| {
+            let mut app = mk_app();
+            app.config.pill.notice_icon = true;
+            app.config.pill.notice_pop = pop;
+            app
+        };
+        let arrive = |app: &mut App, at, n: Notice| { app.on(at, Msg::Event(Event::Notice(n))); };
+        let of = |id, scenario: &str| {
+            let mut n = mk_notice(id, "Zalo", "Lan", "Your code is 482913");
+            std::sync::Arc::make_mut(&mut n.toast).scenario = scenario.into();
+            n
+        };
+        let shows = |app: &App, id| matches!(&app.pill, Pill::Notice(n) if n.id == id);
 
-        app.on(2, Msg::Event(Event::Notice(mk_notice(2, "Zalo", "Lan", "Your code is 482913"))));
+        // A reminder too goes away by itself and waits behind the icon, unread.
+        let mut app = icon(true);
+        let ms = app.config.pill.notice_ms();
+        for (id, scenario) in [(1, ""), (2, "reminder")] {
+            let at = u64::from(id) * 100_000;
+            arrive(&mut app, at, of(id, scenario));
+            assert!(shows(&app, id), "{scenario}");
+            app.on(at + ms - 1, Msg::Event(Event::Wake));
+            assert!(shows(&app, id), "{scenario}");
+            app.on(at + ms, Msg::Event(Event::Wake));
+            assert_eq!(app.pill, Pill::Date, "{scenario}");
+        }
+        assert!(app.unread() == 2 && !app.pill_unread(0), "the icon counts them, the pill has no dot");
+
+        // It stays while the pointer is on it.
+        arrive(&mut app, 300_000, of(3, ""));
+        app.on(300_100, Msg::Do(0, Action::PillEnter));
+        app.on(300_000 + 3 * ms, Msg::Event(Event::Wake));
+        assert!(shows(&app, 3));
+        app.on(300_000 + 3 * ms, Msg::Do(0, Action::PillLeave));
+        app.on(300_000 + 5 * ms, Msg::Event(Event::Wake));
         assert_eq!(app.pill, Pill::Date);
-        assert!(!app.pill_unread(0), "no dot on the pill either");
-        assert_eq!(app.notices.len(), 2);
 
-        let mut call = mk_notice(3, "Zalo", "Lan", "");
-        std::sync::Arc::make_mut(&mut call.toast).scenario = "incomingCall".into();
-        app.on(3, Msg::Event(Event::Notice(call)));
-        assert!(matches!(app.pill, Pill::Notice(_)));
+        // A burst shows only the newest, and nothing is left to play afterwards.
+        for id in 4..9 {
+            arrive(&mut app, 400_000 + u64::from(id), of(id, ""));
+        }
+        assert!(shows(&app, 8));
+        app.on(400_010 + ms, Msg::Event(Event::Wake));
+        assert_eq!(app.pill, Pill::Date);
+
+        // Not over a full screen app, and not while the list is open.
+        app.on(500_000, Msg::Event(Event::Fullscreen(0, true)));
+        arrive(&mut app, 500_001, of(9, ""));
+        app.on(500_002, Msg::Event(Event::Fullscreen(0, false)));
+        assert!(!shows(&app, 9));
+        app.on(600_000, Msg::Do(0, Action::Open(Place::Card(Card::Notices))));
+        arrive(&mut app, 600_001, of(10, ""));
+        assert!(!shows(&app, 10));
+        assert_eq!(app.notices.len(), 10);
+
+        // Turned off, only calls show, and those stay.
+        let mut app = icon(false);
+        arrive(&mut app, 1, of(1, "reminder"));
+        assert_eq!(app.pill, Pill::Date);
+        for pop in [false, true] {
+            let mut app = icon(pop);
+            arrive(&mut app, 1, of(2, "incomingCall"));
+            app.on(100_000, Msg::Event(Event::Wake));
+            assert!(shows(&app, 2));
+        }
+        let mut app = mk_app();
+        arrive(&mut app, 1, mk_notice(1, "Zalo", "Lan", "Hi"));
+        assert!(shows(&app, 1));
+        let mut cfg = app.config.clone();
+        (cfg.pill.notice_icon, cfg.pill.notice_pop) = (true, false);
+        app.on(2, Msg::Event(Event::Config(Box::new(cfg))));
+        assert_eq!(app.pill, Pill::Date, "turning it off puts away what is showing");
     }
 
     #[test]
