@@ -352,6 +352,12 @@ impl Desks {
             shown.iter_mut().filter(|s| **s == Some(n)).for_each(|s| *s = None);
             shown[i] = Some(n);
         }
+        // Another display instead of all those before, such as with the lid closed: the user goes on in the same workspace.
+        if let (Some(b), Some(first)) = (&before, shown.first_mut().filter(|n| n.is_none()))
+            && !old.iter().any(|d| keys.contains(&d.key))
+        {
+            *first = Some(b.shown);
+        }
         for i in 0..keys.len() {
             if shown[i].is_none() {
                 shown[i] = self.spare(&keys[i], |n| shown.contains(&Some(n)));
@@ -1183,6 +1189,17 @@ mod tests {
         assert_eq!(shown(&d), ["1", "2"], "it opens on its own display again");
         d.sync(50_000, &[at(1, 1), at(2, 1), at(3, 1)], |_, _| false);
         assert_eq!(windows(&d, 2), [1, 2], "now it is the user who drags");
+    }
+
+    #[test]
+    fn another_display_alone_goes_on_with_the_same_workspace() {
+        let mut d = desks(&["laptop"], &[at(1, 0), at(2, 0)]);
+        d.send(0, 2, 2);
+        d.displays(10_000, &keys(&["screen"]));
+        d.sync(10_100, &[at(1, 0), at(2, 0)], |_, _| false);
+        assert_eq!((shown(&d), d.front(), hidden(&d)), (keys(&["3"]), Some(2), vec![1]));
+        d.displays(20_000, &keys(&["laptop"]));
+        assert_eq!((shown(&d), d.front()), (keys(&["3"]), Some(2)));
     }
 
     #[test]

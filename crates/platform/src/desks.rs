@@ -1453,22 +1453,25 @@ mod tests {
         s.active = Active::hold(w!("Local\\Pilune.Workspaces.Test"));
         s.sync();
         let now = s.now();
-        let then = s.desks.send(now, ours[1], 1);
+        // Each display shows a workspace of its own, so take one that none of them shows.
+        let far = pilune_core::desks::COUNT - 1;
+        let then = s.desks.send(now, ours[1], far);
         s.switch(then);
         pump(&mut s, 800);
         let mut wrong = vec![];
         for gap in [0, 5, 15, 30, 60, 90, 120, 160, 250, 400] {
             for (there, home) in [(1, 0), (0, 1)] {
-                s.command(Cmd::Focus(home));
+                let desk = [0, far];
+                s.command(Cmd::Focus(desk[home]));
                 pump(&mut s, 1200);
-                s.command(Cmd::Focus(there));
+                s.command(Cmd::Focus(desk[there]));
                 // The window just left may still have the keyboard. That must not lead back to it.
                 s.sync();
                 if s.desks.front() != Some(ours[there]) {
                     wrong.push((gap, there));
                 }
                 pump(&mut s, gap);
-                s.command(Cmd::Focus(home));
+                s.command(Cmd::Focus(desk[home]));
                 pump(&mut s, 1200);
                 let hidden = [cloak::is_hidden(ours[0]), cloak::is_hidden(ours[1])];
                 let front = s.desks.front();
