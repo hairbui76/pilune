@@ -62,7 +62,7 @@ fn an_icon_beside_the_workspaces_turns_the_tiles() {
     use pilune_core::tiling::Axis;
     let ink = Ink::new().unwrap();
     let mut app = app(&ink);
-    let turn = Action::Hot(pilune_core::msg::Hot::Tile(Tile::TurnLast));
+    let turn = Action::Hot(pilune_core::msg::Hot::Tile(Tile::Turn));
     let bar = |app: &App| view::cluster(&Cx::new(app, 0, &ink), Cluster::Apps);
     assert!(!found(&bar(&app)).contains(&turn), "only with Pilune's own tiling");
     let dir = std::env::var_os("PILUNE_OUT");
@@ -76,7 +76,7 @@ fn an_icon_beside_the_workspaces_turns_the_tiles() {
             save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(dir).join(name)).unwrap();
         }
     }
-    assert!(app.on(5, Msg::Do(0, turn)).contains(&Effect::Tile(Tile::TurnLast)));
+    assert!(app.on(5, Msg::Do(0, turn)).contains(&Effect::Tile(Tile::Turn)));
 }
 
 #[test]

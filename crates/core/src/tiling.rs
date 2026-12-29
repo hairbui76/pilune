@@ -59,17 +59,6 @@ impl Dir {
             Dir::Down => Dir::Up,
         }
     }
-
-    /// The side of a window the pointer is closest to. The window is cut in four by an X.
-    fn of(rect: Rect, x: i32, y: i32) -> Self {
-        let (dx, dy) = (x - (rect.x + rect.w / 2), y - (rect.y + rect.h / 2));
-        match (dx.abs() > dy.abs(), dx > 0, dy > 0) {
-            (true, true, _) => Dir::Right,
-            (true, false, _) => Dir::Left,
-            (false, _, true) => Dir::Down,
-            (false, _, false) => Dir::Up,
-        }
-    }
 }
 
 /// A row or column. The one at the top always exists, even without tiles.
@@ -208,6 +197,27 @@ impl Split {
         let index = index.min(self.tiles.len());
         self.tiles.insert(index, Tile { size: 0.0, what });
         self.resize(index, 1.0 / self.tiles.len() as f32);
+    }
+
+    /// With at most one tile the direction shows nowhere yet, so it can change.
+    fn aim(&mut self, axis: Axis) {
+        if self.tiles.len() < 2 {
+            self.axis = axis;
+        }
+    }
+
+    /// Put something before or after a tile along `axis`. When this split goes the other way, the two get a split of their own.
+    fn insert_beside(&mut self, index: usize, before: bool, what: What, axis: Axis, key: u32) {
+        self.aim(axis);
+        if self.axis == axis {
+            return self.insert(index + usize::from(!before), what);
+        }
+        if matches!(self.tiles[index].what, What::Window(_)) {
+            self.wrap(index..index + 1, key, axis);
+        }
+        if let What::Split(s) = &mut self.tiles[index].what {
+            s.insert(if before { 0 } else { usize::MAX }, what);
+        }
     }
 
     fn remove(&mut self, index: usize) -> Tile {
@@ -437,8 +447,8 @@ impl Tiling {
         key
     }
 
-    /// Next to the window used last. A window that comes back gets its old place and share.
-    pub fn insert(&mut self, id: WindowId, slot: Option<Slot>, used: Used) {
+    /// Next to the window used last, in the direction the workspace has. A window that comes back gets its old place and share.
+    pub fn insert(&mut self, id: WindowId, slot: Option<Slot>, axis: Axis, used: Used) {
         if self.holds(id) {
             return;
         }
@@ -453,14 +463,19 @@ impl Tiling {
             return;
         }
         let near = self.windows().into_iter().max_by_key(|&w| used(w)).and_then(|w| self.root.find(w));
+        let key = self.key();
         match near.as_deref().and_then(<[usize]>::split_last) {
-            Some((last, path)) => {
+            Some((&last, path)) => {
                 if let Some(split) = self.root.at_mut(path) {
-                    split.insert(last + 1, What::Window(id));
+                    split.insert_beside(last, false, What::Window(id), axis, key);
                 }
             }
-            None => self.root.insert(usize::MAX, What::Window(id)),
+            None => {
+                self.root.aim(axis);
+                self.root.insert(usize::MAX, What::Window(id));
+            }
         }
+        self.root.tidy();
     }
 
     /// Take a window out. The others fill its place.
@@ -532,8 +547,9 @@ impl Tiling {
     }
 
     /// Put a window that comes from another display at the side it comes from.
-    pub fn insert_from(&mut self, id: WindowId, dir: Dir) {
+    pub fn insert_from(&mut self, id: WindowId, dir: Dir, axis: Axis) {
         if !self.holds(id) {
+            self.root.aim(axis);
             self.root.insert(if dir.back() { usize::MAX } else { 0 }, What::Window(id));
         }
     }
@@ -600,32 +616,9 @@ impl Tiling {
         Moved::Yes
     }
 
-    /// The next window opened beside this one goes the other way. Without a window, or for one that is alone, the whole
-    /// workspace turns.
-    pub fn turn(&mut self, id: Option<WindowId>) {
-        let Some(path) = id.and_then(|id| self.root.find(id)) else {
-            self.root.axis = self.root.axis.other();
-            return self.root.tidy();
-        };
-        let key = self.key();
-        let (index, above) = (path[path.len() - 1], &path[..path.len() - 1]);
-        let Some(split) = self.root.at_mut(above) else { return };
-        if split.tiles.len() > 1 {
-            split.wrap(index..index + 1, key, split.axis.other());
-        } else if let Some((&index, above)) = above.split_last() {
-            if let Some(s) = self.root.at_mut(above) {
-                s.unwrap(index);
-            }
-            self.root.tidy();
-        } else {
-            split.axis = split.axis.other();
-        }
-    }
-
-    /// The direction the windows beside this one go.
-    pub fn axis(&self, id: Option<WindowId>) -> Axis {
-        let path = id.and_then(|id| self.root.find(id)).unwrap_or_default();
-        path.split_last().and_then(|(_, above)| self.root.at(above)).map_or(self.root.axis, |s| s.axis)
+    /// The direction of the outermost row or column.
+    pub fn axis(&self) -> Axis {
+        self.root.axis
     }
 
     /// Path to the tile that changes when this window gets longer or shorter. Across its own split it is the split.
@@ -674,29 +667,24 @@ impl Tiling {
         true
     }
 
-    /// Put a window where the mouse let go of it. It must not be tiled at that time.
-    pub fn drop_at(&mut self, id: WindowId, (x, y): (i32, i32), area: Rect, gap: i32) {
+    /// Put a window before or after the one where the mouse let go of it, in the direction the workspace has. It must not be
+    /// tiled at that time.
+    pub fn drop_at(&mut self, id: WindowId, (x, y): (i32, i32), axis: Axis, area: Rect, gap: i32) {
         if self.holds(id) {
             return;
         }
         let key = self.key();
+        self.root.aim(axis);
         let (split, area) = self.root.under(area, gap, x, y);
         let away = |r: &Rect| {
             let (dx, dy) = ((r.x - x).max(x - (r.x + r.w)).max(0), (r.y - y).max(y - (r.y + r.h)).max(0));
             i64::from(dx).pow(2) + i64::from(dy).pow(2)
         };
-        let Some((near, rect)) = split.places(area, gap).into_iter().enumerate().min_by_key(|(_, r)| away(r)) else {
+        let Some((near, r)) = split.places(area, gap).into_iter().enumerate().min_by_key(|(_, r)| away(r)) else {
             return split.insert(0, What::Window(id));
         };
-        let side = Dir::of(rect, x, y);
-        if side.axis() != split.axis && matches!(split.tiles[near].what, What::Window(_)) {
-            split.wrap(near..near + 1, key, side.axis());
-            if let What::Split(s) = &mut split.tiles[near].what {
-                s.insert(usize::from(!side.back()), What::Window(id));
-            }
-        } else {
-            split.insert(near + usize::from(!side.back()), What::Window(id));
-        }
+        let before = if axis == Axis::Row { x < r.x + r.w / 2 } else { y < r.y + r.h / 2 };
+        split.insert_beside(near, before, What::Window(id), axis, key);
         self.root.tidy();
     }
 
@@ -835,7 +823,7 @@ mod tests {
     fn new_windows_share_the_row_and_go_next_to_the_one_in_use() {
         let mut t = Tiling::default();
         for id in 1..=3 {
-            t.insert(id, None, &newest);
+            t.insert(id, None, Axis::Row, &newest);
         }
         assert_eq!(show(&t), "H[1 2 3]");
         assert_eq!(t.rects(AREA, 5), [
@@ -843,7 +831,7 @@ mod tests {
             (2, Rect { x: 335, w: 330, ..AREA }),
             (3, Rect { x: 670, w: 330, ..AREA })
         ]);
-        t.insert(4, None, &|id| u64::from(id == 1));
+        t.insert(4, None, Axis::Row, &|id| u64::from(id == 1));
         assert_eq!(show(&t), "H[1 4 2 3]");
         assert_eq!(widths(&t), [250; 4]);
     }
@@ -852,7 +840,7 @@ mod tests {
     fn the_last_tile_reaches_the_edge_whatever_the_rounding() {
         let mut t = Tiling::default();
         for id in 1..=7 {
-            t.insert(id, None, &newest);
+            t.insert(id, None, Axis::Row, &newest);
         }
         for w in 990..1010 {
             let all = t.rects(Rect { w, ..AREA }, 3);
@@ -863,12 +851,15 @@ mod tests {
     }
 
     #[test]
-    fn turning_makes_the_next_window_open_the_other_way() {
-        assert_eq!(after("H[1 2]", |t| t.turn(Some(2))), "H[1 V[2]]");
-        assert_eq!(after("H[1 V[2]]", |t| t.insert(3, None, &newest)), "H[1 V[2 3]]");
-        assert_eq!(after("H[1 V[2]]", |t| t.turn(Some(2))), "H[1 2]", "twice is as before");
-        assert_eq!(after("H[1]", |t| t.turn(Some(1))), "V[1]");
-        assert_eq!(after("H[]", |t| t.turn(None)), "V[]");
+    fn new_windows_go_in_the_direction_the_workspace_has() {
+        let add = |text, axis| after(text, |t| t.insert(9, None, axis, &newest));
+        assert_eq!(add("H[]", Axis::Column), "V[9]");
+        assert_eq!(add("H[1]", Axis::Column), "V[1 9]");
+        assert_eq!(add("H[1 2]", Axis::Column), "H[1 V[2 9]]");
+        assert_eq!(add("H[1 V[2 3]]", Axis::Column), "H[1 V[2 3 9]]");
+        assert_eq!(add("V[H[2 3] 1]", Axis::Column), "V[H[2 V[3 9]] 1]", "beside the one used last");
+        assert_eq!(add("H[1 V[2 3]]", Axis::Row), "H[1 V[2 H[3 9]]]");
+        assert_eq!(add("H[1 V[2]]", Axis::Row), "H[1 2 9]");
     }
 
     #[test]
@@ -966,34 +957,35 @@ mod tests {
         t.set_length(2, Axis::Column, 600, AREA, 0);
         let before = t.clone();
         let slot = t.remove(2);
-        t.insert(2, slot, &newest);
+        t.insert(2, slot, Axis::Row, &newest);
         assert_eq!(show(&t), "H[1 V[2 3]]");
         assert_eq!(t.rects(AREA, 0), before.rects(AREA, 0));
 
         let slot = t.remove(1);
         assert_eq!(show(&t), "V[2 3]");
-        t.insert(1, slot, &newest);
+        t.insert(1, slot, Axis::Row, &newest);
         sound(&t);
         assert!(t.holds(1));
         // The split it was in is gone.
         let mut t = tree("H[1 V[2]]");
         let slot = t.remove(2);
-        t.insert(2, slot, &newest);
+        t.insert(2, slot, Axis::Row, &newest);
         assert_eq!(show(&t), "H[1 2]");
     }
 
     #[test]
-    fn a_dropped_window_goes_to_the_side_it_was_dropped_on() {
-        let on = |text, x, y| after(text, |t| t.drop_at(9, (x, y), AREA, 0));
-        assert_eq!(on("H[]", 5, 5), "H[9]");
-        assert_eq!(on("H[1 2]", 10, 400), "H[9 1 2]");
-        assert_eq!(on("H[1 2]", 490, 400), "H[1 9 2]");
-        assert_eq!(on("H[1 2]", 250, 10), "H[V[9 1] 2]");
-        assert_eq!(on("H[1 2]", 750, 790), "H[1 V[2 9]]");
-        assert_eq!(on("H[1 V[2 3]]", 750, 410), "H[1 V[2 9 3]]");
-        assert_eq!(on("H[1 V[2 3]]", 510, 200), "H[1 V[H[9 2] 3]]");
-        assert_eq!(on("H[1]", 500, 10), "V[9 1]");
-        assert_eq!(on("H[1 2]", -500, 400), "H[9 1 2]", "outside counts for the nearest");
+    fn a_dropped_window_goes_before_or_after_in_the_direction_the_workspace_has() {
+        let on = |text, axis, x, y| after(text, |t| t.drop_at(9, (x, y), axis, AREA, 0));
+        let (row, column) = (Axis::Row, Axis::Column);
+        assert_eq!(on("H[]", row, 5, 5), "H[9]");
+        assert_eq!(on("H[1 2]", row, 10, 400), "H[9 1 2]");
+        assert_eq!(on("H[1 2]", row, 490, 10), "H[1 9 2]", "also near the top");
+        assert_eq!(on("H[1 2]", column, 10, 390), "H[V[9 1] 2]", "also near the left edge");
+        assert_eq!(on("H[1 2]", column, 750, 790), "H[1 V[2 9]]");
+        assert_eq!(on("H[1 V[2 3]]", column, 990, 410), "H[1 V[2 9 3]]");
+        assert_eq!(on("H[1 V[2 3]]", row, 510, 200), "H[1 V[H[9 2] 3]]");
+        assert_eq!(on("H[1]", column, 990, 390), "V[9 1]");
+        assert_eq!(on("H[1 2]", row, -500, 400), "H[9 1 2]", "outside counts for the nearest");
     }
 
     #[test]
@@ -1028,7 +1020,7 @@ mod tests {
             let mut change = 0i32;
             match roll(8) {
                 0 | 1 if !t.holds(id) => {
-                    t.insert(id, slots[id as usize - 1].1, &used);
+                    t.insert(id, slots[id as usize - 1].1, dir.axis(), &used);
                     change = 1;
                 }
                 2 => {
@@ -1040,12 +1032,15 @@ mod tests {
                 3 => {
                     t.shift(id, dir, &used);
                 }
-                4 => t.turn(Some(id).filter(|&i| t.holds(i))),
+                4 if !t.holds(id) => {
+                    t.insert_from(id, dir, dir.axis());
+                    change = 1;
+                }
                 5 => {
                     t.grow(id, dir.axis(), roll(100) as f32 / 100.0 - 0.5);
                 }
                 6 if !t.holds(id) => {
-                    t.drop_at(id, (roll(1000) as i32, roll(800) as i32), AREA, 4);
+                    t.drop_at(id, (roll(1000) as i32, roll(800) as i32), dir.axis(), AREA, 4);
                     change = 1;
                 }
                 7 => {

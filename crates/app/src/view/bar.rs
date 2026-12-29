@@ -886,14 +886,14 @@ fn workspace_row(cx: &Cx, list: &[&Workspace], step: usize, start: bool) -> Node
     island(cx, row(kids).gap(CHIP_INSET).align(Align::Start), CHIP_INSET, CHIP_INSET)
 }
 
-/// Which way the next window goes, side by side or one above the other. A click turns it, like Alt+V.
+/// Which way new windows in this workspace go, side by side or one above the other. A click turns it, like Alt+V.
 fn axis_chip(cx: &Cx, axis: Axis) -> Node<Action> {
     const LONG: f32 = 13.0;
     const SHORT: f32 = 5.5;
     let h = bar_h(cx) - 2.0 * CHIP_INSET;
     let (across, tip) = match axis {
-        Axis::Row => (true, t!("Cửa sổ kế tiếp mở bên cạnh", "The next window opens beside this one")),
-        Axis::Column => (false, t!("Cửa sổ kế tiếp mở bên dưới", "The next window opens below this one")),
+        Axis::Row => (true, t!("Cửa sổ mới xếp cạnh nhau", "New windows go side by side")),
+        Axis::Column => (false, t!("Cửa sổ mới xếp trên dưới", "New windows go below each other")),
     };
     let (w, tall) = if across { (SHORT, LONG) } else { (LONG, SHORT) };
     let pane = |strong: f32| Node::new(Kind::Space).size(w, tall).radius(1.5).bg(WHITE.alpha(strong));
@@ -905,7 +905,7 @@ fn axis_chip(cx: &Cx, axis: Axis) -> Node<Action> {
         .radius(chip_radius(cx))
         .bg(WHITE.alpha(0.08))
         .key(Key::of("workspace-axis"), Motion::Slide)
-        .button(t!("Đổi hướng xếp cửa sổ", "Turn the tiling direction"), Action::Hot(Hot::Tile(Tile::TurnLast)))
+        .button(t!("Đổi hướng xếp cửa sổ", "Turn the tiling direction"), Action::Hot(Hot::Tile(Tile::Turn)))
         .tip(tip)
 }
 

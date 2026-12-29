@@ -323,7 +323,7 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Alt+U, P, I, O | Make the window narrower, wider, shorter or taller |
 | Alt+R | Resize with H, J, K, L or the arrows alone. Esc, Enter or typing anything else ends it |
 | Alt+Shift+Enter | Open the terminal chosen in Settings |
-| Alt+V | Open the next window beside this one or below it. The icon after the workspaces shows which, and a click changes it |
+| Alt+V | Put new and dragged windows in this workspace side by side or below each other. The icon after the workspaces shows which, and a click changes it |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Float, tile, fill the screen, minimize. The same key again goes back |
 | Alt+A, Alt+S | Previous or next workspace that has windows |
 | Alt+Shift+O | Number the workspaces in use from 1, without gaps |

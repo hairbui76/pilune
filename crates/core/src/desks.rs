@@ -137,7 +137,7 @@ pub enum Tile {
     Move(Dir),
     /// By a share of the room, in thousandths.
     Resize(Axis, i32),
-    /// The next window opens beside this one, or below it.
+    /// From now on tiles in this workspace go below each other instead of side by side, or the other way round.
     Turn,
     Float,
     Tile,
@@ -165,8 +165,6 @@ pub enum Tile {
     Set(Shape),
     /// Move the window to this workspace, counted from 0, and stay here.
     Leave(u8),
-    /// Like [`Tile::Turn`] for the tile used last, also when the keyboard is elsewhere.
-    TurnLast,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,6 +328,8 @@ pub struct Desks {
     recent: Option<usize>,
     clock: u64,
     trees: [Tiling; COUNT],
+    /// The direction new tiles go in each workspace. Only the user changes it. `None` until there is a tile.
+    axes: [Option<Axis>; COUNT],
     /// `None` leaves every window where it is.
     #[serde(skip)]
     rules: Option<Rules>,
@@ -619,7 +619,7 @@ impl Desks {
 
     /// Make the trees hold exactly the windows that tile.
     fn retile(&mut self) {
-        let Self { windows, trees, .. } = self;
+        let Self { windows, trees, axes, .. } = self;
         for (n, tree) in trees.iter_mut().enumerate() {
             for id in tree.windows() {
                 let held = windows.iter_mut().find(|w| w.id == id);
@@ -636,7 +636,9 @@ impl Desks {
         new.sort_by_key(|&i| windows[i].used);
         for i in new {
             let slot = windows[i].slot.take();
-            trees[windows[i].desk].insert(windows[i].id, slot, &used_in(windows));
+            let desk = windows[i].desk;
+            let axis = *axes[desk].get_or_insert(trees[desk].axis());
+            trees[desk].insert(windows[i].id, slot, axis, &used_in(windows));
             self.crowded[windows[i].desk] = true;
         }
         for desk in 0..COUNT {
@@ -743,12 +745,8 @@ impl Desks {
         let mode = at.map(|i| self.windows[i].mode);
         let then = match (what, at) {
             (Tile::Focus(dir), _) => self.go(now, at, dir),
-            (Tile::Turn, _) if mode.is_none_or(|m| m == Mode::Tile) => {
-                self.trees[desk].turn(at.map(|_| id));
-                Then::default()
-            }
-            (Tile::TurnLast, _) => {
-                self.trees[desk].turn(self.last_tile(desk));
+            (Tile::Turn, _) => {
+                self.axes[desk] = Some(self.axis(desk).other());
                 Then::default()
             }
             (Tile::Cycle, Some(_)) => {
@@ -830,9 +828,11 @@ impl Desks {
         self.displays.iter_mut().chain(&mut self.gone).for_each(|d| d.shown = to[d.shown]);
         self.recent = recent.map(|n| to[n]);
         let (mut trees, mut homes) = (std::mem::take(&mut self.trees), std::mem::take(&mut self.homes));
+        let axes = std::mem::take(&mut self.axes);
         for (old, new) in to.into_iter().enumerate() {
             self.trees[new] = std::mem::take(&mut trees[old]);
             self.homes[new] = homes[old].take();
+            self.axes[new] = axes[old];
         }
         then
     }
@@ -931,7 +931,8 @@ impl Desks {
         let w = &mut self.windows[i];
         (w.desk, w.slot) = (to, None);
         if mode == Mode::Tile {
-            self.trees[to].insert_from(id, dir);
+            let axis = self.axis(to);
+            self.trees[to].insert_from(id, dir, axis);
         } else {
             (w.float, w.asked) = (centered(w.float, work), Some(now + ASKED));
         }
@@ -971,7 +972,8 @@ impl Desks {
         (w.desk, w.slot) = (desk, None);
         w.moving = (w.display != display).then_some(now + MOVING);
         if let Some((room, gap)) = self.room(display, self.trees[desk].windows().len()) {
-            self.trees[desk].drop_at(id, (x, y), room, gap);
+            let axis = self.axis(desk);
+            self.trees[desk].drop_at(id, (x, y), axis, room, gap);
             self.crowded[desk] = true;
         }
         self.used(id);
@@ -1037,9 +1039,9 @@ impl Desks {
         self.windows.iter().filter(|w| w.desk == desk && !w.minimized && !w.away).max_by_key(|w| w.used).map(|w| w.id)
     }
 
-    /// The tile last used in this workspace. The next one opens beside it.
-    fn last_tile(&self, desk: usize) -> Option<WindowId> {
-        self.windows.iter().filter(|w| w.desk == desk && w.tiled()).max_by_key(|w| w.used).map(|w| w.id)
+    /// The direction new tiles go in this workspace.
+    fn axis(&self, desk: usize) -> Axis {
+        self.axes[desk].unwrap_or(self.trees[desk].axis())
     }
 
     /// The window that should have the keyboard in the workspace being worked on.
@@ -1153,7 +1155,7 @@ impl Desks {
                 focused: !self.displays.is_empty() && self.current() == n,
                 shown: self.shown_on(n).is_some(),
                 monitor: Some(self.home(n)),
-                axis: self.rules.map(|_| self.trees[n].axis(self.last_tile(n))),
+                axis: self.rules.map(|_| self.axis(n)),
                 windows: self.windows.iter().filter(|w| w.desk == n && !w.away).map(|w| w.id).collect(),
             })
             .collect()
@@ -1490,29 +1492,37 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_tells_where_the_next_tile_goes() {
-        let mut d = desks(&["a"], &[at(1, 0)]);
-        assert_eq!(d.list()[0].axis, None, "no tiling");
-        let mut now = tiles(&["a"], Rules::default());
-        now.sync(0, &[at(1, 0), at(2, 0)], |_, _| true);
-        d = now;
-        d.used(2);
-        let first = d.list()[0].axis.unwrap();
+    fn a_workspace_keeps_its_direction_until_the_user_turns_it() {
+        assert_eq!(desks(&["a"], &[at(1, 0)]).list()[0].axis, None, "no tiling");
+        let mut d = tiles(&["a"], Rules::default());
+        see(&mut d, 0, &[win(1), win(2)]);
+        let axis = |d: &Desks, n: usize| d.list()[n].axis;
+        assert_eq!(axis(&d, 0), Some(Axis::Row));
         // The keyboard may be on another display.
-        d.tile(0, 99, Tile::TurnLast);
-        assert_eq!(d.list()[0].axis, Some(first.other()));
+        d.tile(0, 99, Tile::Turn);
+        let down = Some(Axis::Column);
+        assert_eq!((axis(&d, 0), place(&d, 1), place(&d, 2)), (down, column(0, 500), column(500, 500)), "what is there stays");
+        // Whichever window is in use, the new one goes below it.
         d.used(1);
-        assert_eq!(d.list()[0].axis, Some(first), "only the tile used last turned");
-        d.sync(1, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
-        d.tile(1, 3, Tile::Float);
-        d.used(1);
-        d.used(3);
-        d.tile(1, 3, Tile::TurnLast);
-        assert_eq!(d.list()[0].axis, Some(first.other()), "a floating window in use does not matter");
-        d.tile(1, 3, Tile::Focus(Dir::Left));
-        d.focus(2, 4);
-        d.tile(2, 0, Tile::TurnLast);
-        assert_eq!(d.list()[4].axis, Some(first.other()), "an empty workspace turns as a whole");
+        see(&mut d, 1, &[win(1), win(2), win(3)]);
+        assert_eq!((axis(&d, 0), place(&d, 3)), (down, Some(Place::At(Rect { x: 0, y: 420, w: 500, h: 380 }))));
+        // Moving, dragging, closing and opening do not turn it.
+        d.tile(2, 3, Tile::Move(Dir::Right));
+        assert_eq!(axis(&d, 0), down);
+        d.lift(2);
+        d.drop_at(3, 2, (5, 700), false);
+        assert_eq!(axis(&d, 0), down);
+        d.sync(4, &[], |_, _| false);
+        see(&mut d, 5, &[win(4), win(5)]);
+        assert_eq!((axis(&d, 0), place(&d, 4), place(&d, 5)), (down, Some(Place::At(Rect { y: 40, h: 380, ..LEFT })), Some(Place::At(Rect { y: 420, h: 380, ..LEFT }))));
+        assert_eq!(axis(&d, 4), Some(Axis::Row), "each workspace has its own");
+        // It goes along with the workspace's number and over a restart.
+        d.focus(6, 4);
+        d.tile(6, 0, Tile::Turn);
+        see(&mut d, 7, &[win(4), win(5), win(6)]);
+        d.tile(8, 6, Tile::Renumber);
+        let back = serde_json::from_str::<Desks>(&serde_json::to_string(&d).unwrap()).unwrap().checked();
+        assert_eq!((back.axis(0), back.axis(1), back.axis(2)), (Axis::Column, Axis::Column, Axis::Row));
     }
 
     #[test]
