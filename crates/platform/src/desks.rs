@@ -101,6 +101,8 @@ struct Journal {
     desks: Desks,
     /// Every window that may be hidden, with its process.
     hidden: Vec<(WindowId, u32)>,
+    /// Every window whose frame may have a color from Pilune.
+    painted: Vec<(WindowId, u32)>,
 }
 
 impl Journal {
@@ -120,11 +122,14 @@ pub fn journal_path(local: &Path) -> PathBuf {
     local.join("workspaces.json")
 }
 
-/// Show every window a Pilune that has ended left hidden. The workspaces stay in the file for the next start.
+/// Show every window a Pilune that has ended left hidden, and give the frames their own color back. The workspaces stay in the file for the next start.
 pub fn restore(path: &Path) {
     let mut journal = Journal::read(path);
-    if journal.hidden.is_empty() {
+    if journal.hidden.is_empty() && journal.painted.is_empty() {
         return;
+    }
+    for (id, _) in journal.painted.drain(..).filter(|&(id, pid)| owner(id) == Some(pid)) {
+        let _ = border(hwnd(id), DWMWA_COLOR_DEFAULT);
     }
     // A window that cannot be shown now stays listed, so the next start tries again.
     journal.hidden.retain(|&(id, pid)| owner(id) == Some(pid) && cloak::is_hidden(id) && cloak::set(id, false).is_err());
@@ -858,11 +863,15 @@ impl State {
         for id in self.painted.keys().filter(|id| !want.contains_key(id)) {
             let _ = border(hwnd(*id), DWMWA_COLOR_DEFAULT);
         }
-        for (id, color) in want.iter().filter(|(id, color)| self.painted.get(id) != Some(color)) {
+        let before = std::mem::replace(&mut self.painted, want);
+        if self.painted.keys().any(|id| !before.contains_key(id)) {
+            // First on file, so the next start finds the color even when this one is stopped.
+            self.save(cloak::ours().iter());
+        }
+        for (id, color) in self.painted.iter().filter(|(id, color)| before.get(id) != Some(color)) {
             // Asked once. An app with administrator rights may refuse.
             let _ = border(hwnd(*id), *color);
         }
-        self.painted = want;
         self.outline();
     }
 
@@ -1039,8 +1048,9 @@ impl State {
     }
 
     fn save<'a>(&self, hidden: impl Iterator<Item = &'a WindowId>) -> bool {
-        let hidden = hidden.filter_map(|&id| Some((id, owner(id)?))).collect();
-        Journal { desks: self.desks.clone(), hidden }.write(&self.path).is_ok()
+        let with_owner = |&id: &WindowId| Some((id, owner(id)?));
+        let hidden = hidden.filter_map(with_owner).collect();
+        Journal { desks: self.desks.clone(), hidden, painted: self.painted.keys().filter_map(with_owner).collect() }.write(&self.path).is_ok()
     }
 
     /// Move windows that sit on another display than their workspace.
@@ -1170,9 +1180,10 @@ mod tests {
         restore(&path);
         assert!(Journal::read(&path).hidden.is_empty());
         // A window number that no longer exists, or belongs to another process now, is dropped.
-        Journal { desks: Desks::default(), hidden: vec![(1, 4)] }.write(&path).unwrap();
+        Journal { desks: Desks::default(), hidden: vec![(1, 4)], painted: vec![(1, 4)] }.write(&path).unwrap();
         restore(&path);
-        assert!(Journal::read(&path).hidden.is_empty());
+        let left = Journal::read(&path);
+        assert!(left.hidden.is_empty() && left.painted.is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1243,7 +1254,7 @@ mod tests {
         let id = open("charmap.exe", "charmap.exe");
         let _opened = Opened(vec![id]);
         cloak::set(id, true).unwrap();
-        Journal { desks: Desks::default(), hidden: vec![(id, owner(id).unwrap())] }.write(&path).unwrap();
+        Journal { desks: Desks::default(), hidden: vec![(id, owner(id).unwrap())], painted: vec![] }.write(&path).unwrap();
         let program = std::env::current_exe().unwrap().ancestors().map(|d| d.join("examples/restore.exe")).find(|p| p.is_file()).unwrap();
         let mut child = std::process::Command::new(program).arg(&path).spawn().unwrap();
         let end = Instant::now() + Duration::from_secs(5);
@@ -1399,6 +1410,7 @@ mod tests {
         let color = Color::rgb(0xf54927);
         s.set_options(Options { borders: [None, Some(color)], ..s.options.clone() });
         assert_eq!(s.painted, all.iter().map(|&id| (id, 0x0027_49f5)).collect());
+        assert_eq!(Journal::read(&s.path).painted.len(), all.len(), "a start after a crash gives the color back");
         s.set_options(Options { borders: [None; 2], ..s.options.clone() });
         assert!(s.painted.is_empty());
         // The keyboard stays where it is, so the thick frame is tried by itself.
@@ -1546,7 +1558,7 @@ mod tests {
             assert!(apps::enumerate_app_windows(&[]).iter().any(|h| h.0 as WindowId == id), "still listed for Alt+Tab");
             // What the guard does after a crash: it knows only the file.
             cloak::forget(id);
-            Journal { desks: Desks::default(), hidden: vec![(id, pid)] }.write(&path).unwrap();
+            Journal { desks: Desks::default(), hidden: vec![(id, pid)], painted: vec![] }.write(&path).unwrap();
             restore(&path);
             assert!(cloak::is_coming(id));
             wait("shown after a crash", || !cloak::is_hidden(id));
