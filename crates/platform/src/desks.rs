@@ -1711,7 +1711,8 @@ mod tests {
         // Windows does not tell the color, only whether it took it.
         dress::attribute(hwnd(all[0]), windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR, 0x0000_ff00).unwrap();
         let color = Color::rgb(0xf54927);
-        s.set_options(Options { borders: [None, Some(color)], ..s.options.clone() });
+        // The same for both, because the one back from the tray may have the keyboard.
+        s.set_options(Options { borders: [Some(color); 2], ..s.options.clone() });
         assert_eq!(s.painted, all.iter().map(|&id| (id, Dress { color: Some(0x0027_49f5), ..Dress::default() })).collect());
         assert_eq!(Journal::read(&s.path).painted.len(), all.len(), "a start after a crash gives the color back");
         s.set_options(Options { borders: [None; 2], ..s.options.clone() });
