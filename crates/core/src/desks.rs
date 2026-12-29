@@ -940,6 +940,11 @@ impl Desks {
         Some(Then { front: Some(id), desktop: false })
     }
 
+    /// The display being worked on.
+    pub fn display(&self) -> usize {
+        self.front
+    }
+
     pub fn holds(&self, id: WindowId) -> bool {
         self.windows.iter().any(|w| w.id == id)
     }

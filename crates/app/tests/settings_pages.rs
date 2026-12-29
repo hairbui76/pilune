@@ -36,7 +36,7 @@ fn original_literal_config_keys_remain_in_the_settings_view() {
         screenshot tool shortcut print_screen folder auto_name
         dev_ports extra
         dock middle_click_closes labels magnify split_windows previews workspaces workspace_source workspace_keys workspace_primary_only workspace_toggle
-        tiling enabled gap edge edge_top smart_edges new_windows center_floating full_screen border border_other border_width float_apps ignore_apps workspace_apps
+        tiling enabled gap edge edge_top smart_edges new_windows center_floating full_screen border border_other border_width opacity opacity_other corners hide_title_bars cursor_jump focus_follows_mouse float_apps ignore_apps workspace_apps
         cleanup ignored project_days
         ram excluded quiet_windows
         clock seconds two_lines pattern twelve_hour date weekday

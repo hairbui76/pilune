@@ -4,7 +4,7 @@ use pilune_core::tf;
 use pilune_core::color::{BAD, BLACK, Color, MUTED, TILE, WARN, WHITE, mix_color};
 use pilune_core::config::{
     CoverQuality, Edge, FontWeight, FullscreenBar, Magnify, MotionFeel, MotionSpeed, OpenBy,
-    Shape as BarShape, SnapTool, UiSize, Value, WeekStart, WorkspaceKeys, WorkspaceSource, FullScreen, NewWindows,
+    Shape as BarShape, SnapTool, UiSize, Value, WeekStart, WorkspaceKeys, WorkspaceSource, FullScreen, NewWindows, WindowCorners, CursorJump,
 };
 use pilune_core::data::{GlassBlock, Rect, Tool, WallTab, WallsState, WorkspaceRest};
 use pilune_core::look::{self, CATALOG_FILTERS, CATALOG_PREFIX, CUSTOM_PREFIX, Corners, Material, PRESETS, WALLPAPER_ID};
@@ -944,6 +944,45 @@ fn tiling(cx: &Cx, s: &Settings) -> N {
             rows.push(setting(t!("Độ dày viền", "Border width"), "", segments(cx, t!("Độ dày viền", "Border width"), &wide)));
         }
         rows.push(editable(cx, s, t!("Màu viền cửa sổ khác", "Border of other windows"), &t.border_other, hint, Slot::Text("tiling".into(), "border_other".into())));
+        let mut solid = |name: &str, now: u8, put: &dyn Fn(i64) -> Action| {
+            let options = [("100%", 100), ("95%", 95), ("90%", 90), ("80%", 80), ("70%", 70)].map(|(label, n)| (label, now == n, put(n.into())));
+            rows.push(setting(name, "", segments(cx, name, &options)));
+        };
+        solid(t!("Độ đậm cửa sổ đang dùng", "Opacity of the window in use"), t.opacity, &|n| put("tiling", "opacity", Value::Int(n)));
+        solid(t!("Độ đậm cửa sổ khác", "Opacity of other windows"), t.opacity_other, &|n| put("tiling", "opacity_other", Value::Int(n)));
+        let corners = |name, value, key: &str| (name, t.corners == value, put("tiling", "corners", Value::Text(key.into())));
+        rows.push(setting(t!("Góc cửa sổ", "Window corners"), "", segments(cx, t!("Góc cửa sổ", "Window corners"), &[
+            corners(t!("Theo Windows", "Windows"), WindowCorners::Auto, "auto"),
+            corners(t!("Vuông", "Square"), WindowCorners::Square, "square"),
+            corners(t!("Tròn", "Round"), WindowCorners::Round, "round"),
+            corners(t!("Tròn ít", "Small"), WindowCorners::Small, "small"),
+        ])));
+        rows.push(toggle(
+            cx,
+            t!("Ẩn thanh tiêu đề", "Hide title bars"),
+            t!("Vài app có thể hiển thị sai", "Some apps may draw wrong"),
+            t.hide_title_bars,
+            "tiling",
+            "hide_title_bars",
+        ));
+        let jump = |name, value, key: &str| (name, t.cursor_jump == value, put("tiling", "cursor_jump", Value::Text(key.into())));
+        rows.push(setting(
+            t!("Con trỏ chuột đi theo", "Mouse pointer goes along"),
+            t!("Khi phím tắt đưa bạn sang chỗ khác", "When a key takes you elsewhere"),
+            segments(cx, t!("Con trỏ chuột đi theo", "Mouse pointer goes along"), &[
+                jump(t!("Tắt", "Off"), CursorJump::Off, "off"),
+                jump(t!("Màn hình", "Display"), CursorJump::Display, "display"),
+                jump(t!("Cửa sổ", "Window"), CursorJump::Window, "window"),
+            ]),
+        ));
+        rows.push(toggle(
+            cx,
+            t!("Rê chuột tới đâu dùng cửa sổ đó", "Use the window under the mouse"),
+            "",
+            t.focus_follows_mouse,
+            "tiling",
+            "focus_follows_mouse",
+        ));
     }
     group(t!("Xếp cửa sổ", "Tiling"), rows)
 }

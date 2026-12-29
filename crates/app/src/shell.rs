@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pilune_core::app::{App, EdgePeek, Open, Pill};
-use pilune_core::config::{Config, Edit, FullscreenBar, MotionFeel, SnapTool, WorkspaceKeys, WorkspaceSource};
+use pilune_core::config::{Config, Edit, FullscreenBar, MotionFeel, SnapTool, WindowCorners, WorkspaceKeys, WorkspaceSource};
 use pilune_core::data::{MonitorId, Ms, Rect, TrayClick, TrayId, WindowId};
 use pilune_core::msg::{Action, Card, Effect, Emit, Event, Hot, Menu, Msg, Place, Why};
 use pilune_core::update::{Update, ready_notice};
@@ -848,7 +848,7 @@ fn first_run(files: &Files, config: &mut Config, write: bool) {
 }
 
 fn space_options(c: &Config) -> pilune_platform::desks::Options {
-    pilune_platform::desks::Options { apps: c.tiling.apps(), primary_only: c.dock.workspace_primary_only, toggle: c.dock.workspace_toggle, rules: c.tiling.rules(), borders: c.tiling.borders(), border_width: c.tiling.border_width.min(20) }
+    pilune_platform::desks::Options { apps: c.tiling.apps(), primary_only: c.dock.workspace_primary_only, toggle: c.dock.workspace_toggle, rules: c.tiling.rules(), borders: c.tiling.borders(), border_width: c.tiling.border_width.min(20), alphas: c.tiling.alphas(), corners: if c.tiling.enabled { c.tiling.corners } else { WindowCorners::Auto }, no_titles: c.tiling.enabled && c.tiling.hide_title_bars, jump: c.tiling.cursor_jump, follow: c.tiling.enabled && c.tiling.focus_follows_mouse }
 }
 
 /// Pilune hides windows itself only when a guard would show them again after a crash.

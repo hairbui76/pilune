@@ -13,27 +13,29 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use pilune_core::color::Color;
+use pilune_core::config::{WindowCorners, CursorJump};
 use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
 use pilune_core::desks::{AppRules, Area, Desks, Fate, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GWL_STYLE,
     GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
     HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
-    PostThreadMessageW, SW_MAXIMIZE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
+    PostThreadMessageW, SW_MAXIMIZE, SetCursorPos, WindowFromPoint, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
     SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
+use crate::dress::{self, Changed, Dress};
 use crate::outline::{Around, Outline};
 use crate::screens::Screen;
 use crate::{apps, arrange, cloak, ignore, raise, screens};
@@ -47,6 +49,7 @@ const RESIZING: PCWSTR = w!("Local\\Pilune.Workspaces.Resizing");
 /// GlazeWM holds this from its first moment, long before it answers on its socket.
 const GLAZE: PCWSTR = w!("Global\\325d0ed7-7f60-4925-8d1b-aa287b26b218");
 const TICK_MS: u32 = 500;
+const HOVER_MS: u32 = 80;
 /// Events come in bursts.
 const SETTLE_MS: u32 = 40;
 /// GlazeWM may only be restarting.
@@ -70,7 +73,7 @@ const WM_WAKE: u32 = WM_APP + 1;
 pub type Now = Result<Vec<Workspace>, WorkspaceRest>;
 
 /// What the user can change while the workspaces run.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     /// Only the primary display has workspaces.
     pub primary_only: bool,
@@ -82,7 +85,32 @@ pub struct Options {
     pub borders: [Option<Color>; 2],
     /// How thick the frame of the window in use is, in pixels at 100%. Windows itself draws one pixel.
     pub border_width: u16,
+    /// How solid the window in use and the others are.
+    pub alphas: [u8; 2],
+    pub corners: WindowCorners,
+    pub no_titles: bool,
+    pub jump: CursorJump,
+    /// The window under the mouse gets the keyboard.
+    pub follow: bool,
     pub apps: AppRules,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            primary_only: false,
+            toggle: false,
+            rules: None,
+            borders: [None; 2],
+            border_width: 0,
+            alphas: [255; 2],
+            corners: WindowCorners::Auto,
+            no_titles: false,
+            jump: CursorJump::Off,
+            follow: false,
+            apps: AppRules::default(),
+        }
+    }
 }
 
 enum Cmd {
@@ -101,8 +129,8 @@ struct Journal {
     desks: Desks,
     /// Every window that may be hidden, with its process.
     hidden: Vec<(WindowId, u32)>,
-    /// Every window whose frame may have a color from Pilune.
-    painted: Vec<(WindowId, u32)>,
+    /// Every window that may look different because of Pilune.
+    painted: Vec<Changed>,
 }
 
 impl Journal {
@@ -122,15 +150,13 @@ pub fn journal_path(local: &Path) -> PathBuf {
     local.join("workspaces.json")
 }
 
-/// Show every window a Pilune that has ended left hidden, and give the frames their own color back. The workspaces stay in the file for the next start.
+/// Show every window a Pilune that has ended left hidden, and give the windows their own look back. The workspaces stay in the file for the next start.
 pub fn restore(path: &Path) {
     let mut journal = Journal::read(path);
     if journal.hidden.is_empty() && journal.painted.is_empty() {
         return;
     }
-    for (id, _) in journal.painted.drain(..).filter(|&(id, pid)| owner(id) == Some(pid)) {
-        let _ = border(hwnd(id), DWMWA_COLOR_DEFAULT);
-    }
+    journal.painted.drain(..).filter(|c| owner(c.id) == Some(c.pid)).for_each(|c| c.undo());
     // A window that cannot be shown now stays listed, so the next start tries again.
     journal.hidden.retain(|&(id, pid)| owner(id) == Some(pid) && cloak::is_hidden(id) && cloak::set(id, false).is_err());
     cloak::disconnect();
@@ -397,12 +423,6 @@ fn near(a: Rect, b: Rect) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 1)
 }
 
-/// Color the frame Windows 11 draws around a window. Older versions refuse, and then it stays as it is.
-fn border(h: HWND, color: u32) -> windows::core::Result<()> {
-    // SAFETY: Windows copies the four bytes. A closed window gives an error.
-    unsafe { DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const color).cast(), size_of::<u32>() as u32) }
-}
-
 type Emit = Box<dyn Fn(Now)>;
 
 /// A window was told to go somewhere.
@@ -432,8 +452,12 @@ struct State {
     /// Looked up once for each window.
     fates: HashMap<(WindowId, u32), Fate>,
     told: HashMap<WindowId, Told>,
-    /// The frames that have a color now.
-    painted: HashMap<WindowId, u32>,
+    painted: HashMap<WindowId, Dress>,
+    /// Timer and last place of the mouse, while the keyboard follows it.
+    hover: usize,
+    mouse: (POINT, WindowId),
+    /// The window the mouse was moved to, until the keyboard went there.
+    moved_to: Option<WindowId>,
     outline: Outline,
     drag: Option<Drag>,
     paused: Option<Active>,
@@ -474,6 +498,9 @@ impl State {
             fates: HashMap::new(),
             told: HashMap::new(),
             painted: HashMap::new(),
+            hover: 0,
+            mouse: Default::default(),
+            moved_to: None,
             outline: Outline::default(),
             drag: None,
             paused: None,
@@ -504,6 +531,7 @@ impl State {
         // SAFETY: Thread timers without a window, removed below.
         let tick = unsafe { SetTimer(None, 0, TICK_MS, None) };
         self.check_glaze();
+        self.watch_mouse();
         let mut msg = MSG::default();
         // SAFETY: The loop of this thread's own queue.
         while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
@@ -536,6 +564,10 @@ impl State {
         if msg.message == WM_TIMER && msg.wParam.0 == self.settle {
             self.stop_settling();
             self.sync();
+        } else if msg.message == WM_TIMER && self.hover != 0 && msg.wParam.0 == self.hover {
+            if self.active.is_some() {
+                self.hover();
+            }
         } else {
             // SAFETY: A message this thread just took.
             unsafe { DispatchMessageW(msg) };
@@ -737,6 +769,7 @@ impl State {
         self.options = options;
         (self.drag, self.paused, self.resizing) = (None, None, None);
         self.told.clear();
+        self.watch_mouse();
         self.sync();
     }
 
@@ -847,30 +880,47 @@ impl State {
         }
     }
 
-    /// Color the frames. Windows that left the workspaces get their own color back.
+    /// Give the windows their look. Those that left the workspaces get their own back.
     fn paint(&mut self) {
         let mut want = HashMap::new();
-        if self.active.is_some() && self.options.borders != [None; 2] {
+        let o = &self.options;
+        let fades = o.alphas != [255; 2];
+        if self.active.is_some() && (o.borders != [None; 2] || fades || o.corners != WindowCorners::Auto || o.no_titles) {
             let front = root(foreground());
             for id in self.desks.windows() {
-                let [used, other] = self.options.borders;
-                if let Some(c) = if id == front { used } else { other } {
-                    // Windows wants blue first.
-                    want.insert(self.face(id).0 as WindowId, u32::from_le_bytes([c.r, c.g, c.b, 0]));
+                let i = usize::from(id != front);
+                let h = self.face(id);
+                let was = self.painted.get(&(h.0 as WindowId)).copied().unwrap_or_default();
+                let dress = Dress {
+                    color: o.borders[i].map(|c| u32::from_le_bytes([c.r, c.g, c.b, 0])),
+                    corners: o.corners,
+                    alpha: (fades && (was.alpha.is_some() || dress::can_fade(h))).then_some(o.alphas[i]),
+                    no_title: o.no_titles && (was.no_title || dress::has_title(h)),
+                };
+                if dress != Dress::default() {
+                    want.insert(h.0 as WindowId, dress);
                 }
             }
         }
-        for id in self.painted.keys().filter(|id| !want.contains_key(id)) {
-            let _ = border(hwnd(*id), DWMWA_COLOR_DEFAULT);
+        for (id, was) in self.painted.iter().filter(|(id, _)| !want.contains_key(id)) {
+            dress::put(hwnd(*id), *was, Dress::default());
         }
         let before = std::mem::replace(&mut self.painted, want);
-        if self.painted.keys().any(|id| !before.contains_key(id)) {
-            // First on file, so the next start finds the color even when this one is stopped.
+        let is_new = |(id, now): (&WindowId, &Dress)| before.get(id).is_none_or(|was| was.changed(0, 0) != now.changed(0, 0));
+        if self.painted.iter().any(is_new) {
+            // First on file, so the next start can undo it even when this one is stopped.
             self.save(cloak::ours().iter());
         }
-        for (id, color) in self.painted.iter().filter(|(id, color)| before.get(id) != Some(color)) {
-            // Asked once. An app with administrator rights may refuse.
-            let _ = border(hwnd(*id), *color);
+        let mut measure = false;
+        for (id, now) in &self.painted {
+            let was = before.get(id).copied().unwrap_or_default();
+            measure |= was.no_title != now.no_title;
+            dress::put(hwnd(*id), was, *now);
+        }
+        if measure {
+            // A frame without a title has other edges.
+            self.told.clear();
+            self.later();
         }
         self.outline();
     }
@@ -971,6 +1021,70 @@ impl State {
         self.switched = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
         self.strikes.clear();
         self.apply(then);
+        self.jump(then.front);
+    }
+
+    /// Take the mouse pointer along to where the user goes.
+    fn jump(&self, to: Option<WindowId>) {
+        let Some(screen) = self.screens.get(self.desks.display()) else { return };
+        let mut at = POINT::default();
+        // SAFETY: Only writes the point. On a locked screen there is none.
+        if self.options.jump == CursorJump::Off || unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let inside = |r: Rect| (r.x..r.x + r.w).contains(&at.x) && (r.y..r.y + r.h).contains(&at.y);
+        let window = to.filter(|_| self.options.jump == CursorJump::Window).and_then(|id| {
+            // Its tile, because the window may still be on its way.
+            let tile = self.desks.places().into_iter().find_map(|(w, place)| match place {
+                Place::At(r) if w == id => Some(r),
+                _ => None,
+            });
+            tile.or_else(|| arrange::visible(self.face(id)))
+        });
+        let r = window.unwrap_or(screen.info.rect);
+        if !inside(r) {
+            // SAFETY: Only moves the pointer.
+            let _ = unsafe { SetCursorPos(r.x + r.w / 2, r.y + r.h / 2) };
+        }
+    }
+
+    /// Look where the mouse is a few times a second, as long as the user wants the keyboard to follow it.
+    fn watch_mouse(&mut self) {
+        // SAFETY: Thread timers without a window. The one removed was set here.
+        unsafe {
+            if self.options.follow && self.hover == 0 {
+                self.hover = SetTimer(None, 0, HOVER_MS, None);
+            } else if !self.options.follow && self.hover != 0 {
+                let _ = KillTimer(None, std::mem::take(&mut self.hover));
+            }
+        }
+    }
+
+    /// The keyboard goes to the window the mouse was moved to and rests on.
+    fn hover(&mut self) {
+        let mut at = POINT::default();
+        // SAFETY: Only reads the pointer, the buttons and the window below.
+        let (window, pressed) = unsafe {
+            if GetCursorPos(&mut at).is_err() {
+                return;
+            }
+            let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|k| GetAsyncKeyState(k.0.into()) < 0);
+            (root(WindowFromPoint(at).0 as WindowId), pressed)
+        };
+        let (last, over) = std::mem::replace(&mut self.mouse, (at, window));
+        // It rests for one round on a window it came to. Menus, Start and windows left alone keep the keyboard.
+        let rests = over == window && self.moved_to == Some(window);
+        if (last.x, last.y) != (at.x, at.y) {
+            self.moved_to = Some(window);
+        }
+        if !rests || pressed || self.paused.is_some() || self.drag.is_some() {
+            return;
+        }
+        self.moved_to = None;
+        let front = root(foreground());
+        if window != front && self.desks.holds(window) && self.desks.holds(front) {
+            raise::ask(self.face(window).0 as WindowId, true);
+        }
     }
 
     /// Show what belongs on screen, bring up the window to work in, then hide the rest. In this order the screen is never empty.
@@ -1050,7 +1164,7 @@ impl State {
     fn save<'a>(&self, hidden: impl Iterator<Item = &'a WindowId>) -> bool {
         let with_owner = |&id: &WindowId| Some((id, owner(id)?));
         let hidden = hidden.filter_map(with_owner).collect();
-        Journal { desks: self.desks.clone(), hidden, painted: self.painted.keys().filter_map(with_owner).collect() }.write(&self.path).is_ok()
+        Journal { desks: self.desks.clone(), hidden, painted: self.painted.iter().filter_map(|(&id, d)| Some(d.changed(id, owner(id)?))).collect() }.write(&self.path).is_ok()
     }
 
     /// Move windows that sit on another display than their workspace.
@@ -1066,8 +1180,8 @@ impl State {
 
     fn show_all(&mut self) {
         self.outline.hide();
-        for (id, _) in self.painted.drain() {
-            let _ = border(hwnd(id), DWMWA_COLOR_DEFAULT);
+        for (id, was) in self.painted.drain() {
+            dress::put(hwnd(id), was, Dress::default());
         }
         for id in cloak::ours() {
             if owner(id).is_none() {
@@ -1180,7 +1294,7 @@ mod tests {
         restore(&path);
         assert!(Journal::read(&path).hidden.is_empty());
         // A window number that no longer exists, or belongs to another process now, is dropped.
-        Journal { desks: Desks::default(), hidden: vec![(1, 4)], painted: vec![(1, 4)] }.write(&path).unwrap();
+        Journal { desks: Desks::default(), hidden: vec![(1, 4)], painted: vec![Changed { id: 1, pid: 4, alpha: true, no_title: true }] }.write(&path).unwrap();
         restore(&path);
         let left = Journal::read(&path);
         assert!(left.hidden.is_empty() && left.painted.is_empty());
@@ -1406,13 +1520,26 @@ mod tests {
         s.set_options(Options { rules: Some(Rules { gap: 0, edge: 0, edge_top: 0, ..rules }), ..s.options.clone() });
         check(&mut s, "without gaps");
         // Windows does not tell the color, only whether it took it.
-        border(hwnd(all[0]), 0x0000_ff00).unwrap();
+        dress::attribute(hwnd(all[0]), windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR, 0x0000_ff00).unwrap();
         let color = Color::rgb(0xf54927);
         s.set_options(Options { borders: [None, Some(color)], ..s.options.clone() });
-        assert_eq!(s.painted, all.iter().map(|&id| (id, 0x0027_49f5)).collect());
+        assert_eq!(s.painted, all.iter().map(|&id| (id, Dress { color: Some(0x0027_49f5), ..Dress::default() })).collect());
         assert_eq!(Journal::read(&s.path).painted.len(), all.len(), "a start after a crash gives the color back");
         s.set_options(Options { borders: [None; 2], ..s.options.clone() });
         assert!(s.painted.is_empty());
+        s.set_options(Options { no_titles: true, corners: WindowCorners::Square, ..s.options.clone() });
+        assert!(all.iter().all(|&id| !dress::has_title(hwnd(id))) && Journal::read(&s.path).painted.iter().all(|c| c.no_title));
+        check(&mut s, "without title bars");
+        s.set_options(Options { no_titles: false, corners: WindowCorners::Auto, ..s.options.clone() });
+        assert!(all.iter().all(|&id| dress::has_title(hwnd(id))) && s.painted.is_empty());
+        check(&mut s, "with title bars again");
+        // One that fades by itself is left alone, so take one that does not.
+        let h = hwnd(all[0]);
+        let faded = Dress { alpha: Some(128), ..Dress::default() };
+        dress::put(h, faded, Dress::default());
+        assert!(dress::can_fade(h));
+        dress::put(h, Dress::default(), Dress { alpha: Some(0), ..faded });
+        assert!(!dress::can_fade(h));
         // The keyboard stays where it is, so the thick frame is tried by itself.
         let around = Around {
             window: hwnd(all[0]),

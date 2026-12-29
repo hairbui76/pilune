@@ -18,6 +18,7 @@ pub mod desktop;
 pub mod dev;
 pub mod dl;
 pub mod downloads;
+mod dress;
 pub mod files;
 pub mod focus;
 pub mod find;

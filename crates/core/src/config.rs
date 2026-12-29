@@ -502,6 +502,14 @@ pub struct TilingConfig {
     pub border_other: String,
     /// How thick the frame around the window in use is. The others keep the thin one of Windows.
     pub border_width: u16,
+    /// How solid the window in use and the others are, in percent.
+    pub opacity: u8,
+    pub opacity_other: u8,
+    pub corners: WindowCorners,
+    pub hide_title_bars: bool,
+    pub cursor_jump: CursorJump,
+    /// The window under the mouse gets the keyboard.
+    pub focus_follows_mouse: bool,
     /// Apps that open floating, that Pilune leaves alone, and that open in one workspace. See [`crate::desks::AppRules`].
     pub float_apps: Vec<String>,
     pub ignore_apps: Vec<String>,
@@ -522,6 +530,12 @@ impl Default for TilingConfig {
             border: String::new(),
             border_other: String::new(),
             border_width: 3,
+            opacity: 100,
+            opacity_other: 100,
+            corners: WindowCorners::Auto,
+            hide_title_bars: false,
+            cursor_jump: CursorJump::Off,
+            focus_follows_mouse: false,
             float_apps: vec![],
             ignore_apps: vec![],
             workspace_apps: vec![],
@@ -537,6 +551,11 @@ impl TilingConfig {
     /// The colors of the frames around the window in use and around the others.
     pub fn borders(&self) -> [Option<crate::color::Color>; 2] {
         [&self.border, &self.border_other].map(|c| crate::color::hex(c).filter(|_| self.enabled))
+    }
+
+    /// From 0 to 255, for the window in use and the others. One that cannot be seen could not be found again.
+    pub fn alphas(&self) -> [u8; 2] {
+        [self.opacity, self.opacity_other].map(|p| if self.enabled { (u32::from(p.clamp(20, 100)) * 255 / 100) as u8 } else { 255 })
     }
 
     pub fn rules(&self) -> Option<crate::desks::Rules> {
@@ -560,6 +579,30 @@ pub enum NewWindows {
     #[default]
     Tile,
     Float,
+}
+
+/// The corners of windows. Windows 10 has only square ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowCorners {
+    /// As Windows and the app want.
+    #[default]
+    Auto,
+    Square,
+    Round,
+    Small,
+}
+
+/// When the mouse pointer goes along with the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorJump {
+    #[default]
+    Off,
+    /// To the display being worked on.
+    Display,
+    /// To each window.
+    Window,
 }
 
 /// What the key for full screen does.
@@ -1698,6 +1741,17 @@ border = \"\"
 border_other = \"\"
 # Pixels, for the window in use. 1 is the thin frame of Windows.
 border_width = 3
+# How solid the window in use and the others are, from 20 to 100 percent.
+opacity = 100
+opacity_other = 100
+# \"auto\", \"square\", \"round\" or \"small\".
+corners = \"auto\"
+# Some apps draw wrong without their title bar.
+hide_title_bars = false
+# The mouse pointer goes along when a key goes to another display or window: \"off\", \"display\" or \"window\".
+cursor_jump = \"off\"
+# The window under the mouse gets the keyboard.
+focus_follows_mouse = false
 # Rules for new windows: the program, and if you like part of the title after a colon, like \"chrome: DevTools\".
 # These float, these are left alone in every workspace.
 float_apps = []
@@ -2391,6 +2445,14 @@ fn u8_array(items: &[u8]) -> toml_edit::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_never_fades_so_far_that_it_is_lost() {
+        let tiling = |enabled, opacity| TilingConfig { enabled, opacity, opacity_other: 200, ..TilingConfig::default() };
+        assert_eq!(tiling(true, 80).alphas(), [204, 255]);
+        assert_eq!(tiling(true, 0).alphas(), [51, 255]);
+        assert_eq!(tiling(false, 80).alphas(), [255, 255], "only while tiling is on");
+    }
 
     #[test]
     fn uncommented_examples_load_together() {
