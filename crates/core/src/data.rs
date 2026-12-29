@@ -153,6 +153,8 @@ pub struct Workspace {
     pub shown: bool,
     /// The display it is on or opens on, when that is known.
     pub monitor: Option<MonitorId>,
+    /// Which way the next tile goes. `None` without Pilune's own tiling.
+    pub axis: Option<crate::tiling::Axis>,
     pub windows: Vec<WindowId>,
 }
 

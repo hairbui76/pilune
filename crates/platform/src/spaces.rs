@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn glazewm_comes_before_pilune_and_only_changes_are_sent() {
-        let ws = |name: &str| Workspace { name: name.into(), label: name.into(), focused: true, shown: true, monitor: None, windows: vec![] };
+        let ws = |name: &str| Workspace { name: name.into(), label: name.into(), focused: true, shown: true, monitor: None, axis: None, windows: vec![] };
         let sent = Arc::new(Mutex::new(vec![]));
         let to = sent.clone();
         let emit: Emit = Arc::new(move |e| {

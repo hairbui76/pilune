@@ -151,7 +151,7 @@ fn one_on_each_side_can_change_places() {
 
 #[test]
 fn the_workspace_widget_moves_like_any_other() {
-    let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, windows: w.into() };
+    let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, axis: None, windows: w.into() };
     let all = ["workspaces", "apps", "machine"];
     for bar in [false, true] {
         for id in all {
@@ -186,7 +186,7 @@ fn a_widget_drops_into_each_of_the_four_places() {
             (pilune_core::settings::RIGHT_END, "workspaces||machine|"),
             (pilune_core::settings::RIGHT_EDGE, "workspaces|||machine"),
         ] {
-            let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, windows: w.into() };
+            let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, axis: None, windows: w.into() };
             let mut b = Bench::on(bar, &[], &[]);
             b.app.config.bar.left_edge = vec!["workspaces".into(), "machine".into()];
             b.app.config.dock.workspaces = true;
@@ -280,7 +280,7 @@ fn the_bar_itself_takes_any_order_too() {
                 for after in [false, true] {
                     let mut b = Bench::on(true, &["apps", "machine"], &["quota"]);
                     b.app.config.dock.workspaces = workspaces;
-                    let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, windows: w.into() };
+                    let ws = |n: &str, shown, w: &[isize]| pilune_core::data::Workspace { name: n.into(), label: n.into(), focused: shown, shown, monitor: None, axis: None, windows: w.into() };
                     b.app.workspaces = Some(vec![ws("1", true, &[1]), ws("2", false, &[2]), ws("3", false, &[3])]);
                     b.draw();
                     b.drag(id, target, after);

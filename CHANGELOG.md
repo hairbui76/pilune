@@ -6,6 +6,7 @@
 - The windows of a workspace can share the screen instead of covering each other. Each window can also float or fill the screen, and the mouse or the keys move, resize and swap tiles. The window in use can have a colored border, with its color and width in Settings > Workspaces > Window borders, and Alt+Shift+O numbers the workspaces in use from 1 again. The rules and keys follow GlazeWM. Turn it on in Settings > Workspaces > Tiling.
 - Windows in the workspaces can be a little see-through, have square or round corners, or go without a title bar. The mouse pointer can go along when a key takes you to another display or window, and the keyboard can follow the mouse. All of it is off at first, in Settings > Workspaces > Tiling.
 - With workspaces on the primary display only, a window that you move to another display or open there fills it once, like a single tile. After that it is yours to move.
+- An icon after the workspaces shows whether the next window opens beside this one or below it. A click changes it, like Alt+V.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Workspaces > Single workspaces.
 - Pick a widget in Settings > Bar > Widgets to see its own settings right there.
 - You can set your own keys for windows and workspaces, also ones that start a program, with the commands GlazeWM uses. Settings > Workspaces > GlazeWM takes over its settings file and lists what Pilune does not have.

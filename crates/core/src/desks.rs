@@ -163,6 +163,8 @@ pub enum Tile {
     Set(Shape),
     /// Move the window to this workspace, counted from 0, and stay here.
     Leave(u8),
+    /// Like [`Tile::Turn`] for the tile used last, also when the keyboard is elsewhere.
+    TurnLast,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -680,6 +682,10 @@ impl Desks {
                 self.trees[desk].turn(at.map(|_| id));
                 Then::default()
             }
+            (Tile::TurnLast, _) => {
+                self.trees[desk].turn(self.last_tile(desk));
+                Then::default()
+            }
             (Tile::Cycle, Some(_)) => {
                 let want = if mode == Some(Mode::Tile) { Mode::Float } else { Mode::Tile };
                 let next = self.windows.iter().filter(|w| w.desk == desk && w.known && !w.minimized && !w.away && w.mode == want);
@@ -960,6 +966,11 @@ impl Desks {
         self.windows.iter().filter(|w| w.desk == desk && !w.minimized && !w.away).max_by_key(|w| w.used).map(|w| w.id)
     }
 
+    /// The tile last used in this workspace. The next one opens beside it.
+    fn last_tile(&self, desk: usize) -> Option<WindowId> {
+        self.windows.iter().filter(|w| w.desk == desk && w.tiled()).max_by_key(|w| w.used).map(|w| w.id)
+    }
+
     /// The window that should have the keyboard in the workspace being worked on.
     pub fn front(&self) -> Option<WindowId> {
         self.top(self.current())
@@ -1066,6 +1077,7 @@ impl Desks {
                 focused: !self.displays.is_empty() && self.current() == n,
                 shown: self.shown_on(n).is_some(),
                 monitor: Some(self.home(n)),
+                axis: self.rules.map(|_| self.trees[n].axis(self.last_tile(n))),
                 windows: self.windows.iter().filter(|w| w.desk == n && !w.away).map(|w| w.id).collect(),
             })
             .collect()
@@ -1395,6 +1407,32 @@ mod tests {
         d.displays(0, &names);
         d.sync(0, &[at(1, 10), at(2, 8)], |_, _| false);
         assert!(!d.holds(1) && d.holds(2), "windows on the extra displays are left alone");
+    }
+
+    #[test]
+    fn the_workspace_tells_where_the_next_tile_goes() {
+        let mut d = desks(&["a"], &[at(1, 0)]);
+        assert_eq!(d.list()[0].axis, None, "no tiling");
+        let mut now = tiles(&["a"], Rules::default());
+        now.sync(0, &[at(1, 0), at(2, 0)], |_, _| true);
+        d = now;
+        d.used(2);
+        let first = d.list()[0].axis.unwrap();
+        // The keyboard may be on another display.
+        d.tile(0, 99, Tile::TurnLast);
+        assert_eq!(d.list()[0].axis, Some(first.other()));
+        d.used(1);
+        assert_eq!(d.list()[0].axis, Some(first), "only the tile used last turned");
+        d.sync(1, &[at(1, 0), at(2, 0), at(3, 0)], |_, _| true);
+        d.tile(1, 3, Tile::Float);
+        d.used(1);
+        d.used(3);
+        d.tile(1, 3, Tile::TurnLast);
+        assert_eq!(d.list()[0].axis, Some(first.other()), "a floating window in use does not matter");
+        d.tile(1, 3, Tile::Focus(Dir::Left));
+        d.focus(2, 4);
+        d.tile(2, 0, Tile::TurnLast);
+        assert_eq!(d.list()[4].axis, Some(first.other()), "an empty workspace turns as a whole");
     }
 
     #[test]

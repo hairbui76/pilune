@@ -47,12 +47,12 @@ pub(super) fn page_w() -> f32 {
     PAGE_W.get()
 }
 
-/// Width of the content on the right.
 /// The widget on the bar whose settings are open.
 fn picked(cx: &Cx, s: &Settings) -> Option<WidgetId> {
     s.picked.filter(|&id| cx.app.zone_of(id).is_some())
 }
 
+/// Width of the content on the right.
 fn full_w() -> f32 {
     (page_w() - PAD * 2.0).min(MAX_W)
 }
@@ -149,6 +149,9 @@ pub fn settings(cx: &Cx, s: &Settings) -> N {
     } else {
         pilune_core::config::page::changed(s.tab, &cx.app.config)
     };
+    // A widget's own settings come from several pages, and none of those can be reset from here.
+    let widget = !searching && s.tab == Tab::Bar && s.arrange && picked(cx, s).is_some();
+    let changes = if widget { Tab::ALL.iter().flat_map(|&t| pilune_core::config::page::changed(t, &cx.app.config)).collect() } else { changes };
     let motion = if s.back { Motion::PageBack } else { Motion::PageForward };
     let page = if searching {
         "search".to_string()
@@ -236,7 +239,7 @@ pub fn settings(cx: &Cx, s: &Settings) -> N {
         };
         model.into_iter().chain([body]).collect()
     };
-    let page: Vec<N> = std::iter::once(head(cx, s, !changes.is_empty())).chain(main).collect();
+    let page: Vec<N> = std::iter::once(head(cx, s, !changes.is_empty() && !widget)).chain(main).collect();
     row([side(s, win_h), col(page).w(Len::Px(win_w - SIDE_W)).h(Len::Px(win_h))])
         .align(Align::Start)
         .size(win_w, win_h)
@@ -648,7 +651,11 @@ fn body(cx: &Cx, s: &Settings) -> Vec<N> {
     match s.tab {
         Tab::Hello => hello(cx, s),
         Tab::Bar if s.arrange => match picked(cx, s) {
-            Some(id) => widget_options(cx, s, id),
+            Some(id) => {
+                let mut rows = vec![on_the_bar(cx, id)];
+                rows.extend(widget_options(cx, s, id));
+                rows
+            }
             None => bar(cx, s),
         },
         Tab::Bar => bar_style(cx, s),
@@ -824,7 +831,6 @@ fn key_row(cx: &Cx, keys: &[&str], name: &str, sub: &str, on: bool, section: &st
     line(vec![words(name, sub), caps(keys).opacity(if on { 1.0 } else { 0.45 }), flip]).h(Len::Px(54.0))
 }
 
-/// Workspaces on the bar, who manages them, and the keys of Pilune's own.
 /// The options of the workspaces as a whole.
 fn workspace_group(cx: &Cx) -> N {
     let d = &cx.app.config.dock;
@@ -894,6 +900,7 @@ fn workspace_group(cx: &Cx) -> N {
     group("Workspace", rows)
 }
 
+/// Workspaces on the bar, who manages them, and the keys of Pilune's own.
 fn workspaces(cx: &Cx, s: &Settings) -> Vec<N> {
     let d = &cx.app.config.dock;
     let own = d.workspaces && d.workspace_source != WorkspaceSource::Glazewm;
@@ -1615,26 +1622,6 @@ fn about_picked(cx: &Cx, s: &Settings, missing: &[(WidgetId, &'static str)]) -> 
         ellipsis(why.unwrap_or(settings::zone_name(zone)), 13.0, 500).color(if why.is_some() { WARN } else { MUTED }),
     ])
     .grow()];
-    let parts = cx.app.bar_parts(id);
-    kids.extend((parts.len() > 1).then(|| {
-        let chips = parts.into_iter().map(|(part, on)| {
-            let name = super::cards::part_name(part);
-            let n = row([text(name, 13.0, 600).color(if on { WHITE } else { MUTED })])
-                .h(Len::Px(28.0))
-                .pad(11.0, 0.0, 11.0, 0.0)
-                .center()
-                .radius(9.0)
-                .hover(HOVER);
-            let n = if on { n.bg(cx.theme().accent.alpha(0.3)) } else { n };
-            let label = if on { tf!("Ẩn {name} trên thanh", "Hide {name} on bar") } else { tf!("Hiện {name} trên thanh", "Show {name} on bar") };
-            n.button(label, act(Do::Part(id, part)))
-        });
-        row(chips.collect::<Vec<_>>()).gap(2.0).pad(2.0, 0.0, 2.0, 0.0).h(Len::Px(32.0)).align(Align::Center).radius(11.0).bg(WHITE.alpha(0.07))
-    }));
-    if id != "wallpaper" {
-        let to = Zone::ALL.map(|z| (settings::zone_name(z), z == zone, act(Do::Zone(id, z))));
-        kids.push(segments(cx, t!("Chỗ trên thanh", "Place on the bar"), &to));
-    }
     if id != settings::STATUS_ID {
         kids.push(button(t!("Bỏ khỏi thanh", "Remove from bar"), act(Do::Place(id, None))));
     }
@@ -1642,6 +1629,23 @@ fn about_picked(cx: &Cx, s: &Settings, missing: &[(WidgetId, &'static str)]) -> 
 }
 
 // ---- Each widget's own settings ----
+
+/// Where a widget is and which of its parts show.
+fn on_the_bar(cx: &Cx, id: WidgetId) -> N {
+    let mut rows = vec![];
+    if let Some(zone) = cx.app.zone_of(id).filter(|_| id != "wallpaper") {
+        let to = Zone::ALL.map(|z| (settings::zone_name(z), z == zone, act(Do::Zone(id, z))));
+        rows.push(setting(t!("Chỗ trên thanh", "Place on the bar"), "", segments(cx, t!("Chỗ trên thanh", "Place on the bar"), &to)));
+    }
+    let parts = cx.app.bar_parts(id);
+    if parts.len() > 1 {
+        rows.extend(parts.into_iter().map(|(part, on)| {
+            let name = super::cards::part_name(part);
+            setting(name, "", onoff(cx, name, on, act(Do::Part(id, part))))
+        }));
+    }
+    if rows.is_empty() { row([]) } else { group(t!("Trên thanh", "On the bar"), rows) }
+}
 
 /// The settings of one widget on the bar. The page of their subject shows the same groups.
 fn widget_options(cx: &Cx, s: &Settings, id: WidgetId) -> Vec<N> {

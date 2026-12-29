@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn windows_in_other_workspaces_are_left_alone() {
         let mut app = app(vec![entry("a", &[(1, 5), (2, 9)]), entry("b", &[(3, 7)])]);
-        let ws = |name: &str, shown, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused: shown, shown, monitor: None, windows };
+        let ws = |name: &str, shown, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused: shown, shown, monitor: None, axis: None, windows };
         app.on(1, Msg::Event(Event::Workspaces(Some(vec![ws("1", true, vec![1, 3]), ws("2", false, vec![2])]))));
         assert_eq!(app.windows_on(0), 2);
         assert_eq!(run(&mut app, 2, Do::Grid(Grid::Halves)), [Ask::Grid(Grid::Halves, 0, vec![3, 1])]);

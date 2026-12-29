@@ -256,7 +256,7 @@ mod tests {
     fn it_can_stay_in_the_workspace_in_use() {
         let mut app = app();
         app.config.start.alt_tab_this_workspace = true;
-        let desk = |name: &str, focused, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused, shown: focused, monitor: None, windows };
+        let desk = |name: &str, focused, windows| crate::data::Workspace { name: name.into(), label: name.into(), focused, shown: focused, monitor: None, axis: None, windows };
         app.workspaces = Some(vec![desk("1", true, vec![1, 4]), desk("2", false, vec![3])]);
         key(&mut app, NEXT);
         assert_eq!(app.switch.as_ref().unwrap().windows, [1, 4, 2], "window 2 is in no workspace");

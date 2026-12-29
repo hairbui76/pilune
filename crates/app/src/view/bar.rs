@@ -7,7 +7,9 @@ use pilune_core::app::{BarItem, Pill};
 use pilune_core::color::{BLACK, Color, MUTED, OK, WARN, WHITE};
 use pilune_core::config::{Magnify, group_key};
 use pilune_core::data::{AppEntry, Battery, Bitmap, Pic, Quota, QuotaKind, QuotaState, Rect, TrayClick, TrayIcon, TrayId, Workspace};
-use pilune_core::msg::{Action, Card, Menu, Place, Tab};
+use pilune_core::desks::Tile;
+use pilune_core::msg::{Action, Card, Hot, Menu, Place, Tab};
+use pilune_core::tiling::Axis;
 use pilune_core::settings::{self, Part, Zone};
 use pilune_core::widget::{WidgetId, intern};
 use pilune_ui::node::{Align, Fill, Gesture, Key, Kind, Len, Motion, Node, Shape, col, icon, pic, row, shape, stack, text};
@@ -875,12 +877,36 @@ fn workspace_row(cx: &Cx, list: &[&Workspace], step: usize, start: bool) -> Node
     let h = bar_h(cx);
     let mut kids = Vec::with_capacity(list.len() + 1);
     let shown = list.iter().filter(|w| step > 0 || w.shown).map(|w| workspace_chip(cx, w, icons));
-    for chip in start.then(|| start_chip(cx)).into_iter().chain(shown) {
+    let axis = list.iter().find(|w| w.focused).and_then(|w| w.axis).map(|axis| axis_chip(cx, axis));
+    for chip in start.then(|| start_chip(cx)).into_iter().chain(shown).chain(axis) {
         // The cluster can be taller than the bar when the bar is at the bottom, see `dock_slot`.
         let chip = row([chip]).h(Len::Px(h)).align(Align::Center);
         kids.push(if cx.below() { row([chip]).h(Len::Px(dock_height(cx))).align(Align::End) } else { chip });
     }
     island(cx, row(kids).gap(CHIP_INSET).align(Align::Start), CHIP_INSET, CHIP_INSET)
+}
+
+/// Which way the next window goes, side by side or one above the other. A click turns it, like Alt+V.
+fn axis_chip(cx: &Cx, axis: Axis) -> Node<Action> {
+    const LONG: f32 = 13.0;
+    const SHORT: f32 = 5.5;
+    let h = bar_h(cx) - 2.0 * CHIP_INSET;
+    let (across, tip) = match axis {
+        Axis::Row => (true, t!("Cửa sổ kế tiếp mở bên cạnh", "The next window opens beside this one")),
+        Axis::Column => (false, t!("Cửa sổ kế tiếp mở bên dưới", "The next window opens below this one")),
+    };
+    let (w, tall) = if across { (SHORT, LONG) } else { (LONG, SHORT) };
+    let pane = |strong: f32| Node::new(Kind::Space).size(w, tall).radius(1.5).bg(WHITE.alpha(strong));
+    let panes = [pane(0.95), pane(0.5)];
+    let sign = if across { row(panes) } else { col(panes) };
+    row([sign.gap(2.0)])
+        .center()
+        .size(h, h)
+        .radius(chip_radius(cx))
+        .bg(WHITE.alpha(0.08))
+        .key(Key::of("workspace-axis"), Motion::Slide)
+        .button(t!("Đổi hướng xếp cửa sổ", "Turn the tiling direction"), Action::Hot(Hot::Tile(Tile::TurnLast)))
+        .tip(tip)
 }
 
 fn workspace_chip(cx: &Cx, w: &Workspace, icons: usize) -> Node<Action> {

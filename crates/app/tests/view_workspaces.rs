@@ -22,7 +22,7 @@ fn app(ink: &Ink) -> App {
             app.window_apps.push(WindowApp { window, id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone() });
         }
         let name = (i + 1).to_string();
-        list.push(Workspace { label: name.clone(), name, focused: i == 4, shown: i == 4, monitor: None, windows });
+        list.push(Workspace { label: name.clone(), name, focused: i == 4, shown: i == 4, monitor: None, axis: None, windows });
     }
     app.workspaces = Some(list);
     app
@@ -54,6 +54,29 @@ fn start_stays_and_workspaces_replace_the_apps() {
     app.workspaces = None;
     let on = found(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Apps));
     assert!(on.iter().any(|a| matches!(a, Action::AppClick(_))), "without GlazeWM the app icons are back");
+}
+
+#[test]
+fn an_icon_beside_the_workspaces_turns_the_tiles() {
+    use pilune_core::desks::Tile;
+    use pilune_core::tiling::Axis;
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let turn = Action::Hot(pilune_core::msg::Hot::Tile(Tile::TurnLast));
+    let bar = |app: &App| view::cluster(&Cx::new(app, 0, &ink), Cluster::Apps);
+    assert!(!found(&bar(&app)).contains(&turn), "only with Pilune's own tiling");
+    let dir = std::env::var_os("PILUNE_OUT");
+    for (axis, name) in [(Axis::Row, "axis-row.png"), (Axis::Column, "axis-column.png")] {
+        app.workspaces.iter_mut().flatten().for_each(|w| w.axis = Some(axis));
+        let n = bar(&app);
+        assert!(found(&n).contains(&turn));
+        if let Some(dir) = &dir {
+            let n = row([n]).pad(20.0, 20.0, 20.0, 20.0).bg(pilune_core::color::Color::rgb(0x303840));
+            let l = layout(&ink, &n, f32::INFINITY, 80.0);
+            save_png(&paint(&ink, &n, &l, 2.0), &std::path::Path::new(dir).join(name)).unwrap();
+        }
+    }
+    assert!(app.on(5, Msg::Do(0, turn)).contains(&Effect::Tile(Tile::TurnLast)));
 }
 
 #[test]

@@ -179,7 +179,7 @@ fn workspaces(answer: &Value) -> Option<Vec<Workspace>> {
                 let mut windows = vec![];
                 collect(w, &mut windows);
                 let flag = |key: &str| w[key].as_bool().unwrap_or(false);
-                Some(Workspace { name, label, focused: flag("hasFocus"), shown: flag("isDisplayed"), monitor: None, windows })
+                Some(Workspace { name, label, focused: flag("hasFocus"), shown: flag("isDisplayed"), monitor: None, axis: None, windows })
             })
             .collect(),
     )

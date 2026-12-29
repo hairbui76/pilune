@@ -5025,7 +5025,7 @@ mod tests {
     fn workspaces_replace_the_apps_only_when_wanted_and_running() {
         let mut app = mk_app();
         let ws = |name: &str, shown, windows: &[WindowId]| Workspace {
-            name: name.into(), label: name.into(), focused: shown, shown, monitor: None, windows: windows.into(),
+            name: name.into(), label: name.into(), focused: shown, shown, monitor: None, axis: None, windows: windows.into(),
         };
         let send = |app: &mut App, list| app.on(1, Msg::Event(Event::Workspaces(list)));
         let list = vec![ws("1", false, &[11, 12, 13]), ws("2", true, &[]), ws("3", false, &[])];

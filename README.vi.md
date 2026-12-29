@@ -323,7 +323,7 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Alt+U, P, I, O | Thu hẹp, nới rộng, làm thấp, làm cao cửa sổ |
 | Alt+R | Đổi cỡ chỉ bằng H, J, K, L hoặc mũi tên. Esc, Enter hay gõ phím khác thì thôi |
 | Alt+Shift+Enter | Mở terminal đã chọn trong Cài đặt |
-| Alt+V | Mở cửa sổ kế tiếp ở bên cạnh hay ở dưới |
+| Alt+V | Mở cửa sổ kế tiếp ở bên cạnh hay ở dưới. Biểu tượng sau dãy workspace cho biết hướng nào, bấm vào để đổi |
 | Alt+Shift+Space, Alt+T, Alt+F, Alt+M | Cho nổi, xếp ô, toàn màn hình, thu nhỏ. Bấm lại thì về như trước |
 | Alt+A, Alt+S | Workspace có cửa sổ ở trước hoặc sau |
 | Alt+Shift+O | Đánh số lại các workspace đang dùng từ 1 cho liền nhau |
