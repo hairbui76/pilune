@@ -27,8 +27,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE,
-    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
     HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
     PostThreadMessageW, SW_MAXIMIZE, SetCursorPos, WindowFromPoint, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
     SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_EX_APPWINDOW, WS_THICKFRAME,
@@ -970,8 +970,11 @@ impl State {
     /// The window that gets the frame when this one is in use: a window of the workspaces, its dialog in front of it, or one
     /// of Pilune's own such as Settings. Not the bar, menus or windows left alone.
     fn framed(&self, front: WindowId) -> Option<HWND> {
-        let (id, h) = (root(front), hwnd(front));
-        if self.desks.holds(id) {
+        let h = hwnd(front);
+        // `root` stops at a dialog that is no popup, although it has an owner.
+        // SAFETY: Only reads. Windows does not let owners form a circle.
+        let owner_of = |&id: &WindowId| unsafe { GetWindow(hwnd(id), GW_OWNER) }.ok().filter(|o| !o.is_invalid()).map(|o| root(o.0 as WindowId));
+        if let Some(id) = std::iter::successors(Some(root(front)), owner_of).find(|&id| self.desks.holds(id)) {
             let face = self.face(id);
             return Some(if h != face && dress::has_title(h) { h } else { face });
         }
@@ -1338,7 +1341,7 @@ impl State {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, FindWindowExW, PM_REMOVE, PeekMessageW, PostQuitMessage, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
+        CreateWindowExW, FindWindowExW, PM_REMOVE, PeekMessageW, PostQuitMessage, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WS_CAPTION, WS_OVERLAPPEDWINDOW, WS_POPUPWINDOW,
         PostMessageW,
     };
 
@@ -1370,14 +1373,15 @@ mod tests {
             unsafe { CreateWindowExW(ex, w!("STATIC"), w!("Pilune test"), style, 0, 0, 400, 300, parent, None, None, None) }.unwrap()
         };
         let main = make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, None);
-        let dialog = make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, Some(main));
+        let dialog = make(WINDOW_EX_STYLE(0), WS_POPUPWINDOW | WS_CAPTION, Some(main));
+        let no_popup = make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, Some(main));
         let menu = make(WINDOW_EX_STYLE(0), WS_POPUPWINDOW, Some(main));
         let settings = make(WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, None);
         let framed = |s: &State, h: HWND| s.framed(h.0 as WindowId);
         assert_eq!((framed(&s, settings), framed(&s, main)), (Some(settings), None));
         s.desks.displays(0, &["a".into()]);
         s.desks.sync(0, &[Seen { id: main.0 as WindowId, pid: std::process::id(), ..Seen::default() }], |_, _| true);
-        assert_eq!([main, dialog, menu].map(|h| framed(&s, h)), [Some(main), Some(dialog), Some(main)]);
+        assert_eq!([main, dialog, no_popup, menu].map(|h| framed(&s, h)), [Some(main), Some(dialog), Some(no_popup), Some(main)]);
         for h in [settings, main] {
             // SAFETY: Made above on this thread. The windows it owns go with it.
             unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h) }.unwrap();
