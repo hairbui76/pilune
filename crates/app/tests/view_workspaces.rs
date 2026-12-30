@@ -591,6 +591,7 @@ fn the_frame_has_colors_to_pick_and_a_width() {
     assert!(app.on(2, Msg::Do(0, Action::Settings(Do::BorderWidth(7)))).iter().all(|e| !matches!(e, Effect::EditConfig(_))));
     let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
     assert_eq!(saved(&fx).tiling.border_width, 7);
+    assert_eq!(app.config.tiling.border_width, 3, "the new file changes it, so that the windows get the new width");
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
     let n = page(&app);
     let l = layout(&ink, &n, view::settings::SIZE.0, view::settings::SIZE.1);

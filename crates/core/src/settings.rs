@@ -1429,7 +1429,6 @@ impl App {
             }
             Do::FinishSize => {
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.border_width.take()) {
-                    self.config.tiling.border_width = value.into();
                     put(fx, "tiling", "border_width", Value::Int(value.into()));
                 }
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_side.take()) {
