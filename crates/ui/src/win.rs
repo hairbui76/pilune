@@ -7496,7 +7496,7 @@ mod tests {
         win.origin(0, 0, 1.);
         let (id, page) = (Key::of("window"), Key::of("page"));
         let shown = |w: f32, h: f32| {
-            let list = col([Node::new(Kind::Space).size(50., 2000.).bg(OK)]).size(w, h).scroll().key(page, Motion::Slide);
+            let list = col([Node::new(Kind::Space).size(50., 2000.).bg(OK).key(Key::of("child"), Motion::Slide)]).size(w, h).scroll().key(page, Motion::Slide);
             win.set(vec![Frame { id, ..at_origin(row([list]), w, h) }]);
             win.inner.state.borrow().frames[0].view.holder_size(page)
         };
