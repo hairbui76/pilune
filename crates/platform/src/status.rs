@@ -69,8 +69,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{
-    GetSystemPowerStatus, HPOWERNOTIFY, POWERBROADCAST_SETTING, PowerSettingRegisterNotification,
-    PowerSettingUnregisterNotification, RegisterSuspendResumeNotification, SYSTEM_POWER_STATUS,
+    GetSystemPowerStatus, HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
+    RegisterSuspendResumeNotification, SYSTEM_POWER_STATUS, UnregisterPowerSettingNotification,
     UnregisterSuspendResumeNotification,
 };
 use windows::Win32::System::Registry::{
@@ -832,14 +832,13 @@ struct AudioBinding {
     last_volume: Arc<Mutex<Option<Volume>>>,
 }
 
+/// Asks Windows to send `PBT_POWERSETTINGCHANGE` for `guid` to the window.
+///
+/// `PowerSettingRegisterNotification` takes only a service or a callback, not a window.
 fn register_power(h: HWND, guid: windows::core::GUID, handles: &mut Vec<HPOWERNOTIFY>) {
-    let mut reg: *mut c_void = std::ptr::null_mut();
     // SAFETY: Cửa sổ ẩn còn sống, mỗi đăng ký thành công được gỡ khi dừng.
-    let rc = unsafe {
-        PowerSettingRegisterNotification(&guid, DEVICE_NOTIFY_WINDOW_HANDLE, HANDLE(h.0), &mut reg)
-    };
-    if rc == ERROR_SUCCESS && !reg.is_null() {
-        handles.push(HPOWERNOTIFY(reg as isize));
+    if let Ok(reg) = unsafe { RegisterPowerSettingNotification(HANDLE(h.0), &guid, DEVICE_NOTIFY_WINDOW_HANDLE) } {
+        handles.push(reg);
     }
 }
 
@@ -905,7 +904,7 @@ impl StatusUi {
         } else if !has_battery() {
             for h in self.battery_handles.drain(..) {
                 // SAFETY: Chỉ gỡ đăng ký pin của cửa sổ này một lần.
-                unsafe { let _ = PowerSettingUnregisterNotification(h); }
+                unsafe { let _ = UnregisterPowerSettingNotification(h); }
             }
         }
         if self.last_battery == Some(bat) {
@@ -997,9 +996,9 @@ impl StatusUi {
             }
         }
         for h in self.power_handles.drain(..).chain(self.battery_handles.drain(..)) {
-            // SAFETY: Gỡ từng đăng ký PowerSettingRegisterNotification đã cấp.
+            // SAFETY: Gỡ từng đăng ký RegisterPowerSettingNotification đã cấp.
             unsafe {
-                let _ = PowerSettingUnregisterNotification(h);
+                let _ = UnregisterPowerSettingNotification(h);
             }
         }
         if let Some(h) = self.suspend_handle.take() {
@@ -3401,6 +3400,55 @@ pub(crate) fn lang_code_from_locale(locale: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows sends the current value right after a registration that works, also on a PC without a battery.
+    #[test]
+    fn windows_reports_power_settings_to_the_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
+        thread_local! {
+            static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        unsafe extern "system" fn on_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if msg == WM_POWERBROADCAST && wp.0 as u32 == PBT_POWERSETTINGCHANGE && lp.0 != 0 {
+                // SAFETY: Windows truyền con trỏ POWERBROADCAST_SETTING hợp lệ suốt WM_POWERBROADCAST.
+                let setting = unsafe { (*(lp.0 as *const POWERBROADCAST_SETTING)).PowerSetting };
+                if setting == GUID_ACDC_POWER_SOURCE {
+                    SEEN.set(true);
+                }
+            }
+            // SAFETY: Tin khác giao lại cho Windows.
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
+        }
+        let class = w!("Pilune.PowerTest");
+        // SAFETY: Cửa sổ ẩn, đăng ký và vòng tin đều thuộc luồng kiểm thử này và được gỡ ở cuối.
+        unsafe {
+            let hinst = HINSTANCE(GetModuleHandleW(None).unwrap().0);
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(on_message),
+                hInstance: hinst,
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst), None).unwrap();
+            let mut handles = Vec::new();
+            register_power(h, GUID_ACDC_POWER_SOURCE, &mut handles);
+            let registered = handles.len();
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while !SEEN.get() && std::time::Instant::now() < end {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for handle in handles {
+                let _ = UnregisterPowerSettingNotification(handle);
+            }
+            let _ = DestroyWindow(h);
+            assert_eq!(registered, 1, "Windows từ chối đăng ký");
+        }
+        assert!(SEEN.get(), "Windows không gửi trạng thái nguồn");
+    }
 
     #[test]
     fn wifi_log_contains_only_api_and_code_once() {
