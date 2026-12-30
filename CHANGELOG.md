@@ -30,6 +30,7 @@
 - Plugins you installed show up in the widget gallery.
 - The Settings window can be resized and maximized, and fills the place a tiling window manager gives it.
 - An old reminder no longer pops up again each time Pilune starts.
+- The battery percentage follows every change. It could stay on an old number until the charger was plugged in or out.
 
 ## 0.1.6 (2026-12-30)
 
