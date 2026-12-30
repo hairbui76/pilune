@@ -15,17 +15,17 @@
 - A window that opens from a link or another app comes to the front at once instead of flashing behind the others.
 - An icon after the workspaces shows whether new and dragged windows go side by side or below each other. A click changes it, like Alt+V, and each workspace keeps its direction until you change it.
 - Workspaces can have names, stay on the bar while they are empty and open on a display of your choice. Set this in Settings > Workspaces > Single workspaces.
-- Pick a widget in Settings > Bar > Widgets to see its own settings right there.
+- Pick a widget in Settings > Bar widgets to see its own settings right there.
 - You can set your own keys for windows and workspaces, also ones that start a program, with the commands GlazeWM uses. Settings > Workspaces > GlazeWM takes over its settings file and lists what Pilune does not have.
 - An app can always float, be left alone or open in a chosen workspace. Set this in Settings > Workspaces > Rules for new windows.
 - Workspaces return to a display when it is plugged in again. Alt+Shift+A, F, D and S take a workspace to the display on the left, right, above or below, and each bar can list only the workspaces of its display.
-- Alt+Tab can stay within the workspace in use. Turn it on in Settings > Workspaces.
+- Alt+Tab can stay within the workspace in use. Turn it on in Settings > Window switcher.
 - The date stays beside the time on the bar. It no longer comes and goes with what the pill shows.
 - Notifications can wait behind an icon on the bar. New ones still show on the pill for a few seconds first, or not at all if you prefer. Turn it on in Settings > Notifications.
-- Settings > Bar has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
+- Settings > Position and hiding has sliders for how round the floating clusters and the pill are, and for the gap to the left and right screen edges.
 - The main panel has the buttons of the pill's right-click menu, and a right-click on the panel opens that menu.
-- The workspaces are a widget of their own in Settings > Bar > Widgets, so they can go before or after any other and stand beside the app icons.
-- The bar has four places for widgets: both screen edges and both sides of the pill. Drag a widget there on the bar or in Settings > Bar > Widgets, where the preview now matches the bar.
+- The workspaces are a widget of their own in Settings > Bar widgets, so they can go before or after any other and stand beside the app icons.
+- The bar has four places for widgets: both screen edges and both sides of the pill. Drag a widget there on the bar or in Settings > Bar widgets, where the preview now matches the bar.
 - The Win+X menu has Sleep, Hibernate, Sign out, Restart and Shut down. The last three ask once more before they close your apps.
 - Plugins you installed show up in the widget gallery.
 - The Settings window can be resized and maximized, and fills the place a tiling window manager gives it.
