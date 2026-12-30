@@ -55,6 +55,7 @@ static KINDS: &[Kind] = &[
     Kind { ids: &["network"], start: traffic::start },
     Kind { ids: &["ping"], start: ping::start },
     Kind { ids: &["disks","cleanup"], start: disks::start },
+    Kind { ids: &["disk_busy"], start: disks::start_busy },
     Kind { ids: &["recycle_bin"], start: bin::start },
     Kind { ids: &["battery"], start: battery::start_battery },
     Kind { ids: &["device_batteries"], start: receiver::start },

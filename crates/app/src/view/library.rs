@@ -562,6 +562,7 @@ pub(super) fn github_cluster(cx: &Cx) -> Node<Action> {
 
 pub(super) fn walls_cluster(cx: &Cx) -> Node<Action> {
     let thumb = match &cx.theme().thumb {
+        Some(p) if cx.edge.vertical() => pic(p, 28., 28.).radius(9.),
         Some(p) => pic(p, 42.0, 26.0).radius(13.0),
         None => blank(Len::Px(42.0), 26.0).bg(TILE).radius(13.0),
     };

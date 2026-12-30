@@ -229,11 +229,15 @@ fn target_missing(path: &str, exists: std::io::Result<bool>) -> bool {
     matches!(exists, Ok(false)) && !path.contains('%')
 }
 
+fn missing_target_file(path: &str) -> bool {
+    target_missing(path, Path::new(path).try_exists())
+}
+
 fn resolve_command_target(cmd: &str) -> (String, bool) {
     let Some(mut exe) = extract_exe_path(cmd, expand_env_win32, |p| Path::new(p).exists()) else {
-        return (String::new(), true);
+        return (String::new(), false);
     };
-    if !target_missing(&exe, Path::new(&exe).try_exists()) {
+    if !missing_target_file(&exe) {
         return (exe, false);
     }
     if !exe.contains(['\\', '/'])
@@ -649,11 +653,11 @@ fn collect_folder(
         let (target_path, missing, deletable) = if is_lnk {
             match read_link_command(&p) {
                 Some((target, _)) => {
-                    let missing = !Path::new(&target).exists();
+                    let missing = missing_target_file(&target);
                     let deletable = missing && gone_for_good(&target);
                     (target, missing, deletable)
                 }
-                None => (p.to_string_lossy().into_owned(), true, false),
+                None => (p.to_string_lossy().into_owned(), false, false),
             }
         } else {
             (p.to_string_lossy().into_owned(), false, false)
@@ -808,7 +812,7 @@ fn collect_store_apps(scope: &RegScope, out: &mut Vec<StartupItem>) {
             let (name, icon, exe_path, missing) = if scope.is_real() {
                 if let Some(dir) = package_install_dir(&pfn) {
                     let (disp, aumid, exe) = parse_appx_meta(&dir, &pfn);
-                    let gone = exe.as_deref().is_some_and(|p| !Path::new(p).exists());
+                    let gone = exe.as_deref().is_some_and(missing_target_file);
                     let ic = aumid
                         .as_deref()
                         .and_then(|a| icons::icon_for_app(a, exe.as_deref(), None, ICON_PX))
@@ -819,7 +823,7 @@ fn collect_store_apps(scope: &RegScope, out: &mut Vec<StartupItem>) {
                         });
                     (disp, ic, exe.unwrap_or_default(), gone)
                 } else {
-                    (pfn.split('_').next().unwrap_or(&pfn).to_string(), None, String::new(), true)
+                    (pfn.split('_').next().unwrap_or(&pfn).to_string(), None, String::new(), false)
                 }
             } else {
                 let fallback = pfn.split('_').next().unwrap_or(&pfn).to_string();
@@ -1673,6 +1677,11 @@ mod tests {
         assert_eq!(parse_approved(&[6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(true));
         assert_eq!(parse_approved(&[7, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]), Some(false));
         assert_eq!(parse_approved(&[2, 0]), None);
+    }
+
+    #[test]
+    fn other_pc_unresolved_link_or_store_target_is_not_missing() {
+        assert!(!missing_target_file(r"%PILUNE_UNKNOWN_ROOT_61A9%\tool.exe"));
     }
 
     #[test]

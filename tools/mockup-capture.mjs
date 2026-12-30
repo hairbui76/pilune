@@ -81,14 +81,14 @@ const decodePng = b => { // chỉ cần RGBA 8 bit không đan xen, đúng loạ
 };
 const icon = async () => {
   const css = readFileSync(join(root, 'docs/mockup/assets/icons.css'), 'utf8'), svg = {};
-  for (const m of css.matchAll(/\.([fkti]-[a-z0-9-]+)\{--i:url\("data:image\/svg\+xml,(.*?)"\)/g)) svg[m[1]] ??= decodeURIComponent(m[2]);
-  const app = [...new Set([...css.matchAll(/\.((?:i-app|t)-[a-z0-9-]+)\{/g)].map(m => m[1]))].sort(), colored = [...Object.keys(svg).filter(n => n[0] != 'f' && !app.includes(n)).sort(), ...app], solid = [], rejected = [];
+  for (const m of css.matchAll(/\.([fkmti]-[a-z0-9-]+)\{--i:url\("data:image\/svg\+xml,(.*?)"\)/g)) svg[m[1]] ??= decodeURIComponent(m[2]);
+  const app = [...new Set([...css.matchAll(/\.((?:i-app|t)-[a-z0-9-]+)\{/g)].map(m => m[1]))].sort(), colored = [...Object.keys(svg).filter(n => !'fm'.includes(n[0]) && !app.includes(n)).sort(), ...app], solid = [], rejected = [];
   for (const n of Object.keys(svg).sort()) {
-    const s = svg[n], net = /^i-(claude|github|openai|copilot|cursor|opencode|grok|ollama|rust)$/.test(n); if (n[0] != 'f' && !net) continue;
+    const s = svg[n], net = /^i-(claude|github|openai|copilot|cursor|opencode|grok|ollama|rust)$/.test(n); if (!'fm'.includes(n[0]) && !net) continue;
     if (/<(circle|rect|g[^>]*transform|ellipse|line|poly)/.test(s) || /<path[^>]*transform/.test(s)) { rejected.push(n); continue; }
     const vb = +s.match(/viewBox=['"][\d.-]+ [\d.-]+ ([\d.]+)/)[1], net1 = [...s.matchAll(/ d=['"]([^'"]+)['"]/g)].map(x => x[1]), d = net1.join(' ');
     if (net1.slice(1).some(x => x[0] == 'm')) { rejected.push(n); continue; }
-    solid.push([n[0] == 'f' ? n : 'm' + n.slice(1), vb, d, /fill-rule=['"]evenodd/.test(s)]);
+    solid.push(['fm'.includes(n[0]) ? n : 'm' + n.slice(1), vb, d, /fill-rule=['"]evenodd/.test(s)]);
   }
   // npm install --no-save simple-icons@15.0.0
   const services = readFileSync(join(root, 'crates/core/src/widget/services.rs'), 'utf8');

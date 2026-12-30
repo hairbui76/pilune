@@ -25,7 +25,8 @@ const INNER: f32 = 13.0;
 const CARD_TOP: f32 = 52.0;
 const EDGE: f32 = 14.0;
 /// Icon nằm trên phần trắng của thanh trượt.
-const ON_WHITE: Color = Color::rgb(0x3a3a3c);
+/// Icon on the filled part of a thick slider.
+pub(crate) const ON_WHITE: Color = Color::rgb(0x3a3a3c);
 const SHADE: Color = WHITE.alpha(0.15);
 const HOVER: Color = WHITE.alpha(0.07);
 
@@ -46,6 +47,7 @@ pub fn control(cx: &Cx, page: ControlPage) -> Node<Action> {
     let motion = if cx.app.back { Motion::PageBack } else { Motion::PageForward };
     let mut right = PAD;
     let mut body = col(kids).key(Key::at("control", page as u8), motion);
+    super::button_feedback(&mut body, Some("control-button"));
     if layout(cx.ink, &body, FULL, f32::INFINITY).rect.h > room {
         // As in the other cards: the right margin belongs to the scrolling area and holds the scrollbar.
         body = body.pad(0.0, 0.0, PAD, 0.0).max_h(room).scroll();
@@ -108,12 +110,16 @@ fn round(cx: &Cx, key: Key, image: &'static str, on: bool) -> Node<Action> {
 }
 
 fn round_button(cx: &Cx, name: &str, image: &'static str, on: bool, action: Action) -> Node<Action> {
-    round(cx, Key::at("control-round", name), image, on).button(name, action)
+    round(cx, Key::at("control-round", name), image, on)
+        .radius(17.0)
+        .hover(HOVER)
+        .key(Key::at("control-press", name), Motion::Slide)
+        .button(name, action)
 }
 
 fn switch(cx: &Cx, name: &str, on: bool, action: Action) -> Node<Action> {
     // Vùng bấm cao 28 px, công tắc vẽ 25 px.
-    row([super::cards::switch(cx, name, on)]).center().size(42.0, 28.0).button(name, action)
+    row([super::cards::switch(cx, name, on)]).center().size(42.0, 28.0).radius(14.0).button(name, action)
 }
 
 struct Slider {
@@ -133,7 +139,7 @@ impl Slider {
     fn thick(self, image: Node<Action>) -> Node<Action> {
         let at = 16.0 + (self.w - 32.0) * f32::from(self.value.min(100)) / 100.0;
         let part = |name: &str, w: f32, h: f32, c: Color| {
-            blank(w, h).bg(c).radius(h * 0.5).key(Key::at(name, format!("{}/{}", self.name, self.slot)), Motion::Jump)
+            blank(w, h).bg(c).color(c).radius(h * 0.5).key(Key::at(name, format!("{}/{}", self.name, self.slot)), Motion::Jump)
         };
         stack([
             blank(self.w, 32.0).bg(SHADE).radius(16.0),
@@ -143,6 +149,8 @@ impl Slider {
             row([row([image.color(ON_WHITE)]).center().size(18.0, 18.0)]).pad(10.0, 7.0, 0.0, 0.0),
         ])
         .size(self.w, 32.0)
+        .radius(16.0)
+        .hover(HOVER)
         .drag(self.slot, 16.0, self.make)
         .tip_name(self.name)
     }
@@ -151,7 +159,7 @@ impl Slider {
         let at = 10.0 + (self.w - 20.0) * f32::from(self.value.min(100)) / 100.0;
         let part = |name: &str, w: f32, h: f32| {
             let key = Key::at(name, format!("{}/{}", self.name, self.slot));
-            blank(w, h).bg(WHITE).radius(h * 0.5).key(key, Motion::Jump)
+            blank(w, h).bg(WHITE).color(WHITE).radius(h * 0.5).key(key, Motion::Jump)
         };
         stack([
             row([blank(self.w, 6.0).bg(WHITE.alpha(0.18)).radius(3.0)]).pad(0.0, 11.0, 0.0, 0.0),
@@ -159,6 +167,8 @@ impl Slider {
             row([part("thin-knob", 16.0, 16.0)]).pad(at - 8.0, 6.0, 0.0, 0.0),
         ])
         .size(self.w, 28.0)
+        .radius(14.0)
+        .hover(HOVER)
         .drag(self.slot, 10.0, self.make)
         .tip_name(self.name)
     }
@@ -256,9 +266,9 @@ fn radio(cx: &Cx, name: &str, sub: &str, image: &'static str, on: bool, set: Act
     if page.is_some() {
         kids.push(icon("f-chevron-right", 13.0).color(MUTED));
     }
-    let label = row(kids).h(Len::Px(34.0)).gap(10.0).grow();
+    let label = row(kids).h(Len::Px(34.0)).gap(10.0).radius(10.0).grow();
     let label = match page {
-        Some(page) => label.button(tf!("Mở {name}", "Open {name}"), go(page)),
+        Some(page) => label.hover(HOVER).button(tf!("Mở {name}", "Open {name}"), go(page)),
         None => label,
     };
     row([round_button(cx, name, image, on, set), label]).gap(10.0).h(Len::Px(34.0))
@@ -267,7 +277,12 @@ fn radio(cx: &Cx, name: &str, sub: &str, image: &'static str, on: bool, set: Act
 fn top(cx: &Cx) -> Node<Action> {
     let c = &cx.app.control;
     let mut nets = Vec::new();
-    if c.radios.wifi.is_none() && c.wifi.as_ref().is_some_and(|w| w.issue != Some(WifiIssue::NoAdapter)) {
+    // Windows có thể báo kết nối trước khi đọc được công tắc Wi-Fi.
+    let connected_without_radio = c.radios.wifi.is_none() && matches!(cx.app.net, Net::Wifi(_));
+    if connected_without_radio {
+        nets.push(radio(cx, "Wi-Fi", t!("Đã kết nối", "Connected"), wifi_icon(cx.app.net), true,
+            go(ControlPage::Wifi), Some(ControlPage::Wifi)));
+    } else if c.radios.wifi.is_none() && c.wifi.as_ref().is_some_and(|w| w.issue != Some(WifiIssue::NoAdapter)) {
         nets.push(radio(cx, "Wi-Fi", t!("Xem trạng thái", "View status"), "f-wifi-1", false, go(ControlPage::Wifi), Some(ControlPage::Wifi)));
     } else if let Some(on) = c.radios.wifi {
         let sub = match &c.wifi {
@@ -291,13 +306,12 @@ fn top(cx: &Cx) -> Node<Action> {
     if nets.is_empty() {
         let (name, sub) = match cx.app.net {
             Net::Offline | Net::Airplane => (t!("Mạng", "Network"), t!("Mất kết nối", "Disconnected")),
-            Net::Wifi(_) => ("Wi-Fi", t!("Đã kết nối", "Connected")),
             _ => (t!("Mạng dây", "Ethernet"), t!("Đã kết nối", "Connected")),
         };
         let image = wifi_icon(cx.app.net);
         nets.push(radio(cx, name, sub, image, !matches!(cx.app.net, Net::Offline | Net::Airplane), Action::Sys(Sys::SettingsWifi), None));
-    } else {
-        let flying = c.radios.wifi != Some(true) && c.radios.bluetooth != Some(true);
+    } else if !connected_without_radio || c.radios.bluetooth.is_some() {
+        let flying = !connected_without_radio && c.radios.wifi != Some(true) && c.radios.bluetooth != Some(true);
         let sub = if flying { t!("Đang bật", "On") } else { t!("Đang tắt", "Off") };
         nets.push(radio(cx, t!("Máy bay", "Airplane"), sub, "f-airplane", flying, Action::Set(Set::Airplane(!flying)), None));
     }
@@ -320,6 +334,8 @@ fn top(cx: &Cx) -> Node<Action> {
     let label = col([tight(t!("Giữ máy thức", "Stay awake")), ellipsis(sub, 12.0, 500).color(MUTED)])
         .justify(Align::Center)
         .h(Len::Px(34.0))
+        .radius(10.0)
+        .hover(HOVER)
         .grow()
         .button(t!("Chọn cách giữ máy thức", "Choose how to stay awake"), go(ControlPage::Awake));
     let keep = row([round_button(cx, t!("Giữ máy thức", "Stay awake"), "f-drink-coffee", on, Action::Awake(next)), label])
@@ -341,6 +357,7 @@ fn top(cx: &Cx) -> Node<Action> {
         .bg(TILE)
         .hover(HOVER)
         .radius(18.0)
+        .key(Key::at("control-square", name), Motion::Slide)
         .button(name, Action::Set(set(!is_on)))
     };
     let pair = row([
@@ -565,7 +582,13 @@ fn segments(key: &str, w: f32, h: f32, picked: usize, all: Vec<(Option<&'static 
             Some(image) => icon(image, 18.0),
             None => text(&name, 13.0, 600),
         };
-        row([inside.color(color)]).center().size(cell, h).radius(10.0).button(name, action)
+        row([inside.color(color)])
+            .center()
+            .size(cell, h)
+            .radius(10.0)
+            .hover(HOVER)
+            .key(Key::at(key, i), Motion::Slide)
+            .button(name, action)
     });
     let at = |i: usize, size: f32| 2.0 + i as f32 * (size + 2.0);
     let buttons = buttons.collect::<Vec<_>>();
@@ -599,6 +622,7 @@ fn actions(cx: &Cx) -> Node<Action> {
         .pad(0.0, 5.0, 0.0, 5.0)
         .radius(12.0)
         .hover(TILE)
+        .key(Key::at("control-action", image), Motion::Slide)
         .button(name, Action::Sys(what))
     });
     row(Vec::from(cells)).pad(0.0, 4.0, 0.0, 2.0)

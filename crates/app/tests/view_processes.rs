@@ -340,7 +340,7 @@ fn procs_tab_renders_groups_detail_file_lock_and_machine_tiles_cleanly() {
     assert_eq!(laid_ram.rect.w, 380.0);
 
     // 5. Trang Dọn RAM trong Cài đặt có công tắc "Cho phần Windows đã thay nằm im".
-    let s = Settings { tab: SetTab::Memory, ..Settings::default() };
+    let s = Settings { tab: SetTab::Startup, advanced: true, ..Settings::default() };
     let f = pilune::frames::settings(&Cx::new(&app_cpu, 0, &ink), &s);
     let node_set = f.content.fill(f.fill);
     let laid_set = check_and_save("settings-ram-cleanup", &ink, &node_set, 1200.0);

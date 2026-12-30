@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::data::{Quota, QuotaKind, QuotaSource, QuotaState, QuotaWindow, Tool, Unix};
+use crate::t;
 
 /// Đọc kết quả `claude -p --input-format stream-json --output-format stream-json` sau yêu cầu `get_usage`.
 pub fn claude(json: &str, now: Unix) -> Result<Vec<Quota>, QuotaState> {
@@ -227,6 +228,98 @@ fn codex_window(v: &Value, default_kind: QuotaKind) -> Option<QuotaWindow> {
     Some(QuotaWindow { kind, used, resets_at })
 }
 
+/// Reads Cursor's `GetCurrentPeriodUsage` and `GetPlanInfo`. Without a paid plan there is no row.
+/// Grok models used in Cursor count towards the same numbers.
+pub fn cursor(usage_json: &str, plan_json: &str, now: Unix) -> Result<Vec<Quota>, QuotaState> {
+    let usage: Value = serde_json::from_str(usage_json).map_err(|_| QuotaState::Unreadable)?;
+    let plan: Value = serde_json::from_str(plan_json).map_err(|_| QuotaState::Unreadable)?;
+
+    if usage.get("enabled") == Some(&Value::Bool(false)) {
+        return Ok(vec![]);
+    }
+    if let Some(name) = plan.get("planInfo").and_then(|p| p.get("planName")).and_then(Value::as_str) {
+        let low = name.trim().to_ascii_lowercase();
+        if low == "free" || low == "hobby" {
+            return Ok(vec![]);
+        }
+    }
+
+    let Some(pu) = usage.get("planUsage").and_then(Value::as_object) else {
+        return Ok(vec![]);
+    };
+    let used = pu
+        .get("totalPercentUsed")
+        .and_then(percent_u8)
+        .or_else(|| {
+            let spend = pu.get("totalSpend").and_then(Value::as_f64)?;
+            let limit = pu.get("limit").and_then(Value::as_f64)?;
+            if !spend.is_finite() || !limit.is_finite() || limit <= 0.0 {
+                return None;
+            }
+            percent_u8(&Value::from(100.0 * spend / limit))
+        });
+    let Some(used) = used else {
+        return Ok(vec![]);
+    };
+
+    let start = usage.get("billingCycleStart").and_then(ms_field);
+    let end = usage.get("billingCycleEnd").and_then(ms_field);
+    let resets_at = end;
+    let kind = match (start, end) {
+        (Some(a), Some(b)) if (6..=8).contains(&((b - a).abs() / 86_400)) => QuotaKind::Week,
+        // Cursor bills by month unless the dates say otherwise.
+        _ => QuotaKind::Other(t!("Tháng", "Month").into()),
+    };
+    let plan_label = plan
+        .get("planInfo")
+        .and_then(|p| p.get("planName"))
+        .and_then(Value::as_str)
+        .and_then(format_plan);
+
+    Ok(vec![Quota {
+        tool: Tool::Cursor,
+        account: String::new(),
+        plan: plan_label,
+        windows: vec![QuotaWindow { kind, used, resets_at }],
+        source: QuotaSource::Tool,
+        state: QuotaState::Ok,
+        read_at: now,
+    }])
+}
+
+/// Reads Command Code's `/v1/billing/credits`. Without a capped window there is no row.
+pub fn command_code(json: &str, now: Unix) -> Result<Vec<Quota>, QuotaState> {
+    let root: Value = serde_json::from_str(json).map_err(|_| QuotaState::Unreadable)?;
+    let limits = root.get("windowLimits").and_then(Value::as_object);
+    let Some(limits) = limits else {
+        return Ok(vec![]);
+    };
+
+    let mut windows = Vec::new();
+    for (key, kind) in [("fiveHour", QuotaKind::FiveHours), ("weekly", QuotaKind::Week)] {
+        let Some(map) = limits.get(key).and_then(Value::as_object) else { continue };
+        let amount = |name: &str| map.get(name).and_then(Value::as_f64);
+        let (Some(used), Some(cap)) = (amount("used"), amount("cap").filter(|c| *c > 0.0)) else { continue };
+        let Some(used) = percent_u8(&Value::from(100.0 * used / cap)) else { continue };
+        // 0 means no window is running yet.
+        let resets_at = map.get("resetAt").and_then(ms_field).filter(|t| *t > 0);
+        windows.push(QuotaWindow { kind, used, resets_at });
+    }
+    if windows.is_empty() {
+        return Ok(vec![]);
+    }
+
+    Ok(vec![Quota {
+        tool: Tool::CommandCode,
+        account: String::new(),
+        plan: None,
+        windows,
+        source: QuotaSource::Tool,
+        state: QuotaState::Ok,
+        read_at: now,
+    }])
+}
+
 /// Đọc kết quả `agy usage --json`. Chỉ giữ nhóm Gemini của chính hãng, bỏ nhóm Claude/GPT.
 pub fn antigravity(json: &str, now: Unix) -> Result<Vec<Quota>, QuotaState> {
     let objects = parse_json_objects(json);
@@ -430,11 +523,21 @@ fn tool_from_driver(driver: &str) -> Tool {
         Tool::Codex
     } else if low.starts_with("antigravity") || low == "agy" {
         Tool::Antigravity
+    } else if low.starts_with("cursor") {
+        Tool::Cursor
+    } else if low.starts_with("commandcode") || low.starts_with("command_code") {
+        Tool::CommandCode
     } else if low.starts_with("opencode") {
         Tool::OpenCode
     } else {
         Tool::Other
     }
+}
+
+/// Unix seconds from milliseconds or seconds, given as a number or a string of digits.
+fn ms_field(v: &Value) -> Option<Unix> {
+    let n = v.as_i64().or_else(|| v.as_str()?.parse().ok())?;
+    Some(if n.abs() >= 1_000_000_000_000 { n / 1000 } else { n })
 }
 
 fn is_third_party_window(id: &str, label: &str) -> bool {

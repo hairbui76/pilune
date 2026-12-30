@@ -49,7 +49,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 
 <img src="docs/media/bar.webp" width="100%" alt="Xem trước cửa sổ, menu của app, khay hệ thống và menu nhanh">
 
-- Thay taskbar Windows ở mép trên hoặc dưới, trên mọi màn hình hoặc chỉ màn hình bạn chọn. Mỗi màn hình có thể chỉ hiện app của mình.
+- Thay taskbar Windows ở bất kỳ mép nào, mỗi màn hình chọn một vị trí riêng. Ở mép giáp màn hình khác, dừng chuột ở hai pixel cuối trước khi đi qua để gọi thanh đang ẩn. Mỗi màn hình có thể chỉ hiện app của mình.
 - Nổi cách mép, hoặc dính vào mép với tai thỏ như MacBook. Pill nằm trên thanh, tách riêng hoặc dời sang mép đối diện.
 - App ghim và app đang mở với icon thật. Phóng to khi rê chuột, hiện tên, mỗi cửa sổ một icon, đánh dấu app không phản hồi, đổi icon tuỳ ý.
 - Có thể thay icon app bằng chín workspace. Mỗi workspace hiện các app đang nằm trong đó, bấm vào là chuyển sang. Pilune tự quản lý, hoặc hiện workspace của [GlazeWM](https://github.com/glzr-io/glazewm) khi nó đang chạy.
@@ -96,9 +96,9 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 
 - Thông báo của Windows hiện trên pill. Bảng ở góc màn hình được ẩn khi Pilune chạy và trả lại khi Pilune tắt.
 - Mở thông báo để trả lời, chọn mục hoặc bấm nút của chính app đó. Cuộc gọi, báo thức và lời nhắc ở lại tới khi bạn xử lý.
-- Danh sách thông báo gần đây, bỏ từng cái, xoá hết, chặn app, đặt thời gian hiện từ 3 tới 15 giây.
+- Danh sách thông báo gần đây, bỏ từng cái, xoá hết, chặn app, đặt thời gian hiện từ 3 tới 15 giây. Bấm giữ một thông báo để chọn nhiều cái, rồi đánh dấu đã đọc hoặc xoá.
 - Hoặc gom hết vào một icon trên thanh, có số thông báo mới và nút đánh dấu đã đọc tất cả. Thông báo mới hiện vài giây rồi thu về icon, hoặc tắt hẳn.
-- Chế độ yên lặng, và tiện ích Tin nhắn cho Zalo, Messenger, WhatsApp, Telegram cùng các app chat khác.
+- Chế độ yên lặng, và tiện ích Tin nhắn cho Zalo, Messenger, WhatsApp, Telegram cùng các app chat khác, kèm số tin chưa đọc.
 
 #### Start
 
@@ -160,7 +160,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 
 <img src="docs/media/files.webp" width="100%" alt="Sắp xếp thư mục Tải xuống và theo dõi lượt tải">
 
-- **Kệ file:** thả file vào pill rồi kéo ra sau. Chỉ lưu đường dẫn.
+- **Kệ file:** thả file vào pill rồi kéo ra sau, từng file hoặc nhiều file cùng lúc. Nhấn phím cách để xem nhanh ảnh, văn bản, PDF và video. Chỉ lưu đường dẫn, file bị đổi tên hay chuyển chỗ vẫn tìm được.
 - **Sắp xếp file:** luật theo loại, tên, tuổi, dung lượng và trang đã tải file về. Có mẫu theo loại hoặc theo tháng. Xem trước khi chuyển, tự xếp file mới, hoàn tác, và khôi phục nếu lần trước bị ngắt giữa chừng.
 - **Tải xuống:** nhiều kết nối cho mỗi file, tạm dừng và nối tiếp. Liên kết magnet và torrent chuyển cho hyperdownload khi app đó đang chạy. Lượt tải của trình duyệt hiện trên pill.
 
@@ -213,8 +213,10 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 <img src="docs/media/themes.webp" width="100%" alt="Màu đổi theo hình nền, rồi tới năm chủ đề">
 
 - Màu theo hình nền, 16 chủ đề có sẵn, hoặc 1.276 chủ đề trong kho, có Catppuccin, Nord, Dracula và Tokyo Night.
-- Nền theo hình nền, đậm màu, kính mờ hoặc màu đơn. Tự chọn màu nhấn và màu nền, Pilune giữ độ tương phản cho dễ đọc.
+- Khi Wallpaper Engine là màn hình nền, Pilune lấy màu và ảnh xem trước hình nền theo wallpaper đang chạy trên từng màn hình.
+- Chọn giao diện tối, sáng hoặc theo Windows. Nền theo hình nền, đậm màu, kính mờ, kính lỏng hoặc màu đơn. Tự chọn màu nhấn và màu nền, Pilune giữ độ tương phản cho dễ đọc.
 - Chỉnh độ bo góc, viền, bóng, khoảng cách mép, chiều cao thanh, cỡ icon, cỡ và độ đậm của chữ, kiểu và tốc độ chuyển động.
+- Tìm **Khoảng cách biểu tượng** trong Cài đặt để chỉnh khoảng cách giữa các ứng dụng từ 6 đến 18 px (mặc định 9 px). Thanh cập nhật ngay khi kéo. Với icon 16 px, khoảng cách tối thiểu là 12 px để mỗi nút rộng ít nhất 28 px.
 - Lưu chủ đề, hoặc chia sẻ bằng một mã `pilune-1:` ngắn.
 - Hình nền riêng cho từng màn hình, từ tranh miễn bản quyền của Bảo tàng Nghệ thuật Cleveland, Wallhaven hoặc thư mục của bạn.
 
@@ -225,7 +227,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 - Trang Tổng quan có hình màn hình thu nhỏ: bấm vào phần nào là tới chỗ chỉnh phần đó. Ô tìm hiểu cả những câu như “ẩn thanh”.
 - Mục đã đổi có dấu riêng. Đặt lại một trang rồi hoàn tác được, hoặc đặt lại tất cả sau khi sao lưu.
 - Xuất và nhập file `.pilune`, không kèm địa chỉ thư, đường dẫn riêng hay khoá.
-- Có bản mới thì tải ở nền và cài khi Pilune mở lần sau. Tắt được trong Cài đặt → Giới thiệu.
+- Có bản mới thì tải ở nền và cài khi Pilune mở lần sau. Tắt được trong Cài đặt → Hệ thống → Cập nhật và giới thiệu.
 - Tiếng Anh và tiếng Việt.
 
 ### Đồ nghề thêm cho người viết code
@@ -237,7 +239,7 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 <img src="docs/media/agents.webp" width="100%" alt="Agent chờ duyệt, rồi làm xong">
 
 - **Agent:** các agent đang chạy trong T3 Code, agent nào chờ duyệt hoặc chờ trả lời. Pilune báo khi có agent làm xong và mở đúng thread của nó.
-- **Hạn mức AI:** hạn mức 5 giờ và theo tuần của Claude, Codex và Antigravity, nhiều tài khoản, kèm giờ đặt lại và dự đoán có đủ dùng hay không.
+- **Hạn mức AI:** hạn mức 5 giờ và theo tuần của Claude, Codex, Antigravity, thêm Cursor và Command Code nếu bạn bật, nhiều tài khoản, kèm giờ đặt lại và dự đoán có đủ dùng hay không.
 - **Dự án:** nhánh, file chưa commit, commit chưa đẩy. Mở bằng VS Code, T3 Code hoặc terminal.
 - **GitHub:** pull request, yêu cầu review, kiểm tra tự động và lưới đóng góp, qua lệnh `gh` bạn đã đăng nhập.
 - **Cổng dev và Docker:** cái gì đang nghe ở cổng nào. Mở, dừng, chạy và dừng container.
@@ -259,7 +261,8 @@ Mọi đoạn động dưới đây là giao diện do chính Pilune vẽ ra. G�
 
 <img src="docs/media/chat.webp" width="100%" alt="Đặt câu hỏi và đọc câu trả lời">
 
-- Alt+C mở khung trò chuyện dùng Claude Code, Codex hoặc khoá API của bạn.
+- Alt+C mở khung trò chuyện dùng Claude Code, Codex hoặc khoá API của bạn. Mỗi công cụ nhớ một model riêng.
+- Claude Code có thể đọc tệp, dùng web, sửa tệp, chạy lệnh hoặc gọi máy chủ MCP của bạn. Tất cả đều tắt cho tới khi bạn bật.
 - Hiện được Markdown, mã và công thức toán. Nội dung chỉ nằm trong bộ nhớ và mất khi thoát Pilune.
 
 ### Tiện ích và plugin
@@ -335,11 +338,11 @@ Dịch vụ nào hỗ trợ thì có đăng nhập qua trình duyệt, hoặc d�
 | Print Screen | Chụp màn hình |
 | Phím âm lượng | Âm lượng trên pill |
 
-Phím nào cũng trả lại cho Windows được trong Cài đặt → Phím tắt và Start. Có thể chặn riêng phím Windows trong game toàn màn hình.
+Phím nào cũng trả lại cho Windows được trong Cài đặt → Start, cửa sổ và phím → Phím tắt. Có thể chặn riêng phím Windows trong game toàn màn hình.
 
 #### Riêng tư và khôi phục
 
-- Không gửi dữ liệu đo đạc, không cần tài khoản Pilune. Cài đặt → Riêng tư và đặt lại liệt kê mọi địa chỉ mà cấu hình hiện tại kết nối tới. Chi tiết trong [PRIVACY.md](PRIVACY.md).
+- Không gửi dữ liệu đo đạc, không cần tài khoản Pilune. Cài đặt → Hệ thống → Riêng tư và dữ liệu liệt kê mọi địa chỉ mà cấu hình hiện tại kết nối tới. Chi tiết trong [PRIVACY.md](PRIVACY.md).
 - Khoá và mật khẩu nằm trong Windows Credential Manager.
 - Quyền quản trị là tuỳ chọn. Một trợ thủ, đồng ý một lần, lo phím tắt trong app quyền cao và dọn RAM sâu hơn. Chi tiết trong [SECURITY.md](SECURITY.md).
 - Một tiến trình thứ hai trông chừng thanh. Nếu thanh tắt đột ngột, taskbar Windows hiện lại và Pilune tự mở lại.
@@ -353,7 +356,9 @@ Bài hát là thật: *Blinding Lights* của The Weeknd và *Kill Bill* của S
 
 ## Cài đặt
 
-Pilune cần Windows 11 (x64). Tải `Pilune-Setup.exe` ở [Releases](https://github.com/JunnDung/pilune/releases) hoặc [tự dựng](#dựng-từ-mã-nguồn). Bộ cài chỉ cài cho người dùng hiện tại, không cần quyền quản trị, hiện ngay khi bạn đăng nhập Windows và tự cập nhật từ GitHub Releases. Bộ cài chưa có chữ ký số nên SmartScreen có thể cảnh báo. Hãy so mã SHA-256 trên trang phát hành trước khi chạy.
+Pilune hỗ trợ chính thức Windows 11 (x64). Tải `Pilune-Setup.exe` ở [Releases](https://github.com/JunnDung/pilune/releases) hoặc [tự dựng](#dựng-từ-mã-nguồn). Bộ cài chỉ cài cho người dùng hiện tại, không cần quyền quản trị, hiện ngay khi bạn đăng nhập Windows và tự cập nhật từ GitHub Releases. Bộ cài chưa có chữ ký số nên SmartScreen có thể cảnh báo. Hãy so mã SHA-256 trên trang phát hành trước khi chạy.
+
+**Windows 10 22H2 (x64, build 19045) đang được thử nghiệm.** Pilune dùng nền đặc thay cho kính mờ và mở Cài đặt Windows khi bạn chọn Yên lặng hoặc Ánh sáng đêm. Một số trang chỉ có trên Windows 11 được ẩn khỏi tìm kiếm. Chưa xác nhận hoạt động của bộ cài, khay hệ thống và khả năng khôi phục taskbar trên máy Windows 10 thật.
 
 **Muốn lấy lại taskbar Windows**, chạy lệnh này trong PowerShell, hoặc gỡ Pilune trong Cài đặt Windows → Ứng dụng:
 

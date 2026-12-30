@@ -27,7 +27,7 @@ const WEEK: Unix = 7 * 86_400;
 const FIVE_HOURS: Unix = 5 * 3_600;
 
 pub fn card(cx: &Cx, c: &Card) -> Node<Action> {
-    match c {
+    let mut card = match c {
         Card::Machine(Tab::Clean) => clean(cx),
         Card::Machine(tab) => machine(cx, *tab),
         Card::Quota => {
@@ -44,7 +44,11 @@ pub fn card(cx: &Cx, c: &Card) -> Node<Action> {
         Card::GitHub => sheet(cx, 380.0, [15.0, 13.0, 15.0, 15.0], library::github(cx)),
         Card::Walls(tab) => sheet(cx, 380.0, [15.0, 13.0, 15.0, 15.0], library::walls(cx, *tab)),
         Card::Widget(id) => sheet(cx, 380.0, [15.0, 13.0, 15.0, 15.0], super::widget::card(cx, id)),
+    };
+    if matches!(c, Card::Widget(_) | Card::Windows(_) | Card::Group(_) | Card::Tray) {
+        super::button_feedback(&mut card, None);
     }
+    card
 }
 
 /// Khung chung của thẻ. Cao hơn màn hình thì phần trong cuộn được.
@@ -585,6 +589,8 @@ pub(crate) fn tool_name(t: Tool) -> &'static str {
         Tool::Claude => "Claude",
         Tool::Codex => "Codex",
         Tool::Antigravity => "Antigravity",
+        Tool::Cursor => "Cursor",
+        Tool::CommandCode => "Command Code",
         Tool::OpenCode => "OpenCode",
         Tool::Other => t!("Công cụ khác", "Other tools"),
     }
@@ -595,15 +601,23 @@ pub(crate) fn part_name(part: Part) -> &'static str {
     match part {
         Part::Machine(Tab::Gpu) => "GPU",
         Part::Machine(Tab::Ram) => "RAM",
+        Part::Disk => t!("Ổ đĩa", "Disk"),
         Part::Machine(_) => "CPU",
         Part::Quota(tool) => tool_name(tool),
     }
 }
 
+/// A tool with no signed-in account only shows while no tool has numbers.
+fn card_quotas(list: &[Quota]) -> Vec<&Quota> {
+    let any = list.iter().any(|q| !q.windows.is_empty());
+    let signed_in = |t: Tool| list.iter().any(|q| q.tool == t && q.state != QuotaState::NotSignedIn);
+    list.iter().filter(|q| !any || signed_in(q.tool)).collect()
+}
+
 /// Các dòng hạn mức, dùng chung cho thẻ Hạn mức và trang Hạn mức trong bảng. Đã gồm khoảng cách, xếp dọc sát nhau.
 pub fn quotas(cx: &Cx) -> Vec<Node<Action>> {
-    let list = &cx.app.quotas;
-    if list.is_empty() {
+    let visible = card_quotas(&cx.app.quotas);
+    if visible.is_empty() {
         let mut out = vec![note(t!("Chưa thấy công cụ AI nào trên máy", "No AI tools found"))];
         if let Some(tokens) = cx.app.coding.tokens {
             out.extend(token_block(cx, tokens));
@@ -611,14 +625,14 @@ pub fn quotas(cx: &Cx) -> Vec<Node<Action>> {
         return out;
     }
     let mut tools: Vec<Tool> = Vec::new();
-    for q in list {
+    for q in &visible {
         if !tools.contains(&q.tool) {
             tools.push(q.tool);
         }
     }
     let mut out = Vec::new();
     for (i, tool) in tools.into_iter().enumerate() {
-        let accounts: Vec<&Quota> = list.iter().filter(|q| q.tool == tool).collect();
+        let accounts: Vec<&Quota> = visible.iter().filter(|q| q.tool == tool).copied().collect();
         let block = match accounts.as_slice() {
             [one] => single(cx, one),
             many => several(cx, tool, many),
@@ -1079,12 +1093,16 @@ fn windows(cx: &Cx, id: &str) -> Node<Action> {
     if id.is_empty() {
         let rows = super::bar::overflow(cx)
             .into_iter()
-            .map(|item| match item {
-                BarItem::App(app) => more_app(app),
-                BarItem::Window(app, w) => row([ellipsis(&app.name, 14., 600), ellipsis(&w.title, 13., 500).grow()])
-                    .gap(8.).h(Len::Px(40.)).button(&w.title, Action::WindowClick(w.id))
-                    .on(Gesture::Middle, Action::WindowClose(w.id)),
-                BarItem::Group { index, name, apps } => more_group(index, name, &apps),
+            .map(|item| {
+                let id = pilune_core::settings::code(&item.slot_key());
+                let line = match item {
+                    BarItem::App(app) => more_app(app),
+                    BarItem::Window(app, w) => row([cx.app_pic(app, 20.).unwrap_or_else(|| blank(Len::Px(20.), 20.)), ellipsis(&app.name, 14., 600), ellipsis(&w.title, 13., 500).grow()])
+                        .gap(8.).h(Len::Px(40.)).button(&w.title, Action::WindowClick(w.id))
+                        .on(Gesture::Middle, Action::WindowClose(w.id)),
+                    BarItem::Group { index, name, apps } => more_group(index, name, &apps),
+                };
+                line.sort_in(super::bar::APP_SORT_GROUP, id, Some(Action::AppSort)).sort_source()
             })
             .collect();
         return list_card(cx, t!("Ứng dụng khác", "More apps"), rows);
@@ -1093,7 +1111,7 @@ fn windows(cx: &Cx, id: &str) -> Node<Action> {
         return list_card(cx, t!("Đã đóng hết cửa sổ", "All windows closed"), vec![]);
     };
     // Đủ chỗ thì cho xem hình từng cửa sổ, nhiều quá thì chỉ còn danh sách tên, như taskbar của Windows.
-    let screen = cx.app.monitors.get(cx.monitor).map_or(1920.0, |m| m.rect.w as f32 / m.scale);
+    let screen = cx.screen_w() - if cx.edge.vertical() { cx.thickness() + cx.bar_gap() } else { 0. };
     if app.windows.len() as f32 * (SHOT_W + 2.0 * SHOT_PAD) + 40.0 <= screen {
         return previews(cx, app);
     }
@@ -1278,7 +1296,7 @@ fn group_card(cx: &Cx, idx: usize) -> Node<Action> {
             .radius(18.0);
     };
 
-    let screen = cx.app.monitors.get(cx.monitor).map_or(1920.0, |m| m.rect.w as f32 / m.scale);
+    let screen = cx.screen_w() - if cx.edge.vertical() { cx.thickness() + cx.bar_gap() } else { 0. };
     let preview_body = if app.windows.len() as f32 * (SHOT_W + 2.0 * SHOT_PAD) + 40.0 <= screen {
         preview_body(cx, app)
     } else {
@@ -1391,6 +1409,15 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                     .pad(10.0, 0.0, 10.0, 0.0),
                 rule(),
             ];
+            if !cx.app.menu_tasks.is_empty() {
+                for title in &cx.app.menu_tasks {
+                    kids.push(row([icon("f-window", 16.0).color(MUTED), ellipsis(title, 14.0, 600).grow()])
+                        .h(Len::Px(34.0)).gap(10.0).pad(10.0, 0.0, 10.0, 0.0)
+                        .radius(10.0).hover(WHITE.alpha(0.1))
+                        .button(title, Action::AppTask(id.clone(), title.clone())));
+                }
+                kids.push(rule());
+            }
             if let Some(entry) = entry
                 && !entry.windows.is_empty()
             {
@@ -1434,6 +1461,11 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
             } else {
                 item(t!("Ghim vào thanh", "Pin to bar"), Some("f-pin"), Action::AppPin(id.clone(), true))
             });
+            if cx.app.browser_profiles.contains_key(id) {
+                let pinned = cx.app.start.pinned.contains(id);
+                let label = if pinned { t!("Bỏ ghim khỏi Start", "Unpin from Start") } else { t!("Ghim vào Start", "Pin to Start") };
+                kids.push(item(label, Some(if pinned { "f-pin-off" } else { "f-pin" }), Action::StartPin(id.clone(), !pinned)));
+            }
             kids.push(item(t!("Ẩn khỏi thanh", "Hide from bar"), Some("f-eye"), Action::AppHide(id.clone(), true)));
             kids.push(item(t!("Đổi icon", "Change icon"), Some("f-image"), Action::AppPickIcon(id.clone())));
             if has_custom {
@@ -1559,6 +1591,12 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                 kids.push(item(t!("Cài đặt plugin này", "Plugin settings"), Some("f-settings"), set(settings::Do::Plugin(Some(id)))));
             }
             kids.push(item(t!("Thêm tiện ích", "Add widget"), Some("f-add"), set(settings::Do::Widgets)));
+            let locked = cx.app.config.bar.locked;
+            kids.push(toggle(
+                t!("Khoá vị trí tiện ích", "Lock widgets in place"),
+                locked,
+                set(settings::Do::Put("bar".into(), "locked".into(), pilune_core::config::Value::Bool(!locked))),
+            ));
             (kids, None)
         }
         Menu::Pill => {
@@ -1681,7 +1719,8 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
     };
     let room = (cx.screen_h() - top - EDGE - 12.0).max(80.0);
     let max_w = fixed_w.unwrap_or(440.0) - 12.0;
-    let body = col(kids);
+    let mut body = col(kids);
+    super::button_feedback(&mut body, Some("menu-button"));
     let box_node = if layout(cx.ink, &body, max_w, f32::INFINITY).rect.h > room {
         col([body.max_h(room).key(Key::of("menu-scroll"), Motion::Slide).scroll()])
     } else {

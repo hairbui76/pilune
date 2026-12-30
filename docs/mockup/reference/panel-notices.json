@@ -41,5 +41,6 @@
 {"class":"button","x":392,"y":185,"w":28,"h":28},
 {"class":"m f-dismiss","x":398,"y":191,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
 {"class":"div","x":18,"y":226,"w":402,"h":38},
-{"class":"sm","x":178.11,"y":236,"w":81.78,"h":28,"text":"Xoá tất cả","size":13,"weight":600,"color":"rgb(255, 255, 255)","background":"rgba(255, 255, 255, 0.12)","radius":"9px"}
+{"class":"sm","x":147.5,"y":236,"w":53.2,"h":28,"text":"Chọn","size":13,"weight":600,"color":"rgb(255, 255, 255)","background":"rgba(255, 255, 255, 0.12)","radius":"9px"},
+{"class":"sm","x":208.7,"y":236,"w":81.78,"h":28,"text":"Xoá tất cả","size":13,"weight":600,"color":"rgb(255, 255, 255)","background":"rgba(255, 255, 255, 0.12)","radius":"9px"}
 ]}

@@ -312,7 +312,7 @@ fn dot6_search_mixed_detail_and_pinned_only_render_cleanly() {
     let snode = sf.content.fill(sf.fill);
     let slaid = layout(&ink, &snode, view::settings::SIZE.0, view::settings::SIZE.1);
     let sw = words(&snode, &slaid);
-    for must in ["Chỉ hiện app đã ghim", "App đã ẩn", "Discord", "Spotify", "Hiện lại"] {
+    for must in ["Chỉ hiện ứng dụng đã ghim trên Start", "Ứng dụng đã ẩn khỏi Start", "Discord", "Spotify", "Hiện lại"] {
         assert!(sw.contains(must), "thiếu `{must}` trong Cài đặt Start: {sw}");
     }
     if let Ok(dir) = std::env::var("PILUNE_OUT") {

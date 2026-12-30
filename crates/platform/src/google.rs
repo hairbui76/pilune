@@ -439,7 +439,7 @@ pub(crate) fn base64url_encode(input: &[u8]) -> String {
     out
 }
 
-fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.is_empty() || !clean.len().is_multiple_of(4) {
         return Err(t!("Base64 của khoá PEM không hợp lệ", "Invalid PEM Base64").into());

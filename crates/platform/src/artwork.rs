@@ -471,6 +471,16 @@ fn album_page(json: &[u8], music: &str, cc: &str, id: u64) -> Option<String> {
     (!slug.is_empty() && !matches!(slug, "." | "..") && tail == id.to_string()).then(|| url.to_owned())
 }
 
+// A landscape thumbnail with no album is often an upload by a label. Search
+// the title once and still require both artist and track to match the result.
+fn upload_credit<'a>(key: &'a ArtKey, thumbnail: Option<&Pic>) -> Option<(&'a str, &'a str)> {
+    let pic = &thumbnail?.0;
+    if !key.album.trim().is_empty() || pic.h == 0 || pic.w <= pic.h {
+        return None;
+    }
+    crate::media::split_credit(&key.title)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fetch_from_apple(
     cache_dir: &Path,
@@ -505,6 +515,7 @@ fn fetch_from_apple(
 
     let countries = country_list(net.country.as_deref(), key);
     let prim_artist = primary_artist(&key.artist);
+    let credit = upload_credit(key, reference.as_ref().map(|(pic, _)| pic));
     let itunes = net.itunes_base.trim_end_matches('/');
     let music = net.music_base.trim_end_matches('/');
     let mut saw_clean_200 = false;
@@ -559,7 +570,8 @@ fn fetch_from_apple(
         let by_album = collection_id.is_some();
         if !by_album && has_song && lookups >= 2 {
             lookups -= 1;
-            let term = format!("{prim_artist} {}", artwork::strip_trailing_groups(&key.title));
+            let (artist, song) = credit.unwrap_or((&prim_artist, &key.title));
+            let term = format!("{artist} {}", artwork::strip_trailing_groups(song));
             let url = format!(
                 "{itunes}/search?term={}&entity=song&country={cc}&limit=5",
                 percent_encode(&term)
@@ -581,7 +593,8 @@ fn fetch_from_apple(
                         }
                         collection_id = Some(id);
                     } else {
-                        collection_id = pick_song_result(&r.body, &key.artist, &key.title, &key.album);
+                        collection_id = pick_song_result(&r.body, &key.artist, &key.title, &key.album)
+                            .or_else(|| credit.and_then(|(artist, title)| pick_song_result(&r.body, artist, title, "")));
                     }
                     if let Some(id) = collection_id {
                         page_url = album_page(&r.body, music, cc, id);
@@ -868,6 +881,23 @@ mod tests {
             assert_eq!(hits.iter().any(|url| url == "/us/album/4"), expected == 5);
             assert_eq!(check_disk_cache(&dir.0, &key, &lock), Some(None));
         }
+    }
+
+    #[test]
+    fn landscape_upload_can_match_the_artist_instead_of_the_channel() {
+        let mut key = ArtKey {
+            title: "Band - Song".into(), artist: "Label".into(), album: String::new(), quality: CoverQuality::Medium,
+        };
+        let thumb = |h| Pic(Arc::new(pilune_core::data::Bitmap { w: 150, h, px: vec![] }));
+        assert_eq!(upload_credit(&key, Some(&thumb(150))), None);
+        let (artist, title) = upload_credit(&key, Some(&thumb(83))).unwrap();
+        let json = br#"{"results":[{"collectionId":1,"artistName":"Other","trackName":"Song"},
+            {"collectionId":2,"artistName":"Band","trackName":"Song","artworkUrl100":"https://is1-ssl.mzstatic.com/test/100x100bb.jpg"}]}"#;
+        let id = pick_song_result(json, artist, title, "").unwrap();
+        assert_eq!(id, 2);
+        assert!(still_url(json, id).unwrap().ends_with("/196x196bb.jpg"));
+        key.album = "Album".into();
+        assert_eq!(upload_credit(&key, Some(&thumb(83))), None);
     }
 
     #[test]

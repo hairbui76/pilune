@@ -44,6 +44,7 @@ pub struct Target<A> {
     pub hover_width: Option<f32>,
     pub press: f32,
     pub on: Vec<(Gesture, A)>,
+    pub hold: Option<A>,
     pub wheel: Option<crate::node::Wheel<A>>,
     pub drag: Option<Drag<A>>,
     pub carry: Option<u64>,
@@ -67,6 +68,7 @@ pub struct Target<A> {
 impl<A> Target<A> {
     pub fn has_pointer_action(&self) -> bool {
         !self.on.is_empty()
+            || self.hold.is_some()
             || self.drag.is_some()
             || self.carry.is_some()
             || self.sort.as_ref().is_some_and(|s| s.make.is_some())
@@ -223,6 +225,7 @@ fn collect<A: Clone>(
     };
 
     let interesting = !n.on.is_empty()
+        || n.hold.is_some()
         || n.wheel.is_some()
         || n.drag.is_some()
         || n.carry.is_some()
@@ -246,6 +249,7 @@ fn collect<A: Clone>(
             hover_width: n.hover_width,
             press: n.press,
             on: n.on.clone(),
+            hold: n.hold.clone(),
             wheel: n.wheel.clone(),
             drag: n.drag.clone(),
             carry: n.carry,

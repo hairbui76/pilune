@@ -487,6 +487,10 @@ impl Prompt {
         self.reading.set(self.roll.is_some());
         self.win.set(vec![self.frame()]);
     }
+    pub(super) fn refresh_theme(&self) {
+        self.win.set(vec![self.frame()]);
+    }
+
     fn frame(&self) -> Frame<Cmd> {
         use Cmd::*;
         let (content, height) = if let Some(r) = &self.roll {
@@ -496,7 +500,7 @@ impl Prompt {
             let active = r.since.is_some() || r.meter.is_some();
             (
                 col([
-                    surface(surf, 520., 160.).key(Key::of("roll"), Motion::Jump),
+                    surface(surf, 520., 160.).bg(Color::rgb(0x191a20)).key(Key::of("roll"), Motion::Jump),
                     row([
                         button(t!("Sửa", "Edit"), Edit),
                         button(t!("Từ đầu", "Restart"), Back),
@@ -603,7 +607,7 @@ impl Prompt {
                         button(t!("Lưu", "Save"), Save),
                         row([text(t!("Bắt đầu", "Start"), 13., 600).color(BLACK)])
                             .pad(12., 7., 12., 7.)
-                            .bg(WHITE)
+                            .bg(if self.ui.light() { pilune_core::color::LIGHT_INK } else { WHITE })
                             .hover(WHITE.alpha(0.85))
                             .radius(9.)
                             .button(t!("Bắt đầu", "Start"), Start),
@@ -614,6 +618,13 @@ impl Prompt {
                 414.,
             )
         };
+        let mut content = content;
+        let bg = if self.ui.light() {
+            crate::frames::light_content(&mut content);
+            Color::rgb(0xf2f4f8)
+        } else {
+            Color::rgb(0x191a20)
+        };
         Frame {
             id: Key::of("prompt"),
             rect: RectF {
@@ -623,8 +634,9 @@ impl Prompt {
                 h: height,
             },
             radius: [18.; 4],
-            fill: Fill::Color(Color::rgb(0x191a20)),
+            fill: Fill::Color(bg),
             shadow: Shadow::None,
+            background_opacity: 1.,
             opacity: 1.,
             from: None,
             into: None,

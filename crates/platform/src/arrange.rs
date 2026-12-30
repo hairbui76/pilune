@@ -364,45 +364,40 @@ mod tests {
         let screens: Screens = vec![(full, 1.0)];
         let work = works(&screens)[0];
         let (ids, tid, thread) = test_windows(2);
-        let settle = || std::thread::sleep(Duration::from_millis(250));
-        let seen = || ids.iter().map(|&id| visible(hwnd(id)).unwrap()).collect::<Vec<_>>();
-        settle();
+        let seen = || ids.iter().map(|&id| visible(hwnd(id))).collect::<Vec<_>>();
+        let wait = |stage: &str, ready: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !ready() {
+                assert!(std::time::Instant::now() < deadline, "{stage}: {:?}", seen());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait("initial frames", &|| seen().iter().all(Option::is_some));
         let before = seen();
-
         let arrange = Arrange::default();
         arrange.grid(Grid::Halves, 0, &ids, &screens);
-        settle();
-        let want: Vec<Rect> = Grid::Halves.cells().iter().map(|c| place(*c, work, 8)).collect();
-        assert_eq!(seen(), want, "phần mắt thấy nằm đúng ô");
+        let want: Vec<_> = Grid::Halves.cells().iter().map(|c| Some(place(*c, work, 8))).collect();
+        wait("grid", &|| seen() == want);
         let spots = arrange.read(&ids, &screens);
         assert!(!spots[0].1.max && spots[0].1.monitor == 0);
 
         arrange.undo();
-        settle();
-        assert_eq!(seen(), before);
-
-        // Đang phóng to thì vẫn vào ô được, và hoàn tác là phóng to lại.
+        wait("undo", &|| seen() == before);
         show(hwnd(ids[0]), SW_MAXIMIZE);
-        settle();
+        wait("maximize", &|| zoomed(hwnd(ids[0])));
         arrange.put(&spots, true, &screens);
-        settle();
-        assert_eq!(seen(), want);
+        wait("grid after maximize", &|| seen() == want);
         arrange.undo();
-        settle();
-        assert!(zoomed(hwnd(ids[0])) && !zoomed(hwnd(ids[1])));
+        wait("undo maximize", &|| zoomed(hwnd(ids[0])) && !zoomed(hwnd(ids[1])) && seen()[1] == before[1]);
 
         show(hwnd(ids[1]), windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE);
-        settle();
+        wait("minimize", &|| frame(hwnd(ids[1])).is_none());
         arrange.put(&spots[1..], true, &screens);
-        settle();
-        let restored = visible(hwnd(ids[1]));
+        wait("grid after minimize", &|| visible(hwnd(ids[1])) == want[1]);
         arrange.undo();
-        settle();
-        let minimized = frame(hwnd(ids[1])).is_none();
+        wait("undo minimize", &|| frame(hwnd(ids[1])).is_none());
         // SAFETY: Kết thúc vòng tin của luồng thử.
         unsafe { PostThreadMessageW(tid, WM_QUIT, Default::default(), Default::default()).unwrap() };
         thread.join().unwrap();
-        assert_eq!(restored, Some(want[1]));
-        assert!(minimized);
     }
 }

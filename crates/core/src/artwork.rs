@@ -55,7 +55,7 @@ pub fn art_key(media: &Media, quality: CoverQuality) -> Option<ArtKey> {
     let artist = media.artist.trim();
     let album = media.album.trim();
     let title = media.title.trim();
-    if artist.is_empty() || (album.is_empty() && title.is_empty()) {
+    if media.video || artist.is_empty() || (album.is_empty() && title.is_empty()) {
         return None;
     }
     Some(ArtKey {
@@ -908,6 +908,13 @@ mod tests {
             can_seek: true,
             video: false,
         }
+    }
+
+    #[test]
+    fn videos_never_request_album_art() {
+        let mut clip = media("Artist", "Album", "Clip", true);
+        clip.video = true;
+        assert!(art_key(&clip, CoverQuality::Medium).is_none());
     }
 
     #[test]

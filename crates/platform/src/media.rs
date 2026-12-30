@@ -20,13 +20,15 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUnini
 /// Cửa sổ gộp các sự kiện nhạc tới dồn liên tiếp.
 const COALESCE: Duration = Duration::from_millis(150);
 /// Sai lệch vị trí tối thiểu để phát lại `Event::Media` khi nhạc đang phát.
-const POSITION_DRIFT_MS: Ms = 300;
+const POSITION_DRIFT_MS: Ms = 45;
 /// App nhạc cần chừng này để nhảy tới chỗ vừa tua rồi mới báo số mới.
 const SETTLE_MS: Ms = 1_000;
 /// Nhạc vừa tạm dừng vẫn giữ chỗ chừng này trước khi nhường cho video đang phát.
 const PAUSE_HOLD_MS: Ms = 60_000;
 /// Giới hạn dung lượng ảnh bìa tải vào RAM để tránh app gửi luồng quá lớn.
 const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
+// Retain only the current browser thumbnail, never a full-size multi-MB stream.
+const WEB_ART_CACHE_BYTES: usize = 256 * 1024;
 
 enum Cmd {
     Signal(Signal),
@@ -369,8 +371,33 @@ fn is_web(app: &str) -> bool {
         || app.len() == 16 && app.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn social_source(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    value == "x" || value.contains("facebook") || value.contains("twitter")
+        || value.contains("instagram") || value.contains("tiktok") || value.contains("fb.watch")
+        || value.split(|c: char| !c.is_ascii_alphanumeric() && c != '.').any(|word| {
+            matches!(word, "x.com" | "www.x.com" | "fb.com" | "fb")
+        })
+}
+
+// Browsers also report Music for ordinary videos. An uploader name alone is not evidence.
+fn web_song_metadata(kind: Option<MediaPlaybackType>, artist: &str, title: &str, album: &str) -> bool {
+    if [artist, title, album].iter().any(|s| social_source(s)) {
+        return false;
+    }
+    if !album.trim().is_empty() {
+        return true;
+    }
+    if kind != Some(MediaPlaybackType::Music) || artist.trim().is_empty() {
+        return false;
+    }
+    let lower = title.to_ascii_lowercase();
+    split_credit(title).is_some() || artist.to_ascii_lowercase().ends_with(" - topic")
+        || ["official audio", "music video", "lyric video", "(lyrics)", "[lyrics]"].iter().any(|tag| lower.contains(tag))
+}
+
 fn is_music(app: &str, video: bool, album: impl FnOnce() -> bool) -> bool {
-    !video && (!is_web(app) || album())
+    !video && !social_source(app) && (!is_web(app) || album())
 }
 
 #[derive(Clone, Copy, Default)]
@@ -404,10 +431,13 @@ fn pick_session(manager: &SessionManager, bound: Option<&Session>, paused_since:
     // Windows trả phiên hiện tại bằng một đối tượng khác với danh sách, nên so theo app.
     let app = current.as_ref().and_then(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string_lossy());
     let mut players: Vec<_> = list.iter().map(|(id, s)| {
-        let video = s.GetPlaybackInfo().and_then(|p| p.PlaybackType()).and_then(|t| t.Value()) == Ok(MediaPlaybackType::Video);
+        let kind = s.GetPlaybackInfo().and_then(|p| p.PlaybackType()).and_then(|t| t.Value()).ok();
         Player {
-            music: is_music(id, video, || {
-                s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).and_then(|p| p.AlbumTitle()).is_ok_and(|a| !a.is_empty())
+            music: is_music(id, kind == Some(MediaPlaybackType::Video), || {
+                s.TryGetMediaPropertiesAsync().and_then(|op| op.join()).is_ok_and(|p| {
+                    web_song_metadata(kind, &p.Artist().unwrap_or_default().to_string_lossy(),
+                        &p.Title().unwrap_or_default().to_string_lossy(), &p.AlbumTitle().unwrap_or_default().to_string_lossy())
+                })
             }),
             // Giữa hai bài, app nhạc báo đang đổi chứ chưa phải dừng.
             playing: matches!(status(s), Ok(PlaybackStatus::Playing | PlaybackStatus::Changing)),
@@ -622,8 +652,10 @@ fn flush(
         return;
     }
 
+    let playback_type = playback.PlaybackType().and_then(|t| t.Value()).ok();
     let raw = RawMedia {
         app_id: m.app_id.clone(),
+        playback_type,
         title: m.title.clone(),
         artist: m.artist.clone(),
         album: m.album.clone(),
@@ -722,6 +754,31 @@ fn read_stream_bytes(stream_ref: &IRandomAccessStreamReference) -> Option<Vec<u8
     (!out.is_empty()).then_some(out)
 }
 
+pub(crate) fn split_credit(title: &str) -> Option<(&str, &str)> {
+    let (artist, song) = [" - ", " – ", " — "].iter()
+        .filter_map(|sep| title.split_once(sep))
+        .min_by_key(|(prefix, _)| prefix.len())?;
+    let (artist, song) = (artist.trim(), song.trim());
+    (!artist.is_empty() && !song.is_empty()).then_some((artist, song))
+}
+
+// A channel can publish a song by a different artist. Preserve version tags like (Live).
+fn browser_song<'a>(artist: &'a str, title: &'a str) -> (&'a str, &'a str) {
+    let Some((prefix, rest)) = split_credit(title) else {
+        return (artist, title);
+    };
+    let tagged = rest.rsplit_once(['(', '[']).and_then(|(song, tag)| {
+        let label = tag.trim_end_matches([')', ']']).trim().to_ascii_lowercase();
+        matches!(label.as_str(), "official music video" | "official video" | "official audio"
+            | "lyric video" | "official lyric video" | "lyrics" | "visualizer").then_some(song.trim())
+    });
+    let song = tagged.unwrap_or(rest);
+    if song.is_empty() || (tagged.is_none() && !prefix.eq_ignore_ascii_case(artist.trim())) {
+        return (artist, title);
+    }
+    (prefix, song)
+}
+
 /// Cỡ ảnh bìa theo pixel thật: 65 px nhân tỉ lệ lớn nhất của các màn hình.
 fn max_cover_px() -> u32 {
     let scale = crate::screens::screens()
@@ -769,6 +826,7 @@ fn expected_position(prev_pos: Ms, prev_at: Ms, now_tick: Ms, length: Ms) -> Ms 
 
 #[derive(Clone, Debug)]
 struct RawMedia {
+    playback_type: Option<MediaPlaybackType>,
     app_id: String,
     title: String,
     artist: String,
@@ -817,6 +875,8 @@ struct MediaState {
     track_key: Option<(String, String, String, String)>,
     cover: Option<Pic>,
     backdrop: Option<Pic>,
+    // Both decode targets matter when the display scale or playback type changes.
+    web_art: Option<(u32, u32, Vec<u8>)>,
     /// Vừa bảo app nhạc nhảy chỗ: trước lúc này thì số nó báo có thể còn là chỗ cũ.
     settle: Option<Ms>,
     /// Lúc bài đang hiện bị tạm dừng trong khi còn nguồn phát khác.
@@ -824,6 +884,12 @@ struct MediaState {
 }
 
 impl MediaState {
+    fn clear_art(&mut self) {
+        self.cover = None;
+        self.backdrop = None;
+        self.web_art = None;
+    }
+
     fn retry_due(&mut self, now: Instant) -> bool {
         let Some((at, step)) = self.retry else { return false };
         if now < at { return false; }
@@ -855,12 +921,25 @@ impl MediaState {
         let Some(r) = raw else {
             self.retry = None;
             self.track_key = None;
-            self.cover = None;
-            self.backdrop = None;
+            self.clear_art();
             return self.emitted.take().map(|_| None);
         };
 
         let web = is_web(&r.app_id);
+        let video = !is_music(&r.app_id, r.playback_type == Some(MediaPlaybackType::Video), || {
+            web_song_metadata(r.playback_type, &r.artist, &r.title, &r.album)
+        });
+        let mut r = r;
+        if web && !video && r.album.is_empty() {
+            let (artist, title) = browser_song(&r.artist, &r.title);
+            if (artist, title) != (r.artist.as_str(), r.title.as_str()) {
+                (r.artist, r.title) = (artist.to_owned(), title.to_owned());
+            }
+        }
+        // Keep three physical pixels per logical pixel for web music when SMTC supplies them.
+        // The backdrop has a separate budget. WIC never enlarges a small source.
+        let backdrop_px = (cover_px * 548).div_ceil(130);
+        let cover_px = if web && !video { cover_px.max(196) } else { cover_px };
         let key = (r.app_id, r.title.clone(), r.artist.clone(), r.album.clone());
         let same_track = self.track_key.as_ref() == Some(&key);
         if !same_track {
@@ -870,27 +949,38 @@ impl MediaState {
                 && self.track_key.as_ref().is_some_and(|k| (&k.0, &k.2, &k.3) == (&key.0, &key.2, &key.3));
             self.track_key = Some(key);
             if !same_album {
-                self.cover = None;
-                self.backdrop = None;
+                self.clear_art();
             }
         }
         if same_track && let (Some(old), Some(icon)) = (&self.cover, &r.source_icon)
             && source_logo(old, icon)
         {
-            self.cover = None;
-            self.backdrop = None;
+            self.clear_art();
         }
         if r.has_cover && (web || self.cover.is_none())
             && let Some(bytes) = fetch_cover()
+            && !self.web_art.as_ref().is_some_and(|(small, large, old)| {
+                *small == cover_px && *large == backdrop_px && *old == bytes
+            })
             && let Some(pic) = decode(&bytes, cover_px)
             && !r.source_icon.as_ref().is_some_and(|icon| source_logo(&pic, icon))
         {
             self.retry = None;
-            if self.cover.as_ref().is_none_or(|old| old.0.w != pic.0.w || old.0.h != pic.0.h || old.0.px != pic.0.px) {
+            // WIC does not upscale. A short side below the target already holds all source pixels.
+            let backdrop = if pic.0.w.min(pic.0.h) < cover_px {
+                None
+            } else {
+                decode(&bytes, backdrop_px).filter(|p| p.0.w.min(p.0.h) > cover_px)
+            };
+            // Two different sources can have identical previews but different detail at panel size.
+            let same_pixels = |a: &Pic, b: &Pic| a.0.w == b.0.w && a.0.h == b.0.h && a.0.px == b.0.px;
+            if self.cover.as_ref().is_none_or(|old| !same_pixels(old, &pic)) {
                 self.cover = Some(pic);
-                self.backdrop = decode(&bytes, (cover_px * 548).div_ceil(130))
-                    .filter(|p| p.0.w.min(p.0.h) > cover_px);
             }
+            if !self.backdrop.as_ref().zip(backdrop.as_ref()).is_some_and(|(a, b)| same_pixels(a, b)) {
+                self.backdrop = backdrop;
+            }
+            self.web_art = (web && bytes.capacity() <= WEB_ART_CACHE_BYTES).then_some((cover_px, backdrop_px, bytes));
         }
 
         let settling = same_track
@@ -904,7 +994,6 @@ impl MediaState {
             Some(p) if settling => p.position,
             _ => resolve_position(r.raw_pos_ms, r.last_updated_ft, now_ft, r.playing, r.length),
         };
-        let video = web && r.album.is_empty();
         let next = Media {
             title: r.title,
             artist: r.artist,
@@ -918,7 +1007,6 @@ impl MediaState {
             can_prev: r.can_prev,
             can_next: r.can_next,
             can_seek: r.can_seek,
-            // Trình duyệt chỉ ghi tên album khi phát nhạc.
             video,
         };
 
@@ -928,6 +1016,7 @@ impl MediaState {
                 && prev.album == next.album
                 && prev.video == next.video
                 && prev.cover == next.cover
+                && prev.backdrop == next.backdrop
                 && prev.playing == next.playing
                 && prev.length == next.length
                 && prev.can_prev == next.can_prev
@@ -1006,6 +1095,7 @@ mod tests {
     fn sample_raw(title: &str, pos_ms: Ms, last_updated_ft: i64, has_cover: bool) -> RawMedia {
         RawMedia {
             app_id: "ytm-rs".into(),
+            playback_type: None,
             title: title.into(),
             artist: "Nghệ sĩ".into(),
             album: String::new(),
@@ -1132,6 +1222,116 @@ mod tests {
         assert_eq!(tell("Hai", "A", "Mới"), 2);
         assert_eq!(tell("Ba", "", "Chung"), 3);
         assert_eq!(tell("Bốn", "", "Chung"), 4);
+    }
+
+    #[test]
+    fn browser_song_distinguishes_a_channel_from_the_artist() {
+        assert_eq!(browser_song("Label", "Artist - Track (Official Music Video)"), ("Artist", "Track"));
+        assert_eq!(browser_song("Artist", "Artist – Track - Live"), ("Artist", "Track - Live"));
+        assert_eq!(browser_song("Artist", "Part I - Part II"), ("Artist", "Part I - Part II"));
+    }
+
+    #[test]
+    fn social_videos_cannot_activate_music_colors_even_if_reported_as_music() {
+        for (id, artist, title, album) in [
+            ("MSEdge", "Facebook", "Page - Reel", "Videos"),
+            ("Chrome", "Account", "Post - Video | X.com", ""),
+            ("Firefox", "X", "Account - Post", ""),
+            ("MSEdge", "Account", "Ordinary clip", ""),
+            ("Facebook.App", "Account", "Page - Live", "Media"),
+            ("Twitter", "Account", "Page - Live", "Media"),
+        ] {
+            let raw = RawMedia {
+                app_id: id.into(), playback_type: Some(MediaPlaybackType::Music),
+                artist: artist.into(), album: album.into(), ..sample_raw(title, 0, 0, true)
+            };
+            let m = MediaState::default().apply(Some(raw), 0, 0, 130, || Some(vec![1]), counting_decode)
+                .flatten().unwrap();
+            assert!(m.video, "{id} {title}");
+            assert_eq!(m.cover.unwrap().0.w, 130);
+        }
+    }
+
+    #[test]
+    fn browser_cover_budget_is_music_only() {
+        for (kind, album, video, side) in [
+            (Some(MediaPlaybackType::Music), "", false, 196),
+            (None, "Album", false, 196),
+            (Some(MediaPlaybackType::Video), "Album", true, 130),
+            (None, "", true, 130),
+        ] {
+            let raw = RawMedia {
+                app_id: "Chrome".into(), playback_type: kind, album: album.into(),
+                ..sample_raw("Artist - Track", 0, 0, true)
+            };
+            let media = MediaState::default().apply(Some(raw), 0, 0, 130, || Some(vec![1]), counting_decode)
+                .flatten().unwrap();
+            assert_eq!(media.video, video);
+            assert_eq!(media.cover.unwrap().0.w, side);
+            assert_eq!(media.backdrop.unwrap().0.w, 548);
+        }
+    }
+
+    #[test]
+    fn browser_reuses_identical_art_and_refreshes_the_full_size_image() {
+        fn decode(bytes: &[u8], side: u32) -> Option<Pic> {
+            let pic = counting_decode(bytes, side)?;
+            if side <= 196 { return Some(pic); }
+            Some(Pic(Arc::new(Bitmap { w: side, h: side, px: vec![bytes[0]; 4] })))
+        }
+        let mut state = MediaState::default();
+        let mut update = |title: &str, byte: u8, size: u32| {
+            let raw = RawMedia {
+                app_id: "MSEdge".into(), album: "Album".into(), ..sample_raw(title, 0, 0, true)
+            };
+            state.apply(Some(raw), 0, 0, size, || Some(vec![byte; 8192]), decode).flatten()
+        };
+        DECODE_COUNT.set(0);
+        let first = update("Song", 1, 130).unwrap();
+        for _ in 0..99 {
+            assert!(update("Song", 1, 130).is_none());
+        }
+        println!("100 identical browser updates: {} decodes", DECODE_COUNT.get());
+        assert_eq!(DECODE_COUNT.get(), 2);
+        let changed = update("Song", 2, 130).unwrap();
+        assert_eq!(changed.cover, first.cover);
+        assert_eq!(changed.backdrop.unwrap().0.px[0], 2);
+        let resized = update("Song", 2, 156).unwrap();
+        assert_eq!(resized.backdrop.unwrap().0.w, 658);
+        assert!(update("Next", 2, 156).unwrap().cover.is_some());
+    }
+
+    #[test]
+    fn small_browser_thumbnail_needs_only_one_decode() {
+        fn small(bytes: &[u8], side: u32) -> Option<Pic> {
+            counting_decode(bytes, side)?;
+            Some(Pic(Arc::new(Bitmap { w: 150, h: 83, px: vec![0; 150 * 83 * 4] })))
+        }
+        DECODE_COUNT.set(0);
+        let mut state = MediaState::default();
+        for position in [0, 1000] {
+            let raw = RawMedia {
+                app_id: "MSEdge".into(), album: "Album".into(), ..sample_raw("Song", position, 0, true)
+            };
+            let media = state.apply(Some(raw), 0, 0, 130, || Some(vec![1]), small).flatten().unwrap();
+            assert_eq!(media.position, position);
+            assert!(media.cover.is_some() && media.backdrop.is_none());
+        }
+        assert_eq!(DECODE_COUNT.get(), 1);
+    }
+
+    #[test]
+    fn browser_cache_skips_oversize_and_failed_images_and_clears_on_stop() {
+        let mut state = MediaState::default();
+        let raw = || Some(RawMedia { app_id: "Chrome".into(), ..sample_raw("Song", 0, 0, true) });
+        state.apply(raw(), 0, 0, 130, || Some(vec![]), counting_decode);
+        assert!(state.web_art.is_none());
+        state.apply(raw(), 1, 0, 130, || Some(vec![1; WEB_ART_CACHE_BYTES + 1]), counting_decode);
+        assert!(state.cover.is_some() && state.web_art.is_none());
+        state.apply(raw(), 2, 0, 130, || Some(vec![1]), counting_decode);
+        assert!(state.web_art.is_some());
+        state.apply(None, 3, 0, 130, || None, counting_decode);
+        assert!(state.web_art.is_none() && state.cover.is_none() && state.backdrop.is_none());
     }
 
     #[test]
@@ -1285,9 +1485,9 @@ mod tests {
         assert_eq!(first.position, 12_000);
         assert_eq!(first.at, 50_000);
 
-        // 1 giây sau, vị trí trôi đúng theo thời gian (lệch 200 ms < 300 ms) -> không gửi lại Event::Media.
+        // Ignore clock jitter, but correct drift that would move the lyric sweep.
         let drift_small = state.apply(
-            Some(sample_raw("Bài C", 13_200, ft0 + 10_000_000, false)),
+            Some(sample_raw("Bài C", 13_020, ft0 + 10_000_000, false)),
             51_000,
             ft0 + 10_000_000,
             65,
@@ -1297,9 +1497,9 @@ mod tests {
         assert!(drift_small.is_none());
 
         // Tua ngắn cũng có thể sang câu khác.
-        let short = state.apply(Some(sample_raw("Bài C", 13_600, ft0 + 10_000_000, false)),
+        let short = state.apply(Some(sample_raw("Bài C", 13_080, ft0 + 10_000_000, false)),
             51_000, ft0 + 10_000_000, 65, || None, counting_decode).flatten().unwrap();
-        assert_eq!(short.position, 13_600);
+        assert_eq!(short.position, 13_080);
         assert_eq!(resolve_position(10_000, ft0 + 8_000_000, ft0, true, 60_000), 10_000);
 
         let jumped = state

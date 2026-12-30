@@ -18,6 +18,7 @@ use windows::core::{PCWSTR, PWSTR};
 
 use crate::screens::{Screen, ensure_dpi_aware};
 use crate::status::{ComGuard, WallpaperHook, register_wallpaper_hook};
+use crate::wallpaper_engine::Engine;
 use crate::worker::Worker;
 
 /// Cỡ giải mã nhỏ nhất đủ cho `color::theme` (lưới 32×18) và `blur` (nền mờ tối đa 128×256).
@@ -288,6 +289,7 @@ fn take_cotask_string(pw: PWSTR) -> String {
 fn query_wallpaper_sources(screens: &[Screen]) -> Vec<WallpaperSource> {
     ensure_dpi_aware();
     let _com = ComGuard::init();
+    let engine = Engine::running();
 
     let mut entries = Vec::new();
     let mut fallback: Option<PathBuf> = None;
@@ -305,6 +307,7 @@ fn query_wallpaper_sources(screens: &[Screen]) -> Vec<WallpaperSource> {
                         continue;
                     }
                     let id_pcw = PCWSTR(id_pw.0);
+                    let device_path = id_pcw.to_string().unwrap_or_default();
                     let rect_res = wp.GetMonitorRECT(id_pcw);
                     let wall_res = wp.GetWallpaper(id_pcw);
                     CoTaskMemFree(Some(id_pw.0.cast()));
@@ -315,7 +318,10 @@ fn query_wallpaper_sources(screens: &[Screen]) -> Vec<WallpaperSource> {
                         }
                         continue;
                     };
-                    let path_str = wall_res.map(take_cotask_string).unwrap_or_default();
+                    let mut path_str = wall_res.map(take_cotask_string).unwrap_or_default();
+                    if let Some(preview) = engine.as_ref().and_then(|e| e.preview(&device_path)) {
+                        path_str = preview.to_string_lossy().into_owned();
+                    }
                     let rect = Rect {
                         x: r.left,
                         y: r.top,

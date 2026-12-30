@@ -31,6 +31,17 @@ pub struct WindowsPage {
 }
 
 impl WindowsPage {
+    pub fn available_on(&self, build: Option<u32>) -> bool {
+        let Some(build) = build else { return true };
+        match self.id {
+            "win:energy" => build >= 22624,
+            "win:dynamic-lighting" => build >= 22621,
+            "win:camera" | "win:network-advanced" | "win:visual-effects"
+            | "win:sound-devices" | "win:disks-volumes" => build >= 22000,
+            _ => true,
+        }
+    }
+
     pub fn name(&self) -> &'static str {
         crate::lang::label(self.vi, self.en)
     }

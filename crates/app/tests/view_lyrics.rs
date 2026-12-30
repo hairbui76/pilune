@@ -162,6 +162,35 @@ fn lyrics_180_seconds_on_500_lines() {
 }
 
 #[test]
+fn word_sweep_changes_at_the_exact_line_boundary() {
+    fn sweep(n: &Node<Action>) -> Option<&pilune_ui::node::Sweep> {
+        n.sweep.as_deref().or_else(|| match &n.kind {
+            Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) => k.iter().find_map(sweep),
+            _ => None,
+        })
+    }
+    let ink = Ink::new().unwrap();
+    let mut app = sample::app(&|name| sample_pic(&ink, name));
+    let m = app.media.as_mut().unwrap();
+    m.at = 0;
+    m.position = 0;
+    m.playing = true;
+    app.lyrics.insert(track_key(m).unwrap(), Some(parse_lrc("[00:01]First line\n[00:05]Second line\n[00:09]Last line")));
+    app.on(0, Msg::Do(0, Action::Open(Place::Panel(Page::Lyrics))));
+    for (now, onset) in [(999, None), (1000, Some(1000)), (4720, Some(1000)), (4999, Some(1000)), (5000, Some(5000))] {
+        app.now = now;
+        let panel = view::panel(&Cx::new(&app, 0, &ink), Page::Lyrics);
+        assert_eq!(sweep(&panel).map(|s| s.marks[0].0), onset, "at {now} ms");
+    }
+    let m = app.media.as_mut().unwrap();
+    m.playing = false;
+    m.position = 4900;
+    let panel = view::panel(&Cx::new(&app, 0, &ink), Page::Lyrics);
+    let paused = sweep(&panel).unwrap();
+    assert_eq!((paused.position, paused.playing, paused.marks[0].0), (4900, false, 1000));
+}
+
+#[test]
 fn instant_lyrics_do_not_schedule_line_slides_in_either_view() {
     let ink = Ink::new().unwrap();
     let mut app = sample::app(&|name| sample_pic(&ink, name));

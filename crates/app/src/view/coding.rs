@@ -1012,6 +1012,8 @@ fn hook_tool_name(tool: Tool) -> &'static str {
         Tool::Claude => "Claude Code",
         Tool::Codex => "Codex",
         Tool::Antigravity => "Antigravity",
+        Tool::Cursor => "Cursor",
+        Tool::CommandCode => "Command Code",
         Tool::OpenCode => "OpenCode",
         Tool::Other => t!("Công cụ khác", "Other tools"),
     }

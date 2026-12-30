@@ -7,7 +7,7 @@ use crate::binds::Act;
 use crate::code;
 use crate::coding::Coding;
 use crate::settings::Settings;
-use crate::widget::Widgets;
+use crate::widget::{Widgets, chat};
 use crate::color::{Color, Theme};
 use crate::config::{Config, Edit, OpenBy};
 use crate::control::Control;
@@ -287,6 +287,8 @@ pub struct App {
     pub power_saver: bool,
     /// Windows has hibernation turned on.
     pub can_hibernate: bool,
+    /// Windows shows its own bar in light colors.
+    windows_light: bool,
     /// Thứ đang ngăn Windows hiện kính mờ.
     pub glass_block: Option<crate::data::GlassBlock>,
     pub away: bool,
@@ -342,6 +344,8 @@ pub struct App {
     pub agents: Option<Vec<Agent>>,
     pub quotas: Vec<Quota>,
     pub notices: Vec<Notice>,
+    /// Chế độ chọn trên trang Thông báo; `None` là bình thường.
+    pub notices_picked: Option<std::collections::HashSet<u32>>,
     pub reply_values: Vec<String>,
     pub sending: Option<u32>,
 
@@ -368,6 +372,7 @@ pub struct App {
     pub shelf_drag: bool,
     /// File đang mở menu chuột phải trên trang Kệ file.
     pub shelf_menu: Option<String>,
+    pub shelf_ui: crate::shelf::ShelfUi,
     /// Các file đang được trình duyệt tải về.
     pub downloads: Vec<ActiveDownload>,
     /// 20 ảnh chụp màn hình gần nhất (chỉ đọc từ ổ đĩa khi mở thẻ Ảnh chụp).
@@ -383,6 +388,7 @@ pub struct App {
     pub artwork: ArtworkState,
     /// Cửa sổ Cài đặt đang mở.
     pub settings: Option<Settings>,
+    pub recent_settings: Vec<crate::config::page::Change>,
     /// Cửa sổ Trình quản lý tác vụ đang mở.
     pub taskmgr: Option<crate::taskmgr::TaskMgrState>,
     /// Cụm trên thanh đang được kéo đi.
@@ -409,6 +415,10 @@ pub struct App {
     pub bar_up: Option<MonitorId>,
     /// Icon riêng đã nạp theo mã app.
     pub custom_icons: HashMap<String, Pic>,
+    pub browser_profiles: HashMap<String, (String, Pic)>,
+    pub large_icons: HashMap<String, Pic>,
+    /// Tác vụ trong Jump List của ứng dụng đang mở menu.
+    pub menu_tasks: Vec<String>,
     /// Các cửa sổ đang treo của app mở menu chuột phải.
     pub menu_hung: Vec<WindowId>,
     /// App đang mở menu không được phép buộc tắt (như `explorer.exe` hoặc nằm trong thư mục Windows).
@@ -514,6 +524,7 @@ impl App {
             reduced_motion: false,
             power_saver: false,
             can_hibernate: false,
+            windows_light: false,
             glass_block: None,
             away: false,
             idle: false,
@@ -554,6 +565,7 @@ impl App {
             terminal_alert: None,
             quotas,
             notices: Vec::new(),
+            notices_picked: None,
             reply_values: Vec::new(),
             sending: None,
             sample: Sample::default(),
@@ -574,6 +586,7 @@ impl App {
             shelf: Vec::new(),
             shelf_drag: false,
             shelf_menu: None,
+            shelf_ui: Default::default(),
             downloads: Vec::new(),
             image: None,
             undo_shot: None,
@@ -583,6 +596,7 @@ impl App {
             lyrics: LyricsState::default(),
             artwork: ArtworkState::default(),
             settings: None,
+            recent_settings: Vec::new(),
             taskmgr: None,
             sorting: None,
             app_sorting: None,
@@ -596,6 +610,9 @@ impl App {
             tucked: false,
             bar_up: None,
             custom_icons: HashMap::new(),
+            browser_profiles: HashMap::new(),
+            large_icons: HashMap::new(),
+            menu_tasks: Vec::new(),
             menu_hung: Vec::new(),
             menu_no_kill: false,
             app_kill_confirm: None,
@@ -751,6 +768,10 @@ impl App {
             }
         }
 
+        // Plain answers may finish out of sight. Changes to files and other systems may not.
+        if self.chat.busy && self.config.chat.can_act() && !matches!(self.open, Some(Open { place: Place::Chat, .. })) {
+            self.chat.act(crate::ask::Do::Stop, &mut fx);
+        }
         self.coding_after(now, &mut fx);
         self.watch_trees(&mut fx);
         self.sweep_after(&mut fx);
@@ -779,10 +800,22 @@ impl App {
     pub fn look(&self) -> crate::look::Look {
         use crate::look::Material;
         let mut look = crate::look::Look::resolve(&self.config, &self.custom_themes);
+        if self.config.appearance.brightness == crate::look::Brightness::System {
+            look.light = self.windows_light;
+        }
         if self.glass_block.is_some() && matches!(look.material, Material::FrostedGlass | Material::LiquidGlass) {
             look.material = Material::Wallpaper;
         }
         look
+    }
+
+    pub fn set_windows_light(&mut self, light: bool) {
+        if self.windows_light != light {
+            self.windows_light = light;
+            if self.config.appearance.brightness == crate::look::Brightness::System {
+                self.tint();
+            }
+        }
     }
 
     pub fn set_glass_block(&mut self, reason: Option<crate::data::GlassBlock>) {
@@ -882,9 +915,8 @@ impl App {
             (self.state.bar_show, self.state.bar_hide) = (None, None);
             return;
         }
-        let apart = self.config.pill_apart();
-        let of_bar = |o: &&Open| !apart || !matches!(o.place, Place::Chat | Place::Panel(_) | Place::Menu(Menu::Pill));
-        let near = self.state.bar_near.or(self.state.pill_hovered.filter(|_| !apart));
+        let of_bar = |o: &&Open| !self.apart_on(o.monitor) || !matches!(o.place, Place::Chat | Place::Panel(_) | Place::Menu(Menu::Pill));
+        let near = self.state.bar_near.or(self.state.pill_hovered.filter(|&i| !self.apart_on(i)));
         let held = (self.open.as_ref().filter(of_bar).map(|o| o.monitor))
             .or(self.sorting.as_ref().and_then(|s| s.bar))
             .or(self.app_sorting.as_ref().map(|s| s.monitor))
@@ -916,10 +948,18 @@ impl App {
             AutoHide::Maximized => self.state.bar_windows.iter().any(|&(id, max, _)| id == mon && max),
             AutoHide::Touching => self.monitors.get(mon).is_some_and(|m| {
                 let screen = m.rect;
-                let h = (self.config.bar_height_reserved() * m.scale).round() as i32;
-                let y = if self.config.bar_below() { screen.y + screen.h - h } else { screen.y };
+                use crate::config::Edge;
+                let edge = self.bar_edge(mon);
+                let px = (self.config.reserved_at(edge) * m.scale).round() as i32;
+                let mut band = screen;
+                match edge {
+                    Edge::Top => band.h = px,
+                    Edge::Bottom => { band.y += band.h - px; band.h = px; }
+                    Edge::Left => band.w = px,
+                    Edge::Right => { band.x += band.w - px; band.w = px; }
+                }
                 self.state.bar_windows.iter().any(|&(_, _, r)| {
-                    r.x < screen.x + screen.w && r.x + r.w > screen.x && r.y < y + h && r.y + r.h > y
+                    r.x < band.x + band.w && r.x + r.w > band.x && r.y < band.y + band.h && r.y + r.h > band.y
                 })
             }),
         }
@@ -927,14 +967,19 @@ impl App {
 
     /// Pill đang thu lại còn một vạch trên màn hình này. Nằm giữa thanh thì thanh hiện là nó hiện theo.
     pub fn pill_tucked(&self, mon: MonitorId) -> bool {
-        (self.state.hidden_once == Some(mon) && !self.config.pill_apart() && self.bar_tucked(mon))
-            || (self.tucked && (self.config.pill_apart() || self.bar_tucked(mon)))
+        if self.apart_on(mon) {
+            !self.config.pill.reserve_space && self.tucked
+        } else {
+            (self.state.hidden_once == Some(mon) || self.tucked) && self.bar_tucked(mon)
+        }
     }
 
     /// Pill tự ẩn thì hiện khi có thứ mới, khi đang được dùng, rồi tự thu vào mép cho khỏi che app.
     fn sync_tuck(&mut self, now: Ms) {
         let pill = &self.config.pill;
-        if !self.config.pill_hides() {
+        let separate = (0..self.monitors.len()).any(|i| self.apart_on(i));
+        let attached = (0..self.monitors.len()).any(|i| !self.apart_on(i));
+        if !(separate && !pill.reserve_space || attached && self.config.bar.auto_hide.enabled()) {
             (self.tucked, self.state.tuck_at, self.state.topic) = (false, None, None);
             return;
         }
@@ -957,7 +1002,7 @@ impl App {
             (self.tucked, self.state.tuck_at) = (false, None);
         } else if fresh || (!self.tucked && self.state.tuck_at.is_none()) {
             // Nằm giữa thanh mà vừa được dùng xong thì đi cùng lúc với thanh.
-            let wait = if fresh || self.config.pill_apart() { wait } else { BAR_HIDE_MS };
+            let wait = if fresh || separate { wait } else { BAR_HIDE_MS };
             (self.tucked, self.state.tuck_at) = (false, Some(now.saturating_add(wait)));
         } else if self.state.tuck_at.is_some_and(|at| now >= at) {
             (self.tucked, self.state.tuck_at) = (true, None);
@@ -1114,14 +1159,9 @@ impl App {
         let lyr = self.lyrics.get(&key)?.as_ref()?;
         if lyr.plain { return None; }
         let pos = lyrics::media_position(m, now);
-        let next = |lead: Ms| {
-            let target = |l: &lyrics::LyricLine| l.at.saturating_sub(lead);
-            let idx = lyr.lines.partition_point(|l| target(l) <= pos);
-            let at = target(lyr.lines.get(idx)?);
-            (m.length == 0 || at <= m.length).then(|| now.saturating_add(at - pos))
-        };
-        let lead = if !self.reduced_motion && self.config.bar.slide != 0 { lyrics::LEAD } else { 0 };
-        [if pill { next(0) } else { None }, if page { next(lead) } else { None }].into_iter().flatten().min()
+        let idx = lyr.lines.partition_point(|l| l.at <= pos);
+        let at = lyr.lines.get(idx)?.at;
+        (m.length == 0 || at <= m.length).then(|| now.saturating_add(at - pos))
     }
 
     fn lyric_action(&mut self, action: lyrics::LyricDo, fx: &mut Vec<Effect>) {
@@ -1141,9 +1181,7 @@ impl App {
         let Some(Some(lyr)) = self.lyrics.get(&key) else { return };
         match action {
             Scroll(step) => {
-                // Bắt đầu từ câu đang sáng trên trang, kể cả lúc trượt sớm trước mốc hát.
-                let lead = if m.playing && !self.reduced_motion && self.config.bar.slide != 0 { lyrics::LEAD } else { 0 };
-                let pos = lyrics::media_position(m, self.now).saturating_add(lead);
+                let pos = lyrics::media_position(m, self.now);
                 let active = lyr.lines.partition_point(|l| l.at <= pos).saturating_sub(1);
                 let from = self.lyrics.preview.unwrap_or(if lyr.plain { 0 } else { active });
                 let to = from.saturating_add_signed(-(step as isize)).min(lyr.lines.len().saturating_sub(1));
@@ -1333,7 +1371,7 @@ impl App {
     pub(crate) fn pill_preview_open(&self) -> bool {
         !self.away
             && self.settings.as_ref().is_some_and(|s| {
-                s.tab == crate::settings::Tab::Pill && s.arrange && s.find.trim().is_empty()
+                matches!(s.tab,crate::settings::Tab::Tiles | crate::settings::Tab::Pill) && s.arrange && s.find.trim().is_empty()
             })
     }
 
@@ -1940,7 +1978,12 @@ impl App {
                     s.plugin_form.result = Some(result);
                 }
             }
-            Event::Shelf(list) => self.shelf = list,
+            Event::Shelf(list, changes) => self.update_shelf(list, changes, fx),
+            Event::FilePreview(id, body) => {
+                if self.shelf_ui.turn == id && let Some((_, preview)) = &mut self.shelf_ui.preview {
+                    *preview = body;
+                }
+            }
             Event::Spots(spots) => self.layout_read(now, spots, fx),
             Event::LyricsFailed(key) => self.lyrics.fail(key),
             Event::Lyrics(key, lyr) => self.lyrics.insert(key, lyr),
@@ -1965,6 +2008,7 @@ impl App {
                     self.state.pill.push(now, News::DownloadDone(done), self.is_focus());
                 }
             }
+            Event::Mcp(id, data) => crate::settings::mcp_result(self, id, data, fx),
             Event::Chat(u) => self.chat.update(u),
             Event::Snap(ev) => self.on_snap_event(now, ev, fx),
             Event::Copied(code, true) => {
@@ -2033,6 +2077,12 @@ impl App {
             Event::ReducedMotion(on) => {
                 self.reduced_motion = on;
             }
+            Event::BrowserProfiles(profiles) => {
+                self.browser_profiles = profiles;
+                self.rebuild_apps();
+                self.start_pins();
+            }
+            Event::LargeIcons(icons) => self.large_icons = icons,
             Event::FrontIcons(icons) => {
                 if icons != self.state.front_icons {
                     self.state.front_icons = icons;
@@ -2040,6 +2090,7 @@ impl App {
                         && self.state.front_icons != self.state.settled_icons).then_some(now.saturating_add(150));
                 }
             }
+            Event::AppPopup(id) => self.on_app_popup(now, id),
             Event::Apps(list) => {
                 let before: Vec<_> = self.apps.iter().flat_map(|a| &a.windows).map(|w| w.id).collect();
                 let changed = self.focus.is_some() && front_key(&list) != front_key(&self.state.raw_apps);
@@ -2059,6 +2110,11 @@ impl App {
             }
             Event::WorkspaceRest(why) => self.workspace_rest = why,
             Event::WindowApps(list) => self.window_apps = list,
+            Event::AppTasks(id, tasks) => {
+                if app_menu_id(&self.open) == Some(id.as_str()) {
+                    self.menu_tasks = tasks;
+                }
+            }
             Event::AppMenuStatus { app_id, hung, can_kill } => {
                 if matches!(&self.open, Some(Open { place: Place::Menu(Menu::App(m)), .. }) if m == &app_id) {
                     self.menu_hung = hung;
@@ -2255,12 +2311,13 @@ impl App {
             Event::Notices(list) => {
                 let list = dedup_phone_link_notices(list);
                 let live = |n: &Notice| list.iter().any(|m| m.id == n.id && m.app_id == n.app_id && m.toast == n.toast);
-                self.state.pill.retain_notices(live);
+                self.state.pill.retain_notices(|n| n.id == POPUP_NOTICE || live(n));
                 if let Some(id) = self.reply_id() && !self.notices.iter().any(|n| n.id == id && live(n)) {
                     self.set_open(None, fx);
                 }
                 self.state.pill_unseen.retain(|key| list.iter().any(|n| (n.id, n.at) == *key));
                 self.notices = list;
+                self.prune_notices_picked();
             }
             Event::TaskbarBusy(reason) => {
                 self.state.pill.show_said(now, reason, ERROR_MS);
@@ -2437,6 +2494,11 @@ impl App {
                             News::Renewal(id, _) => {
                                 self.edit_plan(mon, id, fx);
                             }
+                            News::Notice(n) if n.id == POPUP_NOTICE => {
+                                let front = self.apps.iter().find(|a| a.id == n.app_id)
+                                    .and_then(|a| a.windows.iter().max_by_key(|w| w.used));
+                                fx.push(front.map_or(Effect::Launch(n.app_id), |w| Effect::Activate(w.id)));
+                            }
                             News::Notice(n) => {
                                 self.notices.retain(|item| item.id != n.id);
                                 fx.push(Effect::OpenNotice(n.id));
@@ -2512,9 +2574,19 @@ impl App {
                     self.set_open(Some(Open { monitor: mon, place, held: true }), fx);
                 }
             }
+            Action::Back if self.shelf_ui.preview.is_some() => self.shelf_ui.preview = None,
+            Action::Back if self.shelf_menu.is_some() => self.shelf_menu = None,
+            Action::Back if !self.shelf_ui.selected.is_empty() => {
+                self.shelf_ui.selected.clear();
+                self.shelf_ui.anchor = None;
+            }
             Action::Back => {
                 self.state.hover_open = None;
                 self.state.hover_close = None;
+                if self.notices_picked.is_some() && self.notice_pick_ui_open() {
+                    self.end_notice_pick();
+                    return;
+                }
                 if self.start_back(fx) {
                     return;
                 }
@@ -2598,6 +2670,13 @@ impl App {
                     self.on_action(now, mon, Action::WindowClose(w.id), fx);
                 }
             }
+            Action::AppTask(id, title) => {
+                if app_menu_id(&self.open) == Some(id.as_str()) && self.menu_tasks.contains(&title) {
+                    let wins = self.app_window_ids(&id);
+                    self.set_open(None, fx);
+                    fx.push(Effect::RunAppTask(id, wins, title));
+                }
+            }
             Action::AppNew(id) => {
                 self.state.app_cycle = None;
                 self.set_open(None, fx);
@@ -2643,6 +2722,7 @@ impl App {
                     self.set_open(None, fx);
                 }
             }
+            Action::OverflowDrop(drop) => self.overflow_drop(mon, drop, fx),
             Action::AppSort(carried, step) => self.sort_app(now, mon, carried, step, fx),
             Action::GroupClick(idx) => {
                 self.state.app_cycle = None;
@@ -2896,7 +2976,7 @@ impl App {
                 }
             }
             Action::Chat(a) => {
-                if self.config.chat.enabled {
+                if self.config.chat.enabled && matches!(self.open, Some(Open { place: Place::Chat, .. })) {
                     self.chat.act(a, fx)
                 }
             }
@@ -2951,9 +3031,14 @@ impl App {
             Action::Sort(d) => self.sort_do(mon, d, fx),
             Action::Widget(crate::widget::Do::Time(crate::widget::time::Do::Billing(crate::widget::billing::Do::Edit(Some(id))))) => self.edit_plan(mon, id, fx),
             Action::Widget(what) => self.widget_do(now, what, fx),
-            Action::Settings(what) => self.settings_do(mon, what, fx),
+            Action::Settings(what) => self.settings_action(mon, what, fx),
             Action::ShelfDrag(_)
             | Action::ShelfDrop(_)
+            | Action::ShelfSelectAll
+            | Action::ShelfSelect { .. }
+            | Action::PreviewFile(_)
+            | Action::TogglePreview
+            | Action::ClosePreview
             | Action::ShelfOpen(_)
             | Action::ShelfReveal(_)
             | Action::ShelfRemove(_)
@@ -3104,14 +3189,83 @@ impl App {
                 fx.push(Effect::OpenNotice(id));
             }
             Action::NoticeClose(id) => {
-                self.state.pill.retain_notices(|n| n.id != id);
-                if self.reply_id() == Some(id) { self.set_open(None, fx); }
-                self.notices.retain(|n| n.id != id);
-                fx.push(Effect::CloseNotice(Some(id)));
+                self.close_notice(id, fx);
+            }
+            Action::NoticePickStart => {
+                if self.notices_in_pick_scope().is_empty() {
+                    return;
+                }
+                self.notices_picked = Some(std::collections::HashSet::new());
+            }
+            Action::NoticeHold(id) => {
+                if !self.notices.iter().any(|n| n.id == id) {
+                    return;
+                }
+                self.notices_picked = Some(std::collections::HashSet::from([id]));
+            }
+            Action::NoticePick(id) => {
+                let Some(picked) = &mut self.notices_picked else { return };
+                if !self.notices.iter().any(|n| n.id == id) {
+                    self.prune_notices_picked();
+                    return;
+                }
+                if !picked.insert(id) {
+                    picked.remove(&id);
+                }
+            }
+            Action::NoticePickAll => {
+                let scope = self.notices_in_pick_scope();
+                let Some(picked) = &mut self.notices_picked else { return };
+                if picked.len() == scope.len() && scope.iter().all(|id| picked.contains(id)) {
+                    picked.clear();
+                } else {
+                    *picked = scope;
+                }
+            }
+            Action::NoticesPickedClose => {
+                let Some(picked) = self.notices_picked.take() else { return };
+                for id in picked {
+                    self.close_notice(id, fx);
+                }
+            }
+            Action::NoticesPickedRead => {
+                let Some(picked) = self.notices_picked.take() else { return };
+                self.state.pill_unseen.retain(|(id, _)| !picked.contains(id));
+                for id in picked {
+                    if self.notices.iter().any(|n| n.id == id)
+                        && !self.saved.notices_read_ids.contains(&id)
+                    {
+                        self.saved.notices_read_ids.push(id);
+                    }
+                }
+                self.prune_notices_read_ids();
+                fx.push(Effect::Save(Box::new(self.saved.clone())));
+            }
+            Action::NoticePickEnd => {
+                self.end_notice_pick();
             }
             Action::NoticesRead => {
-                self.state.pill_unseen.clear();
-                self.saved.notices_read = self.notices.iter().map(|n| n.at).max().unwrap_or_default();
+                let scope = self.notices_in_pick_scope();
+                if self.messages_pick_scope() {
+                    self.state.pill_unseen.retain(|(id, _)| !scope.contains(id));
+                    for id in &scope {
+                        if self.notices.iter().any(|n| n.id == *id)
+                            && !self.saved.notices_read_ids.contains(id)
+                        {
+                            self.saved.notices_read_ids.push(*id);
+                        }
+                    }
+                } else {
+                    self.state.pill_unseen.clear();
+                    self.saved.notices_read = self.notices.iter().map(|n| n.at).max().unwrap_or_default();
+                    self.saved.notices_read_ids.retain(|id| {
+                        self.notices
+                            .iter()
+                            .find(|n| n.id == *id)
+                            .is_some_and(|n| n.at > self.saved.notices_read)
+                    });
+                }
+                self.prune_notices_read_ids();
                 fx.push(Effect::Save(Box::new(self.saved.clone())));
             }
             Action::NoticesClear => {
@@ -3348,6 +3502,7 @@ impl App {
     }
 
     pub(crate) fn set_open(&mut self, next: Option<Open>, fx: &mut Vec<Effect>) {
+        self.shelf_ui.preview = None;
         if matches!(next, Some(Open { place: Place::Panel(Page::Notices), .. })) {
             self.state.pill_unseen.clear();
         }
@@ -3389,6 +3544,9 @@ impl App {
             fx.push(Effect::ShelfRefresh);
         }
         if was_shelf && !now_shelf {
+            fx.push(Effect::ShelfHidden);
+            self.shelf_ui.selected.clear();
+            self.shelf_ui.anchor = None;
             self.shelf_menu = None;
         }
 
@@ -3416,11 +3574,15 @@ impl App {
         let old_app_menu = app_menu_id(&self.open).map(str::to_string);
         let new_app_menu = app_menu_id(&next).map(str::to_string);
         if old_app_menu != new_app_menu {
+            self.menu_tasks.clear();
             self.menu_hung.clear();
             self.app_kill_confirm = None;
             if let Some(id) = new_app_menu {
                 self.menu_no_kill = is_protected_app_id(&id);
                 let wins = self.app_window_ids(&id);
+                if !self.away {
+                    fx.push(Effect::LoadAppTasks(id.clone(), wins.clone()));
+                }
                 if !wins.is_empty() && !self.away {
                     fx.push(Effect::InspectAppMenu(id, wins));
                     self.state.app_menu_poll = Some(self.now.saturating_add(APP_MENU_POLL_MS));
@@ -3438,6 +3600,13 @@ impl App {
             self.quit_asked = false;
             self.group_preview = None;
             self.group_rename = None;
+        }
+        let pick_ui = |open: &Option<Open>| -> bool {
+            matches!(open, Some(Open { place: Place::Panel(Page::Notices), .. }))
+                || matches!(open, Some(Open { place: Place::Card(Card::Widget("messages")), .. }))
+        };
+        if pick_ui(&self.open) && !pick_ui(&next) {
+            self.end_notice_pick();
         }
         if !matches!(next, Some(Open { place: Place::Card(Card::Tray), .. })) {
             (self.tray_picked, self.tray_over) = (None, None);
@@ -3603,6 +3772,15 @@ impl App {
 
     pub fn monitor_key(&self, i: usize) -> &str {
         self.monitor_keys.get(i).map_or("", String::as_str)
+    }
+
+    pub fn bar_edge(&self, i: usize) -> crate::config::Edge {
+        self.config.bar.edge_for(i, self.monitor_key(i))
+    }
+
+    pub fn apart_on(&self, i: usize) -> bool {
+        let edge = self.bar_edge(i);
+        self.config.pill_at(edge) != edge
     }
 
     pub fn bar_enabled(&self, i: usize) -> bool {
@@ -4030,6 +4208,48 @@ impl App {
             .unwrap_or_default()
     }
 
+    fn overflow_drop(&mut self, mon: MonitorId, drop: crate::msg::OverflowDrop, fx: &mut Vec<Effect>) {
+        let crate::msg::OverflowDrop { id, target, after, into_more, capacity } = drop;
+        use crate::settings::code;
+        let Some(s) = self.app_sorting.as_ref().filter(|s| s.monitor == mon && code(&s.id) == id) else { return };
+        let key = s.id.clone();
+        self.sort_app(self.now, mon, id, Sorted::Cancel, fx);
+        let slots = self.slots_on(mon);
+        let pins = self.config.apps.pinned.as_deref().unwrap_or_default();
+        let pinned = slots.iter().filter(|item| item.is_pinned(pins)).count();
+        let Some(source) = slots.iter().find(|i| i.slot_key() == key) else { return };
+        let Some(dest) = slots.iter().find(|i| code(&i.slot_key()) == target) else { return };
+        if capacity == 0 || id == target { return; }
+        // Split windows share one order token. Keep pins and groups on the bar
+        // unless there are already more pinned slots than fit.
+        if into_more && source.is_pinned(pins) && (pinned <= capacity || !dest.is_pinned(pins)) { return; }
+        let promote = !into_more && !source.is_pinned(pins) && pinned >= capacity;
+        let mut order = self.seeded_bar_order();
+        order.retain(|k| k != &key);
+        let Some(mut at) = order.iter().position(|k| code(k) == target) else { return };
+        at += usize::from(after);
+        if !into_more {
+            // Dropping on the far edge must still displace the last eligible item.
+            let priority = source.is_pinned(pins) || promote;
+            let budget = if priority { capacity } else { capacity.saturating_sub(pinned) };
+            if let Some(last) = slots.iter().filter(|i| i.is_pinned(pins) == priority && i.slot_key() != key)
+                .nth(budget.saturating_sub(1))
+                && let Some(limit) = order.iter().position(|k| *k == last.slot_key())
+            {
+                at = at.min(limit);
+            }
+        }
+        order.insert(at, key.clone());
+        if promote {
+            self.on_action(self.now, mon, Action::AppPin(key, true), fx);
+        }
+        if order != self.config.apps.order {
+            self.config.apps.order = order;
+            self.rebuild_apps();
+            fx.push(Effect::EditConfig(Edit::AppOrder(self.config.apps.order.clone())));
+        }
+    }
+
     fn sort_app(&mut self, now: Ms, mon: MonitorId, carried: u64, step: Sorted, fx: &mut Vec<Effect>) {
         const GROUP_HOLD_MS: Ms = 400;
         use crate::settings::code;
@@ -4050,7 +4270,9 @@ impl App {
             });
             self.dock = None;
             self.dock_forget();
-            self.set_open(None, fx);
+            if !matches!(&self.open, Some(o) if o.monitor == mon && matches!(&o.place, Place::Card(Card::Windows(id)) if id.is_empty())) {
+                self.set_open(None, fx);
+            }
             return;
         }
         let Some(id) = self.app_sorting.as_ref().map(|s| s.id.clone()) else { return };
@@ -4089,12 +4311,7 @@ impl App {
                 if target == id {
                     return;
                 }
-                let mut order = self.config.apps.order.clone();
-                for v in &visible {
-                    if !order.iter().any(|x| x == v) {
-                        order.push(v.clone());
-                    }
-                }
+                let mut order = self.seeded_bar_order();
                 order.retain(|x| x != &id);
                 if let Some(pos) = order.iter().position(|x| x == &target) {
                     order.insert(pos + usize::from(after), id);
@@ -4118,6 +4335,15 @@ impl App {
                 self.rebuild_apps();
             }
             Sorted::Drop => {
+                // A short drop at the center swaps sides. Only a completed hold merges.
+                if let Some(s) = &self.app_sorting
+                    && let Some((target, _)) = &s.pending_merge
+                    && s.merge_target.is_none() && !s.away
+                {
+                    let index = |id: &str| s.before_visible.iter().position(|v| v == id);
+                    let after = index(&s.id) < index(target);
+                    self.sort_app(now, mon, carried, Sorted::Near(code(target), after), fx);
+                }
                 let Some(sorting) = self.app_sorting.take() else { return };
                 if let Some(target) = sorting.merge_target.filter(|_| !sorting.away) {
                     self.config.apps.order = sorting.before;
@@ -4156,7 +4382,7 @@ impl App {
                 continue;
             }
             used.push(id.clone());
-            let mut entry = if let Some(entry) = self.state.raw_apps.iter().find(|a| a.id == *id) {
+            let entry = if let Some(entry) = self.state.raw_apps.iter().find(|a| a.id == *id) {
                 entry.clone()
             } else if let Some((name, icon)) = self.state.known_apps.get(id) {
                 AppEntry { id: id.clone(), name: name.clone(), icon: icon.clone(), windows: Vec::new() }
@@ -4170,19 +4396,21 @@ impl App {
             } else {
                 AppEntry { id: id.clone(), name: fallback_app_name(id), icon: None, windows: Vec::new() }
             };
-            if let Some(custom) = self.custom_icons.get(&entry.id) {
-                entry.icon = Some(custom.clone());
-            }
             base.push(entry);
         }
         for entry in &self.state.raw_apps {
             if !used.iter().any(|u| u == &entry.id) {
                 used.push(entry.id.clone());
-                let mut entry = entry.clone();
-                if let Some(custom) = self.custom_icons.get(&entry.id) {
-                    entry.icon = Some(custom.clone());
-                }
-                base.push(entry);
+                base.push(entry.clone());
+            }
+        }
+        for entry in &mut base {
+            if let Some((name, icon)) = self.browser_profiles.get(&entry.id) {
+                entry.name.clone_from(name);
+                entry.icon = Some(icon.clone());
+            }
+            if let Some(custom) = self.custom_icons.get(&entry.id) {
+                entry.icon = Some(custom.clone());
             }
         }
         if self.config.apps.order.is_empty() {
@@ -4584,8 +4812,67 @@ impl App {
         )
     }
 
+    /// The icon to draw `px` real pixels wide. The normal one has artwork made for small sizes.
+    pub fn icon_at<'a>(&'a self, entry: &'a AppEntry, px: f32) -> Option<&'a Pic> {
+        let normal = entry.icon.as_ref();
+        if self.browser_profiles.contains_key(&entry.id) || normal.is_some_and(|p| p.0.w.max(p.0.h) as f32 >= px) || self.custom_icons.contains_key(&entry.id) {
+            return normal;
+        }
+        self.large_icons.get(&entry.id).or(normal)
+    }
+
     pub fn is_unread(&self, notice: &Notice) -> bool {
+        if self.saved.notices_read_ids.contains(&notice.id) {
+            return false;
+        }
         notice.at > self.saved.notices_read
+    }
+
+    fn notice_pick_ui_open(&self) -> bool {
+        matches!(self.open, Some(Open { place: Place::Panel(Page::Notices), .. }))
+            || matches!(self.open, Some(Open { place: Place::Card(Card::Widget("messages")), .. }))
+    }
+
+    fn messages_pick_scope(&self) -> bool {
+        matches!(self.open, Some(Open { place: Place::Card(Card::Widget("messages")), .. }))
+    }
+
+    /// Tin nằm trong phạm vi chọn / đọc hết theo màn hình đang mở.
+    pub fn notices_in_pick_scope(&self) -> std::collections::HashSet<u32> {
+        if self.messages_pick_scope() {
+            crate::widget::chat::chat_notice_ids(self)
+        } else {
+            self.notices.iter().map(|n| n.id).collect()
+        }
+    }
+
+    fn prune_notices_read_ids(&mut self) {
+        self.saved
+            .notices_read_ids
+            .retain(|id| self.notices.iter().any(|n| n.id == *id));
+    }
+
+    fn prune_notices_picked(&mut self) {
+        let live = self.notices_in_pick_scope();
+        let Some(picked) = &mut self.notices_picked else { return };
+        picked.retain(|id| live.contains(id));
+        if live.is_empty() {
+            self.notices_picked = None;
+        }
+    }
+
+    fn close_notice(&mut self, id: u32, fx: &mut Vec<Effect>) {
+        self.state.pill.retain_notices(|n| n.id != id);
+        if self.reply_id() == Some(id) {
+            self.set_open(None, fx);
+        }
+        self.notices.retain(|n| n.id != id);
+        fx.push(Effect::CloseNotice(Some(id)));
+        self.prune_notices_picked();
+    }
+
+    fn end_notice_pick(&mut self) {
+        self.notices_picked = None;
     }
 
     pub fn unread(&self) -> usize {
@@ -4596,6 +4883,33 @@ impl App {
         !self.state.pill_unseen.is_empty() && !self.is_focus() && self.notice_on(monitor)
             && !self.fullscreen.get(monitor).copied().unwrap_or(false)
             && self.notices.iter().any(|n| self.is_unread(n) && self.state.pill_unseen.contains(&(n.id, n.at)))
+    }
+
+    /// Chat apps such as Zalo draw their own popup and never tell Windows, so the pill can only say that
+    /// something arrived. A toast from the same app already said more.
+    fn on_app_popup(&mut self, now: Ms, id: String) {
+        let known = self.state.known_apps.get(&id);
+        let Some(chat) = chat::native_entry(known.map_or("", |k| &k.0), &id) else { return };
+        let at = self.clock.unix;
+        if self.notices.iter().any(|n| n.at.abs_diff(at) < 10 && chat::classify(n) == Some(chat)) {
+            return;
+        }
+        let (name, icon) = known.cloned().unwrap_or_else(|| (chat.name().into(), None));
+        if self.notice_ignored(&name, &id) {
+            return;
+        }
+        let notice = Notice {
+            toast: Default::default(), id: POPUP_NOTICE, app_id: id, app: name.clone(), icon,
+            title: name, body: crate::t!("Có tin nhắn mới", "New message").into(), at,
+        };
+        self.state.pill.retain_notices(|n| n.id != POPUP_NOTICE || n.app_id != notice.app_id);
+        let focus = self.is_focus();
+        self.state.pill.push(now, News::Notice(notice), focus);
+    }
+
+    fn notice_ignored(&self, app: &str, id: &str) -> bool {
+        let (app, id) = (app.to_lowercase(), id.to_lowercase());
+        self.config.pill.ignored_apps.iter().map(|s| s.to_lowercase()).any(|s| s == app || s == id)
     }
 
     fn on_notice(&mut self, now: Ms, notice: Notice) {
@@ -4651,15 +4965,10 @@ impl App {
         self.notices.retain(|n| n.id != notice.id);
         self.notices.insert(0, notice.clone());
 
-        let app_lower = notice.app.to_lowercase();
-        let id_lower = notice.app_id.to_lowercase();
-        if self.config.pill.ignored_apps.iter().any(|skip| {
-            let s = skip.to_lowercase();
-            s == app_lower || s == id_lower
-        }) {
+        if self.notice_ignored(&notice.app, &notice.app_id) {
             return;
         }
-        if self.config.t3code.enabled && app_lower.starts_with("t3 code") {
+        if self.config.t3code.enabled && notice.app.to_lowercase().starts_with("t3 code") {
             return;
         }
 
@@ -4689,6 +4998,7 @@ impl App {
             }
             self.state.pill.push(now, News::Notice(notice), focus);
         }
+        self.prune_notices_picked();
     }
 }
 
@@ -4808,7 +5118,7 @@ fn fallback_app_name(id: &str) -> String {
 mod tests {
     use super::*;
     use crate::config::{Edit, OpenBy};
-    use crate::msg::{Action, Card, Event, Page, Tab, Why};
+    use crate::msg::{Action, Card, Event, Page, Place, Tab, Why};
 
     fn mk_clock(unix: Unix) -> Clock {
         Clock { unix, year: 2026, month: 12, day: 24, weekday: 3, hour: 14, minute: 5 }
@@ -5209,6 +5519,32 @@ mod tests {
 
     fn mk_win(id: WindowId, active: bool) -> AppWindow {
         AppWindow { id, title: format!("Win {id}"), monitor: 0, minimized: false, active, attention: false, used: 0 }
+    }
+
+    #[test]
+    fn a_popup_drawn_by_a_chat_app_reaches_the_pill() {
+        let mut app = mk_app();
+        let zalo = r"C:\Programs\Zalo\Zalo.exe";
+        let popup = |id: &str| Msg::Event(Event::AppPopup(id.into()));
+        app.on(0, popup(r"C:\Programs\Player\Player.exe"));
+        assert_eq!(app.pill, Pill::Date);
+
+        app.on(1, popup(zalo));
+        assert!(matches!(&app.pill, Pill::Notice(n) if n.app == "Zalo" && !n.body.is_empty()));
+        // Windows does not know this notice, so its own list must not remove it.
+        app.on(2, Msg::Event(Event::Notices(vec![])));
+        assert!(matches!(app.pill, Pill::Notice(_)));
+        assert!(app.notices.is_empty());
+        let fx = app.on(3, Msg::Do(0, Action::PillClick));
+        assert!(fx.contains(&Effect::Launch(zalo.into())) && !fx.iter().any(|e| matches!(e, Effect::OpenNotice(_))));
+
+        app.on(4, Msg::Event(Event::Apps(vec![mk_entry(zalo, vec![mk_win(7, false)])])));
+        app.on(5, popup(zalo));
+        assert!(app.on(6, Msg::Do(0, Action::PillClick)).contains(&Effect::Activate(7)));
+
+        app.config.pill.ignored_apps = vec![zalo.into()];
+        app.on(7, popup(zalo));
+        assert!(!matches!(app.pill, Pill::Notice(_)));
     }
 
     #[test]
@@ -6554,6 +6890,58 @@ mod tests {
     }
 
     #[test]
+    fn dock_custom_quick_center_drop_reorders_without_merging() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.on(0, Msg::Event(Event::Apps(vec![
+            mk_entry("term", vec![mk_win(1, false)]),
+            mk_entry("code", vec![mk_win(2, false)]),
+        ])));
+        let id = crate::settings::code("code");
+        for (time, step) in [(1, Sorted::Start), (10, Sorted::Over(crate::settings::code("term"))), (20, Sorted::Drop)] {
+            app.on(time, Msg::Do(0, Action::AppSort(id, step)));
+        }
+        assert_eq!(app.config.apps.order, ["code", "term"]);
+        assert!(app.config.apps.groups.is_empty());
+    }
+
+    #[test]
+    fn dock_custom_overflow_respects_pin_priority_and_monitor() {
+        use crate::settings::code;
+        let mut cfg = Config::default();
+        cfg.apps.pinned = Some(vec!["a".into(), "b".into()]);
+        let mut app = App::new(cfg, Saved::default());
+        app.on(0, Msg::Event(Event::Apps(vec![
+            mk_entry("a", vec![mk_win(1, false)]), mk_entry("b", vec![mk_win(2, false)]),
+            mk_entry("c", vec![mk_win(3, false)]), mk_entry("d", vec![mk_win(4, false)]),
+        ])));
+        let drag = |app: &mut App, from: &str, to: &str, into_more, capacity| {
+            let (id, target) = (code(from), code(to));
+            app.on(1, Msg::Do(1, Action::AppSort(id, Sorted::Start)));
+            app.on(2, Msg::Do(1, Action::OverflowDrop(crate::msg::OverflowDrop { id, target, after: true, into_more, capacity })))
+        };
+        drag(&mut app, "d", "c", false, 3);
+        assert_eq!(app.config.apps.order, ["a", "b", "d", "c"]);
+        assert_eq!(app.config.apps.pinned.as_ref().unwrap().len(), 2);
+        drag(&mut app, "d", "c", true, 3);
+        assert_eq!(app.config.apps.order, ["a", "b", "c", "d"]);
+        drag(&mut app, "a", "d", true, 3);
+        assert_eq!(app.config.apps.order, ["a", "b", "c", "d"]);
+        let fx = drag(&mut app, "d", "b", false, 2);
+        assert_eq!(app.config.apps.order, ["a", "d", "b", "c"]);
+        assert!(fx.iter().any(|f| matches!(f, Effect::EditConfig(Edit::PinnedApps(_)))));
+    }
+
+    #[test]
+    fn dock_custom_preserves_more_during_sort() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.on(0, Msg::Event(Event::Apps(vec![mk_entry("term", vec![mk_win(1, false)])])));
+        let more = Place::Card(Card::Windows(String::new()));
+        app.on(1, Msg::Do(0, Action::Open(more.clone())));
+        app.on(2, Msg::Do(0, Action::AppSort(crate::settings::code("term"), Sorted::Start)));
+        assert_eq!(app.open.as_ref().map(|o| &o.place), Some(&more));
+    }
+
+    #[test]
     fn dragging_app_icon_reorders_without_pinning_and_away_or_cancel_restores() {
         use crate::settings::code;
         let mut cfg = Config::default();
@@ -6608,6 +6996,22 @@ mod tests {
     }
 
     #[test]
+    fn jump_tasks_are_scoped_to_the_open_menu() {
+        let mut app = mk_app();
+        let open = |id: &str| Msg::Do(0, Action::Open(Place::Menu(Menu::App(id.into()))));
+        let fx = app.on(1, open("editor"));
+        assert!(fx.contains(&Effect::LoadAppTasks("editor".into(), vec![])));
+        app.on(2, Msg::Event(Event::AppTasks("other".into(), vec!["Wrong".into()])));
+        assert!(app.menu_tasks.is_empty());
+        app.on(3, Msg::Event(Event::AppTasks("editor".into(), vec!["New file".into()])));
+        let click = Msg::Do(0, Action::AppTask("editor".into(), "New file".into()));
+        let run = Effect::RunAppTask("editor".into(), vec![], "New file".into());
+        assert!(app.on(4, click.clone()).contains(&run));
+        assert!(app.menu_tasks.is_empty());
+        assert!(!app.on(5, click).contains(&run));
+    }
+
+    #[test]
     fn app_menu_polls_hung_every_second_and_force_kill_requires_confirm() {
         let mut app = mk_app();
         app.on(
@@ -6653,6 +7057,46 @@ mod tests {
         let fx = app.on(8_100, Msg::Do(0, Action::AppKill(r"c:\windows\explorer.exe".into())));
         assert!(fx.is_empty());
         assert_eq!(app.app_kill_confirm, None);
+    }
+
+    #[test]
+    fn large_places_use_the_large_icon_unless_the_user_picked_one() {
+        let mut app = mk_app();
+        let pic = |side: u32| Pic(std::sync::Arc::new(Bitmap { w: side, h: side, px: vec![255; (side * side * 4) as usize] }));
+        let (normal, large, own) = (pic(48), pic(96), pic(48));
+        let mut entry = mk_entry("vscode", vec![mk_win(10, false)]);
+        entry.icon = Some(normal.clone());
+        app.on(0, Msg::Event(Event::Apps(vec![entry])));
+        assert_eq!(app.icon_at(&app.apps[0], 116.0), Some(&normal));
+        app.on(1, Msg::Event(Event::LargeIcons(HashMap::from([("vscode".into(), large.clone())]))));
+        assert_eq!(app.icon_at(&app.apps[0], 48.0), Some(&normal));
+        assert_eq!(app.icon_at(&app.apps[0], 58.0), Some(&large));
+        app.on(2, Msg::Event(Event::AppIconPicked("vscode".into(), "deadbeef.png".into(), own.clone())));
+        assert_eq!(app.icon_at(&app.apps[0], 58.0), Some(&own));
+    }
+
+    #[test]
+    fn browser_profiles_follow_app_ids_and_restore_plain_icons() {
+        let mut app = mk_app();
+        assert!(app.config.dock.browser_profiles);
+        let plain = Pic(std::sync::Arc::new(Bitmap { w: 1, h: 1, px: vec![255; 4] }));
+        let photo = plain.0.shrunk(1);
+        let mut work = mk_entry("Edge.Work", vec![mk_win(1, false)]);
+        work.icon = Some(plain.clone());
+        app.config.apps.pinned = Some(vec![work.id.clone()]);
+        let home = mk_entry("Edge.Home", vec![mk_win(2, true)]);
+        app.on(0, Msg::Event(Event::Apps(vec![home, work.clone()])));
+        app.on(1, Msg::Event(Event::BrowserProfiles([
+            (work.id.clone(), ("Edge (Work)".into(), photo.clone())),
+            ("Edge.Home".into(), ("Edge (Home)".into(), plain.clone())),
+        ].into())));
+        assert_eq!(app.apps.len(), 2);
+        assert_eq!(app.apps[0].windows[0].id, 1);
+        assert_eq!(app.app_display_name(&work.id), "Edge (Work)");
+        assert_eq!(app.icon_at(&app.apps[0], 96.), Some(&photo));
+        assert_eq!(app.apps[1].name, "Edge (Home)");
+        app.on(2, Msg::Event(Event::BrowserProfiles(Default::default())));
+        assert_eq!(app.apps[0], work);
     }
 
     #[test]
@@ -7578,6 +8022,116 @@ mod tests {
         assert!(fx.contains(&Effect::FocusWorkspace("2".into())), "lines that make no sense do not count: {fx:?}");
         assert!(fx.contains(&Effect::Widget(crate::widget::Ask::Machine(run))));
         assert!(app.on(0, Msg::Do(0, Action::Hot(Hot::Own { line: 5, held: false }))).iter().all(|e| !matches!(e, Effect::FocusWorkspace(_))));
+    }
+
+    #[test]
+    fn notice_pick_mode_hold_toggle_dismiss_read_and_escape() {
+        let mut app = App::new(Config::default(), Saved::default());
+        let at = |id, at| Notice { at, ..mk_notice(id, "Discord", "Minh", &format!("Tin {id}")) };
+        app.on(0, Msg::Event(Event::Notices(vec![at(1, 100), at(2, 200), at(3, 300)])));
+        app.on(10, Msg::Do(0, Action::NoticeHold(2)));
+        assert_eq!(app.notices_picked.as_ref().map(|s| s.len()), Some(1));
+        assert!(app.notices_picked.as_ref().is_some_and(|s| s.contains(&2)));
+        app.on(20, Msg::Do(0, Action::NoticePick(1)));
+        app.on(21, Msg::Do(0, Action::NoticePick(1)));
+        assert_eq!(app.notices_picked.as_ref().map(|s| s.len()), Some(1));
+        app.on(22, Msg::Do(0, Action::NoticePickAll));
+        assert_eq!(app.notices_picked.as_ref().map(|s| s.len()), Some(3));
+        app.on(23, Msg::Do(0, Action::NoticePickAll));
+        assert!(app.notices_picked.as_ref().is_some_and(|s| s.is_empty()));
+        app.on(24, Msg::Do(0, Action::NoticePick(3)));
+        let fx = app.on(30, Msg::Do(0, Action::NoticesPickedRead));
+        assert!(fx.iter().any(|e| matches!(e, Effect::Save(s) if s.notices_read_ids == [3])));
+        let n3 = app.notices.iter().find(|n| n.id == 3).unwrap();
+        assert!(!app.is_unread(n3));
+        let n1 = app.notices.iter().find(|n| n.id == 1).unwrap();
+        assert!(app.is_unread(n1));
+        assert!(app.notices_picked.is_none());
+        app.on(40, Msg::Do(0, Action::NoticeHold(1)));
+        app.on(41, Msg::Do(0, Action::NoticePick(2)));
+        let fx = app.on(50, Msg::Do(0, Action::NoticesPickedClose));
+        assert_eq!(
+            fx.iter().filter(|e| matches!(e, Effect::CloseNotice(Some(1)))).count(),
+            1
+        );
+        assert_eq!(
+            fx.iter().filter(|e| matches!(e, Effect::CloseNotice(Some(2)))).count(),
+            1
+        );
+        assert_eq!(app.notices.iter().map(|n| n.id).collect::<Vec<_>>(), [3]);
+        app.on(60, Msg::Do(0, Action::Open(Place::Panel(Page::Notices))));
+        app.on(61, Msg::Do(0, Action::NoticePickStart));
+        app.on(62, Msg::Do(0, Action::Back));
+        assert!(app.notices_picked.is_none());
+        app.on(63, Msg::Do(0, Action::NoticePickStart));
+        app.on(64, Msg::Do(0, Action::Open(Place::Panel(Page::Home))));
+        assert!(app.notices_picked.is_none());
+        app.on(65, Msg::Event(Event::Notices(vec![at(9, 400)])));
+        app.on(66, Msg::Do(0, Action::NoticePickStart));
+        app.on(67, Msg::Do(0, Action::NoticePick(9)));
+        app.on(68, Msg::Event(Event::Notices(vec![])));
+        assert!(app.notices_picked.is_none());
+    }
+
+    #[test]
+    fn focus_changes_do_not_acknowledge_chat_messages() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.notices = vec![mk_notice(1, "Zalo", "Lan", "a"), mk_notice(2, "Telegram", "Minh", "b"), mk_notice(3, "Steam", "Sale", "c")];
+        let at = |zalo, other| Msg::Event(Event::Apps(vec![mk_entry("Zalo", vec![mk_win(1, zalo)]), mk_entry("Editor", vec![mk_win(2, other)])]));
+        let unread = |app: &App| app.notices.iter().filter(|n| app.is_unread(n)).map(|n| n.id).collect::<Vec<_>>();
+        app.on(1, at(false, true));
+        assert_eq!(unread(&app), [1, 2, 3]);
+        app.on(2, at(true, false));
+        assert_eq!(unread(&app), [1, 2, 3]);
+        app.notices.push(mk_notice(4, "Zalo", "Lan", "d"));
+        app.on(3, at(true, false));
+        app.on(4, at(false, true));
+        assert_eq!(unread(&app), [1, 2, 3, 4]);
+        app.on(5, Msg::Do(0, Action::NoticeClick(1)));
+        assert_eq!(unread(&app), [2, 3, 4]);
+    }
+
+    #[test]
+    fn messages_card_pick_read_and_scope_skip_other_notices() {
+        let mut app = App::new(Config::default(), Saved::default());
+        let chat = |id| Notice {
+            app: "Zalo".into(),
+            app_id: "VNG.Zalo".into(),
+            ..mk_notice(id, "Zalo", "Lan", &format!("m{id}"))
+        };
+        let mut steam = mk_notice(2, "Steam", "Sale", "x");
+        steam.at = 5_000;
+        app.notices = vec![chat(1), steam, chat(3)];
+        app.set_open(
+            Some(Open {
+                monitor: 0,
+                place: Place::Card(Card::Widget("messages")),
+                held: true,
+            }),
+            &mut Vec::new(),
+        );
+        assert_eq!(app.notices_in_pick_scope().len(), 2);
+        app.on(10, Msg::Do(0, Action::NoticePickStart));
+        app.on(11, Msg::Do(0, Action::NoticePickAll));
+        assert_eq!(app.notices_picked.as_ref().map(|s| s.len()), Some(2));
+        assert!(!app.notices_picked.as_ref().is_some_and(|s| s.contains(&2)));
+        app.on(20, Msg::Do(0, Action::NoticesRead));
+        assert!(app.is_unread(app.notices.iter().find(|n| n.id == 2).unwrap()));
+        let zalo = app.notices.iter().find(|n| n.id == 1).unwrap();
+        assert!(!app.is_unread(zalo));
+        app.on(30, Msg::Do(0, Action::NoticeHold(1)));
+        app.on(31, Msg::Do(0, Action::NoticePick(3)));
+        let fx = app.on(40, Msg::Do(0, Action::NoticesPickedClose));
+        assert_eq!(
+            fx.iter().filter(|e| matches!(e, Effect::CloseNotice(Some(1)))).count(),
+            1
+        );
+        assert_eq!(
+            fx.iter().filter(|e| matches!(e, Effect::CloseNotice(Some(3)))).count(),
+            1
+        );
+        assert!(app.notices.iter().any(|n| n.id == 2));
+        assert_eq!(crate::widget::chat::chat_unread_count(&app), 0);
     }
 
     #[test]

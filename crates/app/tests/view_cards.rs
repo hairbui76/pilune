@@ -49,6 +49,58 @@ fn targets(n: &Node<Action>, l: &Laid, out: &mut Vec<(f32, f32, String)>) {
 }
 
 #[test]
+fn every_context_menu_item_receives_its_own_click() {
+    use pilune_ui::{hit, node::Gesture};
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.apps.groups.push(pilune_core::config::AppGroup {
+        name: "Work".into(),
+        apps: vec!["vscode".into(), "t3".into()],
+    });
+    let cx = Cx::new(&app, 0, &ink);
+    for menu in [
+        Menu::App("vscode".into()), Menu::Group(0), Menu::Pill, Menu::Windows,
+        Menu::Cluster(pilune_core::widget::intern("machine")), Menu::StatusIcon("wifi"),
+        Menu::StartApp("vscode".into()), Menu::Tray(4),
+    ] {
+        let node = view::menu(&cx, &menu);
+        let laid = layout(&ink, &node, 600., 2000.);
+        let tree = hit::build(&node, &laid, (0., 0.), &Default::default());
+        let mut checked = 0;
+        for target in &tree.targets {
+            if target.gesture(Gesture::Click).is_none() { continue; }
+            let r = target.rect;
+            let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+            if target.clip.is_some_and(|clip| !hit::rect_contains(clip, x, y)) { continue; }
+            assert_eq!(hit::at(&tree, x, y).map(|t| t.id), Some(target.id), "{menu:?} {:?}", target.label);
+            assert!(target.hover.is_some() && target.press < 1. && target.key.is_some(), "{menu:?} {:?}", target.label);
+            checked += 1;
+        }
+        assert!(checked > 0, "{menu:?}");
+    }
+}
+
+#[test]
+fn bar_pill_start_and_panel_buttons_have_feedback() {
+    use pilune::view::Cluster;
+    use pilune_core::msg::Page;
+    let ink = Ink::new().unwrap();
+    let app = app(&ink);
+    let cx = Cx::new(&app, 0, &ink);
+    for node in [
+        view::cluster(&cx, Cluster::Apps), view::cluster(&cx, Cluster::Status),
+        view::cluster(&cx, Cluster::Machine), view::pill(&cx), view::start(&cx),
+        view::panel(&cx, Page::Home), view::panel(&cx, Page::Notices), view::panel(&cx, Page::Shelf),
+    ] {
+        let laid = layout(&ink, &node, 1600., 2000.);
+        let tree = pilune_ui::hit::build(&node, &laid, (0., 0.), &Default::default());
+        for target in tree.targets.iter().filter(|t| t.press < 1.) {
+            assert!(target.hover.is_some(), "{:?}", target.label);
+        }
+    }
+}
+
+#[test]
 fn cards_match_the_mockup() {
     let ink = Ink::new().unwrap();
     let pic = |name: &str| sample_pic(&ink, name);
@@ -149,6 +201,64 @@ fn quota_states_and_many_accounts_fit_a_small_screen() {
 
     app.quotas.clear();
     assert!(all(&view::card(&Cx::new(&app, 0, &ink), &Card::Quota)).contains("Chưa thấy công cụ AI"));
+}
+
+#[test]
+fn quota_card_hides_signed_out_when_others_have_numbers() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let window = QuotaWindow { kind: QuotaKind::Week, used: 12, resets_at: Some(sample::NOW + 86_400) };
+    let live = Quota {
+        tool: Tool::Cursor,
+        plan: Some("Pro".into()),
+        windows: vec![window],
+        state: QuotaState::Ok,
+        read_at: sample::NOW,
+        ..app.quotas[0].clone()
+    };
+    let ghost = Quota {
+        tool: Tool::CommandCode,
+        windows: vec![],
+        state: QuotaState::NotSignedIn,
+        read_at: 0,
+        ..live.clone()
+    };
+    app.quotas = vec![ghost, live];
+    let text = all(&view::card(&Cx::new(&app, 0, &ink), &Card::Quota));
+    assert!(text.contains("Cursor"));
+    assert!(!text.contains("Command Code"));
+    assert!(!text.contains("chưa đăng nhập"));
+}
+
+#[test]
+fn quota_bar_fits_five_providers_at_1920() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let w = QuotaWindow { kind: QuotaKind::Week, used: 22, resets_at: Some(sample::NOW + 86_400) };
+    let mk = |tool: Tool, n: u8| Quota {
+        tool,
+        plan: Some("Pro".into()),
+        windows: vec![QuotaWindow { used: n, ..w.clone() }],
+        state: QuotaState::Ok,
+        read_at: sample::NOW,
+        ..app.quotas[0].clone()
+    };
+    app.quotas = vec![
+        mk(Tool::Claude, 10),
+        mk(Tool::Codex, 20),
+        mk(Tool::Antigravity, 30),
+        mk(Tool::Cursor, 40),
+        mk(Tool::CommandCode, 50),
+    ];
+    app.config.quota.show = ["claude", "codex", "antigravity", "cursor", "commandcode"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let cx = Cx::new(&app, 0, &ink);
+    let pill_w = layout(&ink, &view::pill(&cx), 440.0, 100.0).rect.w;
+    let bar = view::bar(&cx, 1920.0, pill_w);
+    let quota = bar.iter().find(|(c, _)| matches!(c, view::Cluster::Quota)).expect("quota cluster");
+    assert!(quota.1.w < 400.0, "five providers too wide: {}", quota.1.w);
 }
 
 #[test]
@@ -272,10 +382,12 @@ fn app_menu_shows_header_windows_hung_actions_and_force_kill_confirm() {
         })
         .collect();
     app.menu_hung = vec![20];
+    app.menu_tasks = vec!["New file".into()];
 
     let node = view::menu(&Cx::new(&app, 0, &ink), &Menu::App("vscode".into()));
     let txt = all(&node);
     for want in [
+        "New file",
         "Visual Studio Code",
         "Cửa sổ số 1",
         "Cửa sổ số 8",
@@ -293,6 +405,7 @@ fn app_menu_shows_header_windows_hung_actions_and_force_kill_confirm() {
     assert!(!txt.contains("Về icon gốc"), "chưa đổi icon thì chưa hiện Về icon gốc: {txt}");
     assert!(has_color_text(&node, "Không trả lời", WARN), "chữ treo phải màu WARN");
     assert!(has_color_text(&node, "Buộc tắt", BAD), "Buộc tắt phải chữ đỏ BAD");
+    assert!(has_action(&node, &|a| *a == Action::AppTask("vscode".into(), "New file".into())));
     assert!(has_action(&node, &|a| *a == Action::WindowClick(20)));
     assert!(has_action(&node, &|a| *a == Action::AppHide("vscode".into(), true)));
     assert!(has_action(&node, &|a| *a == Action::AppPickIcon("vscode".into())));
@@ -330,10 +443,10 @@ fn settings_apps_tab_lists_hidden_apps_and_custom_icons() {
     let mut app = app(&ink);
     app.config.apps.hidden = vec!["vscode".into()];
     app.config.apps.icons.insert("t3".into(), "icon123.png".into());
-    let s = Settings { tab: SetTab::Apps, ..Settings::default() };
+    let s = Settings { tab: SetTab::Apps, advanced: true, ..Settings::default() };
     let node = view::settings::settings(&Cx::new(&app, 0, &ink), &s);
     let txt = all(&node);
-    for want in ["App đang ẩn", "Visual Studio Code", "Hiện lại", "App đã đổi icon", "T3 Code", "Về icon gốc"] {
+    for want in ["Ứng dụng đã ẩn khỏi thanh", "Visual Studio Code", "Hiện lại", "Ứng dụng đã đổi biểu tượng", "T3 Code", "Về icon gốc"] {
         assert!(txt.contains(want), "thiếu '{want}' trong: {txt}");
     }
     assert!(has_action(&node, &|a| *a == Action::AppHide("vscode".into(), false)));
@@ -481,5 +594,58 @@ fn dot6_app_row_and_menu_scenes_render_cleanly() {
         save_png(&bmp_menu, &dir.join("menu-app-treo.png")).unwrap();
         save_png(&bmp_more, &dir.join("app-row-add.png")).unwrap();
         save_png(&bmp_set, &dir.join("settings-apps.png")).unwrap();
+    }
+}
+
+/// A logo must stand out both on the dark bar and in the white box of the card.
+#[test]
+fn single_colour_logos_are_visible_on_the_bar_and_in_the_card() {
+    use pilune::view::{tool_badge, tool_logo};
+    let ink = Ink::new().unwrap();
+    for tool in [Tool::Cursor, Tool::CommandCode] {
+        let logo = tool_logo(tool, 24.0);
+        let image = paint(&ink, &logo, &layout(&ink, &logo, 100.0, 100.0), 1.0);
+        let light = image.px.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] > 200).count();
+        assert!(light > 40, "{tool:?} on the bar: {light} light pixels");
+        let badge = tool_badge(tool, false);
+        let image = paint(&ink, &badge, &layout(&ink, &badge, 100.0, 100.0), 1.0);
+        let dark = image.px.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] < 60).count();
+        assert!(dark > 40, "{tool:?} in the card: {dark} dark pixels");
+    }
+}
+
+#[test]
+#[ignore = "requires a registered local Jump List; set PILUNE_TEST_TASK only to test launching"]
+fn local_jump_menu() {
+    use pilune_core::msg::{Effect, Event, Msg, Place};
+    use pilune_platform::apps::jump;
+
+    let id = std::env::var("PILUNE_TEST_APPID").unwrap();
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    let menu = Menu::App(id.clone());
+    let fx = app.on(1, Msg::Do(0, Action::Open(Place::Menu(menu.clone()))));
+    assert!(fx.contains(&Effect::LoadAppTasks(id.clone(), vec![])));
+    let tasks = jump::titles(&id, &[]);
+    assert!(!tasks.is_empty());
+    app.on(2, Msg::Event(Event::AppTasks(id.clone(), tasks.clone())));
+    let node = view::menu(&Cx::new(&app, 0, &ink), &menu);
+    let (laid, bitmap) = draw(&ink, &node);
+    let mut hits = vec![];
+    targets(&node, &laid, &mut hits);
+    for title in &tasks {
+        let click = Action::AppTask(id.clone(), title.clone());
+        assert!(has_action(&node, &|a| *a == click));
+        assert!(hits.iter().any(|(w, h, label)| label == title && *w >= 28. && *h >= 28.));
+    }
+    eprintln!("{} registered tasks with click targets", tasks.len());
+    if let Some(path) = std::env::var_os("PILUNE_TEST_MENU_PNG") {
+        save_png(&bitmap, std::path::Path::new(&path)).unwrap();
+    }
+    if let Ok(title) = std::env::var("PILUNE_TEST_TASK") {
+        assert!(tasks.contains(&title));
+        let fx = app.on(3, Msg::Do(0, Action::AppTask(id.clone(), title.clone())));
+        assert!(fx.contains(&Effect::RunAppTask(id.clone(), vec![], title.clone())));
+        jump::run(&id, &[], &title).unwrap();
     }
 }

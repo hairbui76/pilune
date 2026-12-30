@@ -57,7 +57,11 @@ pub fn panel(cx: &Cx, page: Page) -> Node<Action> {
         Page::Layouts => page_layouts(cx, max_h),
         Page::Sort => super::sort::page_sort(cx, max_h),
     };
-    wrap_panel(cx, page, content, max_h)
+    let mut panel = wrap_panel(cx, page, content, max_h);
+    if matches!(page, Page::Home | Page::Notices | Page::Reply(_) | Page::Shelf | Page::Sort) {
+        super::button_feedback(&mut panel, (page == Page::Home).then_some("tile-button"));
+    }
+    panel
 }
 
 fn max_panel_h(cx: &Cx) -> f32 {
@@ -122,7 +126,9 @@ pub(super) fn panel_layers(cx: &Cx, scale: f32) -> Vec<Node<Action>> {
                 .fill(Fill::Pic(bg.clone())),
         );
         let scrim_col = if theme.surface.rich_scrim { theme.deep } else { BLACK };
-        let scrim = if notch {
+        let scrim = if theme.surface.light {
+            Fill::Fade(vec![(0., theme.top.alpha(0.96)), (0.48, theme.deep.alpha(0.87)), (1., theme.deep)])
+        } else if notch {
             // Phía dính mép phải đen hẳn để liền với viền máy.
             let (top, bottom) = if cx.below() { (0.62, 1.0) } else { (1.0, 0.94) };
             Fill::Fade(vec![
@@ -269,7 +275,7 @@ fn home_art_aura(cx: &Cx) -> Option<Node<Action>> {
     if full {
         // Chỉ nền đặc theo chiều cao bảng. Khung ngoài cắt phần ảnh thừa ở dưới.
         let backdrop = cover.map(blurred_cover);
-        let deep = backdrop.as_ref().map_or(cx.theme().deep, |b| b.deep);
+        let deep = if cx.theme().surface.light { cx.theme().deep } else { backdrop.as_ref().map_or(cx.theme().deep, |b| b.deep) };
         let mut layers = vec![fill(space()).bg(deep).key(Key::of("home-base"), Motion::Jump)];
         let h = if cx.art.is_some_and(|a| a.portrait) {
             PANEL_W * 4. / 3.
@@ -302,7 +308,9 @@ fn home_art_aura(cx: &Cx) -> Option<Node<Action>> {
         if let Some(art) = cx.art {
             layers.push(surface(art.clone(), PANEL_W, h).key(Key::at("home-video", art.id), Motion::Slide));
         }
-        let stops = if cx.app.lyrics_open() {
+        let stops = if cx.theme().surface.light {
+            vec![(0., cx.theme().top.alpha(0.85)), (0.46, deep.alpha(0.8)), (0.97, deep), (1., deep)]
+        } else if cx.app.lyrics_open() {
             lyric_scrim(scrim, cx.art.is_some(), h)
         } else {
             let middle = if cx.art.is_some() { 0.46 } else { (scrim[1] - 0.12).max(0.28) };
@@ -428,8 +436,8 @@ fn page_home(cx: &Cx, max_h: f32) -> Node<Action> {
     if count > 1 && !cx.app.quit_asked {
         dots = (0..count).map(|i| {
             let active = page == i;
-            let dot = space().size(if active { 18.0 } else { 6.0 }, 6.0).radius(3.0)
-                .bg(WHITE.alpha(if active { 0.94 } else { 0.38 }));
+            let color = WHITE.alpha(if active { 0.94 } else { 0.38 });
+            let dot = space().size(if active { 18.0 } else { 6.0 }, 6.0).radius(3.0).bg(color).color(color);
             let name = page_title(cx, i);
             let n = i + 1;
             row([dot]).size(28.0, 28.0).center().radius(14.0).hover(WHITE.alpha(0.08))
@@ -876,7 +884,7 @@ pub(super) fn seek_bar(cx: &Cx, media: &Media, frac: f32, remaining: Option<u32>
     let mut layers = vec![line(bar)];
     if cx.app.seek_near || cx.app.seeking() {
         let part = |v: f32| Node::new(Kind::Space).w(Len::Fill(v.max(0.001))).h(Len::Px(1.0));
-        let knob = Node::new(Kind::Space).size(KNOB, KNOB).bg(WHITE).radius(KNOB * 0.5);
+        let knob = Node::new(Kind::Space).size(KNOB, KNOB).bg(WHITE).color(WHITE).radius(KNOB * 0.5);
         layers.push(line(row([part(frac), knob, part(1.0 - frac)]).w(Len::Fill(1.0)).align(Align::Center)));
     }
     let track = pilune_core::lyrics::track_key(media).map_or(0, |key| key.id());
@@ -1009,7 +1017,7 @@ pub(super) fn tile_body(cx: &Cx, id: WidgetId, full: bool) -> Node<Action> {
 /// Một ô: kéo để đổi chỗ, kéo ra ngoài để bỏ, bấm phải để mở phần tuỳ chỉnh.
 fn tile(cx: &Cx, id: WidgetId, full: bool) -> Node<Action> {
     let mut body = tile_body(cx, id, full);
-    if full_art(cx) && body.fill.is_some() {
+    if !cx.theme().surface.light && full_art(cx) && body.fill.is_some() {
         body = body.bg(Color::rgb(0x20222a).alpha(0.46));
     }
     let carried = cx.app.tile_sorting.as_ref().is_some_and(|s| s.id == id);
@@ -1126,6 +1134,8 @@ fn tool_name(tool: Tool) -> &'static str {
         Tool::Claude => "Claude",
         Tool::Codex => "Codex",
         Tool::Antigravity => "Antigravity",
+        Tool::Cursor => "Cursor",
+        Tool::CommandCode => "Command Code",
         Tool::OpenCode => "OpenCode",
         Tool::Other => "AI",
     }
@@ -1805,11 +1815,23 @@ fn todo_row(cx: &Cx, todo: &Todo) -> Node<Action> {
 // ---- Trang Thông báo ----
 
 fn page_notices(cx: &Cx, max_h: f32) -> Node<Action> {
-    let right = unread(cx).map(|n| {
-        let read = super::small_button(t!("Đã đọc tất cả", "Mark all read"), Action::NoticesRead);
-        row([text(n, 14.0, 500).color(MUTED), read]).gap(10.0)
-    });
-    let header = sub_header_with(t!("Thông báo", "Notifications"), right);
+    let picking = cx.app.notices_picked.is_some();
+    let header = if picking {
+        let n = cx.app.notices_picked.as_ref().map(|s| s.len()).unwrap_or(0);
+        let count = tf!("Đã chọn {n}", "{n} selected");
+        let right = row([
+            text(count, 14.0, 500).color(MUTED),
+            super::small_button(t!("Xong", "Done"), Action::NoticePickEnd),
+        ])
+        .gap(10.0);
+        sub_header_with(t!("Thông báo", "Notifications"), Some(right))
+    } else {
+        let right = unread(cx).map(|n| {
+            let read = super::small_button(t!("Đã đọc tất cả", "Mark all read"), Action::NoticesRead);
+            row([text(n, 14.0, 500).color(MUTED), read]).gap(10.0)
+        });
+        sub_header_with(t!("Thông báo", "Notifications"), right)
+    };
 
     if cx.app.notices.is_empty() {
         return sub_page("notices", header, vec![empty_state(t!("Không có thông báo", "No notifications"))], 2.0, max_h);
@@ -1817,14 +1839,42 @@ fn page_notices(cx: &Cx, max_h: f32) -> Node<Action> {
 
     let now = cx.app.unix();
     let mut items: Vec<Node<Action>> = cx.app.notices.iter().map(|n| notice_row(cx, n, now)).collect();
-    let clear = row([super::small_button(t!("Xoá tất cả", "Clear all"), Action::NoticesClear)]).justify(Align::Center);
-    items.push(clear.w(Len::Fill(1.0)).pad(0.0, 10.0, 0.0, 0.0));
+    let footer = if picking {
+        let picked = cx.app.notices_picked.as_ref().unwrap();
+        let all_on = picked.len() == cx.app.notices.len();
+        let toggle_all = super::small_button(
+            if all_on {
+                t!("Bỏ chọn", "Select none")
+            } else {
+                t!("Chọn tất cả", "Select all")
+            },
+            Action::NoticePickAll,
+        );
+        let on = !picked.is_empty();
+        let read = super::notice_pick::pick_btn(t!("Đã đọc", "Mark read"), Action::NoticesPickedRead, on);
+        let dismiss = super::notice_pick::pick_btn(t!("Xoá", "Delete"), Action::NoticesPickedClose, on);
+        row([toggle_all, read, dismiss]).gap(8.0).justify(Align::Center)
+    } else {
+        row([
+            super::small_button(t!("Chọn", "Select"), Action::NoticePickStart),
+            super::small_button(t!("Xoá tất cả", "Clear all"), Action::NoticesClear),
+        ])
+        .gap(8.0)
+        .justify(Align::Center)
+    };
+    items.push(footer.w(Len::Fill(1.0)).pad(0.0, 10.0, 0.0, 0.0));
 
     sub_page("notices", header, items, 2.0, max_h)
 }
 
 /// Tin chưa đọc có chấm màu nhấn ở góc icon, tin đã đọc thì mờ đi.
 pub(super) fn notice_row(cx: &Cx, n: &Notice, now: i64) -> Node<Action> {
+    let picking = cx.app.notices_picked.is_some();
+    let picked = cx
+        .app
+        .notices_picked
+        .as_ref()
+        .is_some_and(|s| s.contains(&n.id));
     let unread = cx.app.is_unread(n);
     let inner_pic = match &n.icon {
         Some(p) => pic(p, 25.0, 25.0),
@@ -1849,6 +1899,26 @@ pub(super) fn notice_row(cx: &Cx, n: &Notice, now: i64) -> Node<Action> {
     }
     let info = col(info_kids).gap(0.0).grow();
 
+    if picking {
+        let check = super::notice_pick::pick_check(cx, picked);
+        let name = if picked {
+            tf!("Đã chọn: {title}", "Selected: {title}")
+        } else {
+            tf!("Chưa chọn: {title}", "Not selected: {title}")
+        };
+        let mut line = row([check, icon_box, info])
+            .gap(11.0)
+            .pad(0.0, 8.0, 0.0, 8.0)
+            .radius(12.0)
+            .hover(WHITE.alpha(0.08))
+            .key(Key::at("notice", n.id), Motion::Slide)
+            .button(name, Action::NoticePick(n.id));
+        if !cx.app.reduced_motion {
+            line = line.wiggle(u64::from(n.id));
+        }
+        return line;
+    }
+
     let close = row([icon("f-dismiss", 11.0).color(MUTED)])
         .size(28.0, 28.0)
         .center()
@@ -1857,12 +1927,13 @@ pub(super) fn notice_row(cx: &Cx, n: &Notice, now: i64) -> Node<Action> {
         .button(tf!("Đóng thông báo: {title}", "Dismiss: {title}"), Action::NoticeClose(n.id));
     let ago = ellipsis(short_ago(n.at, now), 13.0, 500).color(MUTED).max_w(110.0);
     let head = row([icon_box, info, row([ago, close]).gap(4.0)])
-    .gap(11.0)
-    .pad(0.0, 8.0, 0.0, 8.0)
-    .radius(12.0)
-    .hover(WHITE.alpha(0.08))
-    .key(Key::at("notice", n.id), Motion::Slide)
-    .button(title, Action::NoticeClick(n.id));
+        .gap(11.0)
+        .pad(0.0, 8.0, 0.0, 8.0)
+        .radius(12.0)
+        .hover(WHITE.alpha(0.08))
+        .key(Key::at("notice", n.id), Motion::Slide)
+        .on_hold(Action::NoticeHold(n.id))
+        .button(title, Action::NoticeClick(n.id));
     if n.toast.buttons.is_empty() || matches!(cx.app.open, Some(pilune_core::app::Open { place: Place::Panel(Page::Reply(_)), .. })) {
         head
     } else {
@@ -2040,7 +2111,40 @@ fn tile_shelf(cx: &Cx) -> Node<Action> {
     )
 }
 
+pub(super) fn file_preview(cx: &Cx, width: f32, max_h: f32) -> Option<Node<Action>> {
+    use pilune_core::shelf::{Preview, name_and_folder};
+    let (path, preview) = cx.app.shelf_ui.preview.as_ref()?;
+    let close = row([icon("f-dismiss", 16.)]).size(32., 32.).center().radius(10.).hover(TILE)
+        .button(t!("Đóng", "Close"), Action::ClosePreview)
+        .on(Gesture::DefaultPreview, Action::ClosePreview);
+    let head = row([ellipsis(name_and_folder(path).0, 16., 600).grow(), close]).gap(10.).h(Len::Px(40.));
+    let h = (max_h - 92.).clamp(60., 410.);
+    let body = match preview {
+        Preview::Loading => text(t!("Đang tải…", "Loading…"), 14., 500).color(MUTED),
+        Preview::Unavailable => text(t!("Không có bản xem trước", "Preview unavailable"), 14., 500).color(MUTED),
+        Preview::Text(s) => Node::new(Kind::Text(s.clone(), TextStyle { font: pilune_ui::node::Font::Code, lines: 160, ..TextStyle::new(14., 400) })),
+        Preview::Video(_) if cx.video.is_some() => {
+            let video = cx.video.unwrap();
+            let label = if cx.app.shelf_ui.paused { t!("Phát tiếp", "Resume") } else { t!("Tạm dừng", "Pause") };
+            let control = row([icon(if cx.app.shelf_ui.paused { "f-play" } else { "f-pause" }, 14.), text(label, 13., 500)])
+                .gap(8.).h(Len::Px(32.)).center().radius(8.).hover(TILE)
+                .button(label, Action::TogglePreview);
+            let frame = surface(video.clone(), width - 40., h - 38.).key(Key::at("shelf-video", video.id), Motion::Jump)
+                .button(label, Action::TogglePreview);
+            col([frame, control]).gap(6.)
+        }
+        Preview::Video(None) => text(t!("Không có bản xem trước", "Preview unavailable"), 14., 500).color(MUTED),
+        Preview::Video(Some(p)) | Preview::Image(p) => {
+            let scale = ((width - 40.) / p.0.w as f32).min(h / p.0.h as f32).min(1.);
+            row([pic(p, p.0.w as f32 * scale, p.0.h as f32 * scale)]).w(Len::Px(width - 40.)).h(Len::Px(h.min(160.).max(p.0.h as f32 * scale))).center()
+        }
+    };
+    let body = col([body]).max_h(h).scroll().key(Key::at("file-preview", path), Motion::Slide);
+    Some(col([head, body]).w(Len::Px(width)).pad(20., 16., 20., 22.).gap(12.))
+}
+
 fn page_shelf(cx: &Cx, max_h: f32) -> Node<Action> {
+    if let Some(view) = file_preview(cx, PANEL_W, max_h) { return view; }
     let list = &cx.app.shelf;
     let clear = (!list.is_empty()).then(|| {
         row([
@@ -2054,7 +2158,11 @@ fn page_shelf(cx: &Cx, max_h: f32) -> Node<Action> {
         .hover(WHITE.alpha(0.10))
         .button(t!("Bỏ hết", "Clear"), Action::ShelfClear)
     });
-    let header = sub_header_with(t!("Kệ file", "File shelf"), clear);
+    let count = cx.app.shelf_ui.selected.len();
+    let controls = clear.map(|button| if count == 0 { button } else {
+        row([text(tf!("Đã chọn {count}", "{count} selected"), 13., 600).color(cx.theme().accent), button]).gap(12.)
+    });
+    let header = sub_header_with(t!("Kệ file", "File shelf"), controls);
 
     if list.is_empty() {
         return sub_page(
@@ -2066,7 +2174,8 @@ fn page_shelf(cx: &Cx, max_h: f32) -> Node<Action> {
         );
     }
 
-    let mut items: Vec<Node<Action>> = list.iter().map(shelf_row).collect();
+    let group = cx.app.shelf_drag_group();
+    let mut items: Vec<Node<Action>> = list.iter().map(|item| shelf_row(cx, item, &group)).collect();
     items.push(Node::new(Kind::Space).size(1.0, 12.0));
     let foot_style = TextStyle {
         font: Default::default(),
@@ -2078,7 +2187,7 @@ fn page_shelf(cx: &Cx, max_h: f32) -> Node<Action> {
     };
     items.push(
         Node::new(Kind::Text(
-            t!("Chỉ nhớ đường dẫn, không chép file. Kéo dòng ra ngoài để thả vào app khác", "Only paths are saved. Drag a row into another app to share the file").into(),
+            t!("Ctrl/Shift để chọn nhiều file và kéo cùng lúc. Nhấn phím cách để xem nhanh.", "Ctrl/Shift to select and drag multiple files. Press Space to preview.").into(),
             foot_style,
         ))
         .color(MUTED),
@@ -2100,16 +2209,18 @@ fn page_shelf(cx: &Cx, max_h: f32) -> Node<Action> {
         actions.push(entry("f-image",t!("Thu nhỏ ảnh","Resize image"),Action::Image(pilune_core::snap::Source::File(path.clone()))));
     }
     if file.size.is_some() {
+        actions.insert(1, entry("f-document", t!("Xem nhanh", "Preview"), Action::PreviewFile(path.clone())));
         actions.push(entry("f-layer",t!("Xếp theo luật", "Sort by rule"),Action::Sort(pilune_core::sort::Do::SortShelfFile(path.clone()))));
     }
     actions.push(entry("f-dismiss",t!("Bỏ khỏi kệ", "Remove"),Action::ShelfRemove(path.clone())));
     let menu = col(actions).pad(6.,6.,6.,6.).w(Len::Px(194.)).radius(12.).bg(cx.theme().surface.menu);
     let close = space().w(Len::Fill(1.)).h(Len::Fill(1.))
         .on(Gesture::Click,Action::ShelfMenu(None)).on(Gesture::Right,Action::ShelfMenu(None));
-    stack([page, close.over(), row([menu]).pad(122., 28., 0., 0.).over()]).w(Len::Px(PANEL_W))
+    stack([page, close.over(), row([menu]).pad(122., 16., 0., 16.).over()]).w(Len::Px(PANEL_W))
 }
 
-fn shelf_row(item: &ShelfItem) -> Node<Action> {
+fn shelf_row(cx: &Cx, item: &ShelfItem, group: &std::sync::Arc<[String]>) -> Node<Action> {
+    let selected = cx.app.shelf_ui.selected.contains(&item.path);
     let inner = match &item.icon {
         Some(p) => pic(p, 26.0, 26.0),
         None => icon("f-document", 18.0).color(MUTED),
@@ -2145,12 +2256,21 @@ fn shelf_row(item: &ShelfItem) -> Node<Action> {
     .gap(1.0)
     .grow();
 
-    let mut main = row([icon_box, info]).h(Len::Px(52.0)).gap(12.0).grow();
+    let mut main = if selected {
+        row([icon("f-checkmark-circle", 16.).color(cx.theme().accent), icon_box, info]).gap(8.)
+    } else {
+        row([icon_box, info]).gap(12.)
+    }.h(Len::Px(52.)).grow();
     if item.exists {
         main = main
             .button(&item.name, Action::ShelfOpen(item.path.clone()))
             .on(Gesture::Right, Action::ShelfMenu(Some(item.path.clone())))
-            .drag_file(item.path.clone());
+            .on(Gesture::Preview, Action::PreviewFile(item.path.clone()))
+            .on(Gesture::SelectAll, Action::ShelfSelectAll)
+            .drag_files(pilune_core::shelf::DragFiles {
+                path: item.path.clone(),
+                group: selected.then(|| group.clone()),
+            });
     } else {
         main = main.opacity(0.45);
     }
@@ -2163,7 +2283,7 @@ fn shelf_row(item: &ShelfItem) -> Node<Action> {
         .button(t!("Mở thư mục", "Open folder"), Action::ShelfReveal(item.path.clone()))
         .tip(t!("Mở thư mục", "Open folder"));
     if !item.exists {
-        reveal = reveal.opacity(0.45);
+        reveal = reveal.inert().opacity(0.45);
     }
 
     let del = row([icon("f-dismiss", 14.0).color(MUTED)])
@@ -2175,6 +2295,7 @@ fn shelf_row(item: &ShelfItem) -> Node<Action> {
         .tip(t!("Bỏ khỏi kệ", "Remove"));
 
     row([main, reveal, del])
+        .bg(if selected { cx.theme().accent.alpha(0.20) } else { WHITE.alpha(0.) })
         .h(Len::Px(52.0))
         .pad(10.0, 0.0, 8.0, 0.0)
         .gap(4.0)

@@ -2,8 +2,9 @@
 
 use pilune_core::t;
 use pilune_core::color::{BLACK, Color, WHITE, adjust_chroma};
-use pilune_core::config::Config;
+use pilune_core::config::{Config, Edge};
 use pilune_core::msg::{Action, Card, Menu, Place};
+use pilune_core::settings;
 use pilune_ui::node::{Fill, Gesture, Key, Kind, Len, Motion, Node, Shape as UiShape, row, shape, stack};
 use pilune_ui::{Frame, Laid, RectF, Shadow, layout};
 
@@ -12,23 +13,13 @@ use crate::view::{self, Cluster, Cx};
 const CLEAR: Fill = Fill::Color(BLACK.alpha(0.0));
 const EDGE: f32 = 14.0;
 
-/// Chiều cao của dải mà thanh hoặc pill nằm trong đó, âm khi ở mép dưới. Dáng Notch dính liền mép nên cửa sổ phóng to nằm sát nó.
-fn strip(c: &Config, below: bool) -> f32 {
-    let h = c.bar_height_reserved();
-    if below { -h } else { h }
-}
-
-/// Dải của thanh, dù nó có giữ chỗ hay không.
-pub fn bar_strip(c: &Config) -> f32 {
-    let h = c.bar_height_reserved();
-    if c.bar_below() { -h } else { h }
-}
-
-/// Chỗ cần giữ trên mỗi màn hình. Thanh hay pill tự ẩn thì không giữ chỗ nào.
-pub fn reserved(c: &Config) -> Vec<f32> {
-    let pill = c.pill_apart() && c.pill.reserve_space;
-    let bar = (!c.bar.auto_hide.enabled()).then(|| bar_strip(c));
-    bar.into_iter().chain(pill.then(|| strip(c, c.pill_below()))).collect()
+/// Work area reservations in logical pixels. An attached pill shares the bar's space.
+pub fn reserved(c: &Config, edge: Edge) -> Vec<(Edge, f32)> {
+    let pill = c.pill_at(edge);
+    let mut bands = Vec::new();
+    if !c.bar.auto_hide.enabled() { bands.push((edge, c.reserved_at(edge))); }
+    if edge != pill && c.pill.reserve_space { bands.push((pill, c.bar_height_reserved())); }
+    bands
 }
 
 fn bar_shadow(cx: &Cx) -> Shadow {
@@ -56,6 +47,7 @@ fn frame(id: Key, rect: RectF, content: Node<Action>) -> Frame<Action> {
         radius: [0.0; 4],
         fill: CLEAR,
         shadow: Shadow::None,
+        background_opacity: 1.,
         opacity: 1.0,
         from: None,
         into: None,
@@ -68,26 +60,56 @@ fn frame(id: Key, rect: RectF, content: Node<Action>) -> Frame<Action> {
 /// Khi bật kính mờ, đổi nền đặc thành `Fill::Glass` phủ màu tối của theme theo ba thanh kéo kính mờ
 /// (mặc định 0,62–0,68 để chữ trắng luôn đạt tương phản >= 4,5 kể cả trên nền trắng hoàn toàn phía sau).
 pub fn glass_fill(cx: &Cx, fill: Fill) -> Fill {
+    tinted_glass(cx, fill, None)
+}
+
+fn tinted_glass(cx: &Cx, fill: Fill, album: Option<(Color, Color)>) -> Fill {
     // Tránh yêu cầu DWM lấy mẫu nền game khi vừa chuyển từ independent flip sang ghép hình.
     if !cx.glass() || is_clear(&fill) || cx.app.fullscreen.get(cx.monitor) == Some(&true) {
         return fill;
     }
     let t = cx.theme();
     let tune = t.surface.glass;
-    let base_a = tune.wash_alpha();
+    let mut base_a = tune.wash_alpha();
     let chroma = tune.chroma_scale();
     let tone = |c: Color| {
         if (chroma - 1.0).abs() < 0.01 { c } else { adjust_chroma(c, chroma) }
     };
-    let top_c = tone(t.top);
-    let deep_c = tone(t.deep);
+    let (top, deep) = album.unwrap_or((t.top, t.deep));
+    let top_c = tone(top);
+    let deep_c = tone(deep);
+    if album.is_none() && t.surface.light {
+        // Even a black backdrop must leave enough light for secondary ink.
+        base_a = 0.72 + f32::from(tune.opacity.min(100)) * 0.0024;
+    } else if album.is_none() {
+        // Dark glass must still work on a white document. Leave the previous
+        // opacity untouched whenever both endpoints already meet the target.
+        let readable = |a: f32| [top_c, deep_c].into_iter().all(|c| {
+            pilune_core::look::bg_contrast_ok(pilune_core::look::blend_over(c.alpha(a), WHITE))
+        });
+        if !readable(base_a) {
+            let mut hi = 1.;
+            for _ in 0..8 {
+                let mid = (base_a + hi) * 0.5;
+                if readable(mid) { hi = mid; } else { base_a = mid; }
+            }
+            base_a = hi;
+        }
+    } else {
+        // Bound every sRGB channel against white so the entire gradient, not just
+        // its stops, stays dark enough for white text even on a bright desktop.
+        let max_channel = |c: Color| c.r.max(c.g).max(c.b);
+        let peak = max_channel(top_c).max(max_channel(deep_c));
+        let floor = (255. - 115.) / (255. - f32::from(peak)).max(1.);
+        base_a = base_a.max(floor.min(1.));
+    }
     let tint = match fill {
         Fill::Down(_) => Fill::Down(vec![
-            (0.0, top_c.alpha((base_a + 0.06).min(0.95))),
+            (0.0, top_c.alpha((base_a + 0.06).min(1.0))),
             (210.0, deep_c.alpha(base_a)),
         ]),
         Fill::Fade(_) => Fill::Fade(vec![
-            (0.0, top_c.alpha((base_a + 0.04).min(0.95))),
+            (0.0, top_c.alpha((base_a + 0.04).min(1.0))),
             (1.0, deep_c.alpha(base_a)),
         ]),
         Fill::Color(_) | Fill::Pic(_) => Fill::Color(deep_c.alpha(base_a)),
@@ -117,8 +139,111 @@ fn scale_node_radii(n: &mut Node<Action>, l: &Laid, factor: f32) {
     }
 }
 
+/// Only template images opt in. Never recolor multicolor tray icons or application artwork.
+fn dark_template(pic: &mut pilune_core::data::Pic) {
+    use pilune_core::data::{Bitmap, Pic};
+    use std::sync::{Arc, Weak};
+    type Cache = std::collections::VecDeque<(Weak<Bitmap>, Option<Pic>)>;
+    thread_local! { static CACHE: std::cell::RefCell<Cache> = const { std::cell::RefCell::new(Cache::new()) }; }
+    if pic.0.px.len() > 256 * 256 * 4 { return; }
+    CACHE.with_borrow_mut(|cache| {
+        if let Some((_, value)) = cache.iter().find(|(src, _)| src.as_ptr() == Arc::as_ptr(&pic.0)) {
+            if let Some(p) = value { *pic = p.clone(); }
+            return;
+        }
+        let template = pic.0.px.as_chunks::<4>().0.iter().all(|&[b,g,r,a]| {
+            a < 12 || (b.min(g).min(r) >= a.saturating_sub(12))
+        });
+        let result = template.then(|| {
+            let mut px = pic.0.px.clone();
+            for p in px.as_chunks_mut::<4>().0 {
+                let a = u16::from(p[3]);
+                for (dst, v) in p[..3].iter_mut().zip([37u16, 27, 21]) { *dst = (a * v / 255) as u8; }
+            }
+            Pic(Arc::new(Bitmap { w: pic.0.w, h: pic.0.h, px }))
+        });
+        if cache.len() >= 48 { cache.pop_front(); }
+        cache.push_back((Arc::downgrade(&pic.0), result.clone()));
+        if let Some(p) = result { *pic = p; }
+    });
+}
+
+/// Resolve semantic colors once, before the tree is shared by the painter and compositor.
+/// Keep picture pixels, terminal cells, and opaque swatches in their original color space.
+pub(crate) fn light_content<A>(node: &mut Node<A>) {
+    use pilune_core::color::{BAD, INFO, LIGHT_INK, OK, WARN};
+
+    fn ink(c: Color) -> Color {
+        let base = c.alpha(1.);
+        let color = if base == WHITE { LIGHT_INK }
+            else if base == BLACK || base == crate::view::control::ON_WHITE { WHITE }
+            else if base == OK { Color::rgb(0x00633f) }
+            else if base == WARN { Color::rgb(0x854200) }
+            else if base == BAD { Color::rgb(0xb22530) }
+            else if base == INFO { Color::rgb(0x005b9e) }
+            else { return c };
+        color.alpha(if (0.4..0.8).contains(&c.a) { c.a.max(0.72) } else { c.a })
+    }
+
+    fn fill(c: Color) -> Color {
+        if c.alpha(1.) == WHITE && c.a < 0.9 {
+            if c == pilune_core::color::TILE { WHITE.alpha(0.64) }
+            else if c == pilune_core::color::TILE2 { LIGHT_INK.alpha(0.052) }
+            else { LIGHT_INK.alpha(c.a * 0.68) }
+        } else if c.alpha(1.) == BLACK && c.a < 0.5 {
+            LIGHT_INK.alpha(c.a * 0.32)
+        } else {
+            c
+        }
+    }
+
+    fn resolve<A>(n: &mut Node<A>, inherited: Color) {
+        let mut fg = n.color.map_or(inherited, |c| {
+            if inherited == WHITE && c.alpha(1.) == WHITE { c } else { ink(c) }
+        });
+        if let Kind::Pic(p) = &mut n.kind && n.color == Some(WHITE) { dark_template(p); }
+        if let Some(Fill::Color(c)) = &mut n.fill {
+            if c.a >= 0.65 && !matches!(n.kind, Kind::Space) {
+                fg = if pilune_core::look::luminance(*c) < 0.16 { WHITE } else { LIGHT_INK };
+            }
+            *c = if matches!(n.kind, Kind::Space) && n.color == Some(*c) {
+                ink(*c)
+            } else {
+                fill(*c)
+            };
+        }
+        if n.color.is_some() || fg != inherited || matches!(n.kind, Kind::Input { .. }) {
+            n.color = Some(fg);
+        }
+        n.hover = n.hover.map(|c| if c.alpha(1.) == WHITE {
+            LIGHT_INK.alpha((c.a * 0.62).min(0.15))
+        } else { c });
+        match &mut n.kind {
+            Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => {
+                for child in kids { resolve(child, fg); }
+            }
+            Kind::Shape(UiShape::Ring { color, track, .. } | UiShape::Bar { color, track, .. }) => {
+                *color = ink(*color);
+                *track = fill(*track);
+            }
+            Kind::Shape(UiShape::Line { color, area, .. }) => {
+                *color = ink(*color);
+                *area = area.map(fill);
+            }
+            Kind::Shape(UiShape::Edge { color, .. }) => *color = ink(*color),
+            _ => {}
+        }
+    }
+    node.color.get_or_insert(WHITE);
+    resolve(node, LIGHT_INK);
+}
+
 /// Áp hệ số bo góc chung và viền mảnh 1 px tại một điểm duy nhất khi dựng khung.
-fn decorate(cx: &Cx, mut f: Frame<Action>, allow_border: bool) -> Frame<Action> {
+fn decorate(cx: &Cx, f: Frame<Action>, allow_border: bool) -> Frame<Action> {
+    decorate_frame(cx, f, allow_border, cx.theme().surface.light)
+}
+
+fn decorate_frame(cx: &Cx, mut f: Frame<Action>, allow_border: bool, light: bool) -> Frame<Action> {
     let s = cx.theme().surface;
     let factor = s.corners.factor();
     if (factor - 1.0).abs() >= 0.001 {
@@ -129,12 +254,18 @@ fn decorate(cx: &Cx, mut f: Frame<Action>, allow_border: bool) -> Frame<Action> 
     if allow_border && s.thin_border && !is_clear(&f.fill) {
         let edge_r = f.radius[0].max(f.radius[2]);
         let border = shape(
-            UiShape::Edge { width: 1.0, value: 1.0, color: WHITE.alpha(0.14) },
+            UiShape::Edge { width: 1.0, value: 1.0, color: WHITE.alpha(0.14 * f.background_opacity) },
             Len::Px(f.rect.w),
             Len::Px(f.rect.h),
         )
         .radius(edge_r);
         f.content = stack([f.content, border]).size(f.rect.w, f.rect.h);
+    }
+    if light && !(f.id == Key::of("pill") && match open_place(cx) {
+        Some(Place::Start | Place::Chat | Place::Panel(_)) => false,
+        _ => view::pill::album_colors(cx).is_some(),
+    }) {
+        light_content(&mut f.content);
     }
     f
 }
@@ -148,12 +279,13 @@ fn off_edge(cx: &Cx, r: RectF) -> Option<RectF> {
 /// Dải nhận chuột của thanh tự ẩn. Thanh đang ẩn thì chỉ là một vạch trong suốt sát mép; đang hiện thì phủ hết
 /// chiều cao của thanh, để chuột đi qua khoảng trống giữa các cụm vẫn tính là còn ở trên thanh.
 fn edge_strip(cx: &Cx, screen_w: f32, tucked: bool) -> Frame<Action> {
-    let h = if tucked { 2.0 } else { bar_strip(&cx.app.config).abs() + 6.0 };
-    let area = row([]).size(screen_w, h);
+    let h = if tucked { 2.0 } else { cx.app.config.reserved_at(cx.edge) + 6.0 };
+    let rect = if cx.edge.vertical() { side_band(cx, h) } else { at_edge(cx, RectF { x: 0., y: 0., w: screen_w, h }) };
+    let area = row([]).size(rect.w, rect.h);
     let area = if tucked { area.button(t!("Hiện thanh", "Show bar"), Action::BarShow) } else { blank_area(cx, area) };
     // The tucked line stays above apps, like the one Windows keeps for its own hidden taskbar.
     let id = if tucked { "bar-reveal" } else { BAR_SPACE[2] };
-    frame(Key::of(id), at_edge(cx, RectF { x: 0.0, y: 0.0, w: screen_w, h }), area)
+    frame(Key::of(id), rect, area)
 }
 
 /// The frames that hold the empty parts of the bar: floating, notch and auto-hiding.
@@ -191,7 +323,12 @@ fn blank_area(cx: &Cx, mut n: Node<Action>) -> Node<Action> {
 
 /// Chỗ của `r` khi đã trượt hẳn ra ngoài mép màn hình.
 fn beyond(cx: &Cx, r: RectF) -> RectF {
-    RectF { y: if cx.below() { cx.screen_h() + 4.0 } else { -r.h - 4.0 }, ..r }
+    match cx.edge {
+        Edge::Left => RectF { x: -r.w - 4., ..r },
+        Edge::Right => RectF { x: cx.screen_w() + 4., ..r },
+        Edge::Bottom => RectF { y: cx.screen_h() + 4., ..r },
+        Edge::Top => RectF { y: -r.h - 4., ..r },
+    }
 }
 
 /// Nền và góc bo của nút gốc chuyển sang cho khung, để khung tự co giãn mà không phải vẽ lại.
@@ -229,6 +366,7 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         Some(Place::Start) => view::start_width(cx),
         _ => layout(cx.ink, &view::pill(cx), screen_w, 100.0).rect.w,
     };
+    if cx.edge.vertical() { return side_bar(cx); }
     let cap = view::apps_limit(cx, screen_w, pill_w);
     let sized = Cx { apps_cap: Some(cap), ..*cx };
     let dock = view::dock_pointer(&sized, screen_w, pill_w);
@@ -264,16 +402,19 @@ pub fn bar(cx: &Cx, screen_w: f32) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>
         let rect = at_edge(cx, rect);
         let (fill, _) = lift(&mut band);
         let slide = off_edge(cx, rect);
-        frames.push(Frame { fill: glass_fill(cx, fill), from: slide, into: slide, ..frame(Key::of("notch-band"), rect, band) });
+        frames.push(bar_background(cx, Frame { fill, from: slide, into: slide, ..frame(Key::of("notch-band"), rect, band) }));
     }
     let places: Vec<_> = places.into_iter().map(|(c, r)| (c, at_edge(cx, r))).collect();
     // Thanh đang ẩn vẫn cho biết chỗ của từng cụm, để thẻ mở bằng phím biết chảy ra từ đâu.
     for &(c, rect) in places.iter().filter(|_| !tucked) {
         let mut content = view::cluster(cx, c);
         let (fill, radius) = lift(&mut content);
+        if cx.app.background_opacity() < 100 { bar_contrast(&mut content); }
         // Icon phóng to thò ra ngoài cụm, nên hàng icon có khung riêng nằm trên nền của cụm.
         let dock = (c == view::main_cluster(cx)).then(|| {
-            let icons = std::mem::replace(&mut content, view::movable(row([]), c.id()));
+            let mut icons = std::mem::replace(&mut content, view::movable(cx, row([]), c.id()));
+            if bar_dark_ink(cx, rect) { light_content(&mut icons); }
+
             let h = view::dock_height(cx);
             let y = if cx.below() { rect.y + rect.h - h } else { rect.y };
             let rect = RectF { y, h, ..rect };
@@ -348,16 +489,177 @@ fn drop_zones(cx: &Cx, places: &[(Cluster, RectF)], carried: pilune_core::widget
     out
 }
 
+fn beside(cx: &Cx, r: RectF, center: f32) -> RectF {
+    let gap = cx.thickness() + cx.bar_gap() + 8.;
+    let x = if cx.edge == Edge::Left { gap } else { cx.screen_w() - gap - r.w };
+    RectF {
+        x: x.clamp(0., (cx.screen_w() - r.w).max(0.)),
+        y: (center - r.h * 0.5).clamp(EDGE, (cx.screen_h() - EDGE - r.h).max(EDGE)),
+        ..r
+    }
+}
+
+fn side_band(cx: &Cx, w: f32) -> RectF {
+    RectF { x: if cx.edge == Edge::Left { 0. } else { cx.screen_w() - w }, y: 0., w, h: cx.screen_h() }
+}
+
+fn side_bar(cx: &Cx) -> (Vec<Frame<Action>>, Vec<(Cluster, RectF)>) {
+    let (cap, mut places) = view::bar::side_layout(cx);
+    let pointer = cx.app.dock.filter(|d| d.monitor == cx.monitor).and_then(|d| d.x)
+        .zip(places.iter().find(|p| p.0 == view::main_cluster(cx)))
+        .map(|(y, (_, r))| y as f32 - r.y - 8.);
+    let cx = &Cx { apps_cap: Some(cap), pointer, ..*cx };
+    let tucked = cx.app.bar_tucked(cx.monitor);
+    let hides = tucked || cx.app.config.bar.auto_hide.enabled();
+    let mut out = Vec::new();
+    if hides { out.push(edge_strip(cx, cx.screen_w(), tucked)); }
+    let band = side_band(cx, cx.thickness() + cx.bar_gap());
+    if !tucked && (cx.notch() || !hides) {
+        let area = blank_area(cx, row([]).size(band.w, band.h));
+        let mut base = frame(Key::of(BAR_SPACE[usize::from(cx.notch())]), band, area);
+        if cx.notch() {
+            base.fill = Fill::Color(cx.theme().surface.notch_strip);
+            base.from = off_edge(cx, band);
+            base.into = base.from;
+            base = bar_background(cx, base);
+        }
+        out.push(base);
+    }
+    if let Some(s) = cx.app.sorting.as_ref().filter(|s| s.bar == Some(cx.monitor)) {
+        let c = Cluster::of(s.id);
+        if !places.iter().any(|p| p.0 == c) {
+            let w = cx.thickness();
+            let h = layout(cx.ink, &view::cluster(cx, c), w, f32::INFINITY).rect.h;
+            let x = if cx.edge == Edge::Left { cx.bar_gap() } else { cx.screen_w() - band.w };
+            places.push((c, RectF { x, y: 14., w, h }));
+        }
+    }
+    for &(c, rect) in places.iter().filter(|_| !tucked) {
+        let mut content = view::cluster(cx, c);
+        let (fill, radius) = lift(&mut content);
+        if cx.app.background_opacity() < 100 { bar_contrast(&mut content); }
+        if c == view::main_cluster(cx) && view::boxed(cx).is_none() {
+            content = content.follow(|y| Action::Dock(y.map(|v| v as i32)));
+        }
+        let mut f = cluster_frame(cx, c, rect, content, fill, radius);
+        if cx.app.sorting.as_ref().is_some_and(|s| s.bar == Some(cx.monitor) && s.away && s.id == c.id()) {
+            f.opacity = 0.5;
+        }
+        out.push(f);
+    }
+    if let Some(s) = cx.app.sorting.as_ref().filter(|s| s.bar == Some(cx.monitor) && !cx.app.config.bar.locked) {
+        // A side bar has a separate horizontal pill. Its two lists meet in the
+        // open interval between the upper and lower clusters.
+        let bar = &cx.app.config.bar;
+        let mut top = EDGE;
+        let mut bottom = band.h - EDGE;
+        let mut taken = [false; 2];
+        for &(c, r) in &places {
+            if s.away && c.id() == s.id { continue; }
+            let upper = matches!(bar.zone_of(c.id()), Some(settings::Zone::LeftEdge | settings::Zone::Left));
+            if upper { top = top.max(r.y + r.h); } else { bottom = bottom.min(r.y); }
+            if c != Cluster::Walls && (c != Cluster::Status || cx.app.side_of(c.id()).is_some()) {
+                taken[usize::from(!upper)] = true;
+            }
+        }
+        let mid = (band.h * 0.5).clamp(top, bottom.max(top));
+        let mut zone = |id, key, y, h| {
+            if h > 0. {
+                let r = RectF { y, h, ..band };
+                out.push(frame(Key::of(key), r, row([]).size(r.w, r.h).sort(id, None)));
+            }
+        };
+        if !taken[0] {
+            let h = (mid - top).min(46.);
+            zone(settings::LEFT_END, "left-end", mid - h, h);
+        }
+        if s.id == settings::STATUS_ID && cx.app.side_of(s.id).is_some() {
+            zone(settings::RIGHT_EDGE, "right-end", band.h - 60., 46.);
+        } else if !taken[1] {
+            zone(settings::RIGHT_END, "right-end", mid, (bottom - mid).min(46.));
+        }
+    }
+    if !tucked && cx.app.config.bar.desktop_corner {
+        let r = RectF { y: band.h - 12., h: 12., ..band };
+        let action = Action::Widget(pilune_core::widget::Do::Machine(pilune_core::widget::machine::Do::ShowDesktop));
+        let area = row([]).size(r.w, r.h).hover(WHITE.alpha(0.42)).button(t!("Hiện desktop", "Show desktop"), action);
+        out.push(frame(Key::of("desktop-corner"), r, area));
+    }
+    if hides {
+        for f in &mut out {
+            (f.enter, f.leave) = (Some(Action::BarNear(true)), Some(Action::BarNear(false)));
+        }
+    }
+    (out, places)
+}
+
+fn bar_contrast(node: &mut Node<Action>) {
+    match &mut node.kind {
+        Kind::Row(kids) | Kind::Col(kids) | Kind::Stack(kids) => kids.iter_mut().for_each(bar_contrast),
+        Kind::Text(..) | Kind::Icon(..) => {
+            node.outline = true;
+            if let Some(c) = &mut node.color && c.alpha(1.) == WHITE && c.a >= 0.5 {
+                c.a = 1.;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bar_background(cx: &Cx, mut frame: Frame<Action>) -> Frame<Action> {
+    let opacity = cx.app.background_opacity();
+    if opacity == 0 {
+        frame.fill = CLEAR;
+        frame.shadow = Shadow::None;
+    } else {
+        frame.background_opacity = f32::from(opacity) / 100.;
+        frame.fill = glass_fill(cx, frame.fill);
+    }
+    frame
+}
+
+/// Sample the cached wallpaper thumbnail at the cluster, never the desktop.
+fn bar_dark_ink(cx: &Cx, rect: RectF) -> bool {
+    let t = cx.theme();
+    let opacity = f32::from(cx.app.background_opacity()) / 100.;
+    if opacity >= 1. { return t.surface.light; }
+    let Some(pic) = &t.thumb else { return t.surface.light };
+    let (w, h) = (pic.0.w as usize, pic.0.h as usize);
+    if w == 0 || h == 0 || pic.0.px.len() / 4 < w * h { return t.surface.light; }
+    let mut rgb = [0u32; 3];
+    for i in 0..12 {
+        let fraction = (i as f32 + 0.5) / 12.;
+        let (x, y) = if cx.edge.vertical() {
+            let y = (rect.y + rect.h * fraction) / cx.screen_h().max(1.);
+            (if cx.edge == Edge::Left { 0 } else { w - 1 }, ((y * h as f32) as usize).min(h - 1))
+        } else {
+            let x = (rect.x + rect.w * fraction) / cx.screen_w().max(1.);
+            (((x * w as f32) as usize).min(w - 1), if cx.below() { h - 1 } else { 0 })
+        };
+        let offset = (y * w + x) * 4;
+        for (sum, channel) in rgb.iter_mut().zip(&pic.0.px[offset..]) { *sum += u32::from(*channel); }
+    }
+    let [b,g,r] = rgb.map(|v| (v / 12) as u8);
+    let wash = if !cx.glass() { 1. } else if t.surface.light {
+        0.72 + f32::from(t.surface.glass.opacity.min(100)) * 0.0024
+    } else { t.surface.glass.wash_alpha() };
+    let ground = pilune_core::look::blend_over(t.deep.alpha(opacity * wash), Color { r, g, b, a: 1. });
+    pilune_core::look::luminance(ground) > 0.19
+}
+
 fn cluster_frame(cx: &Cx, c: Cluster, rect: RectF, content: Node<Action>, fill: Fill, radius: f32) -> Frame<Action> {
     let slide = off_edge(cx, rect);
-    decorate(cx, Frame {
-        fill: glass_fill(cx, fill),
+    let f = bar_background(cx, Frame {
+        fill,
         radius: [radius; 4],
         shadow: if cx.notch() { Shadow::None } else { bar_shadow(cx) },
         from: slide,
         into: slide,
         ..frame(cluster_key(c), rect, content)
-    }, !cx.notch())
+    });
+    let dark_ink = bar_dark_ink(cx, rect);
+
+    decorate_frame(cx, f, !cx.notch(), dark_ink)
 }
 
 /// Nếu cụm đổi bề rộng (ví dụ CPU lên 100%) thì cần tính lại cả hàng.
@@ -372,6 +674,7 @@ pub(crate) fn update_machine(cx: &Cx, screen_w: f32, bar: &pilune_ui::Win<Action
         return false;
     }
     let (fill, radius) = lift(&mut content);
+    if cx.app.background_opacity() < 100 { bar_contrast(&mut content); }
     let mut next = cluster_frame(cx, c, old.rect, content, fill, radius);
     next.enter.clone_from(&old.enter);
     next.leave.clone_from(&old.leave);
@@ -394,6 +697,10 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
         // Pill ở xa nút Windows, nên Start trượt lên từ thanh, còn pill nhường chỗ cho tới khi đóng.
         let y = cx.app.bar_height() + 8. + cx.bar_gap();
         let mut start = grown(cx, view::start(cx), screen_w, y);
+        if cx.edge.vertical() {
+            let y = view::bar::side_layout(cx).1.into_iter().find(|p| p.0 == view::main_cluster(cx)).map_or(EDGE, |p| p.1.y);
+            start.rect = beside(cx, start.rect, y + 24.);
+        }
         let away = beyond(cx, start.rect);
         (start.id, start.from, start.into) = (Key::of("start"), Some(away), Some(away));
         (start.enter, start.leave) = (Some(Action::PillEnter), Some(Action::PillLeave));
@@ -433,10 +740,12 @@ pub fn pill(cx: &Cx, screen_w: f32) -> Vec<Frame<Action>> {
             let mut main = frame(Key::of("pill"), rect, body);
             let slide = off_edge(cx, rect);
             (main.from, main.into) = (slide, slide);
+            let album = view::pill::album_colors(cx);
             if notch {
-                (main.fill, main.radius) = (glass_fill(cx, Fill::Color(cx.theme().surface.notch)), against_edge(cx, view::NOTCH_RADIUS));
+                let bg = album.map_or(cx.theme().surface.notch, |c| c.0);
+                (main.fill, main.radius) = (tinted_glass(cx, Fill::Color(bg), album), against_edge(cx, view::NOTCH_RADIUS));
             } else {
-                (main.fill, main.radius, main.shadow) = (glass_fill(cx, fill), [radius; 4], bar_shadow(cx));
+                (main.fill, main.radius, main.shadow) = (tinted_glass(cx, fill, album), [radius; 4], bar_shadow(cx));
             }
             let main = decorate(cx, main, !notch);
             let mut frames = vec![main];
@@ -483,7 +792,7 @@ fn grown(cx: &Cx, mut content: Node<Action>, screen_w: f32, y: f32) -> Frame<Act
 }
 
 /// Cụm trên thanh mà thẻ này thuộc về.
-pub fn home(c: &Card) -> Cluster {
+pub fn home(app: &pilune_core::app::App, c: &Card) -> Cluster {
     match c {
         Card::Machine(_) => Cluster::Machine,
         Card::Quota => Cluster::Quota,
@@ -492,6 +801,7 @@ pub fn home(c: &Card) -> Cluster {
         Card::Project => Cluster::Project,
         Card::GitHub => Cluster::GitHub,
         Card::Walls(_) => Cluster::Walls,
+        Card::Widget("disks") if app.side_of("disks").is_none() => Cluster::Machine,
         Card::Widget(id) => Cluster::Widget(id),
     }
 }
@@ -511,7 +821,8 @@ pub fn same_spot(a: &Place, b: &Place) -> bool {
 pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame<Action>> {
     // Pill và thanh ở hai mép khác nhau thì thẻ đi theo thứ nó chảy ra.
     let low = anchor.y + anchor.h * 0.5 > cx.screen_h() * 0.5;
-    let cx = &Cx { below: if cx.apart() { low } else { cx.below }, ..*cx };
+    let side = cx.edge.vertical() && !matches!(place, Place::Menu(Menu::Pill | Menu::StartApp(_)));
+    let cx = &Cx { edge: if side || !cx.apart() { cx.edge } else if low { Edge::Bottom } else { Edge::Top }, ..*cx };
     let (id, mut content, grows) = match place {
         Place::Card(c) => {
             let key = match c {
@@ -574,7 +885,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
             shadow: Shadow::Large,
             from: grows.then_some(anchor),
             into: grows.then_some(anchor),
-            ..frame(Key::of(id), if in_start { rect } else { at_edge(cx, rect) }, content)
+            ..frame(Key::of(id), if side { beside(cx, rect, anchor.y + anchor.h * 0.5) } else if in_start { rect } else { at_edge(cx, rect) }, content)
         },
         true,
     ))

@@ -95,7 +95,10 @@ fn check_sizes(a: &mut App, ink: &Ink) {
         a.config.pill.shape = shape;
         for edge in [Edge::Top, Edge::Bottom] {
             a.config.bar.position = edge;
-            for (height, icon) in [(30, 16), (50, 32), (34, 22), (30, 32), (50, 16)] {
+            for (height, icon, spacing) in [
+                (30, 16, 6), (50, 32, 18), (34, 22, 9), (30, 32, 18), (50, 16, 18), (50, 32, 6),
+            ] {
+                a.config.bar.icon_spacing = spacing;
                 a.config.bar.height = height;
                 a.config.bar.icon_size = icon;
                 for _ in 0..2 {
@@ -131,6 +134,14 @@ fn check_states(a: &mut App, ink: &Ink) {
             place,
             held: false,
         });
+        a.dock = None;
+        if state == 0 && a.config.bar.icon_spacing != 9 {
+            let cx = Cx::new(a, 0, ink);
+            let (_, places) = frames::bar(&cx, cx.screen_w());
+            if let Some((_, r)) = places.iter().find(|p| p.0 == Cluster::Apps) {
+                a.dock = Some(pilune_core::dock::Dock { monitor: 0, x: Some((r.x + r.w * 0.5) as i32) });
+            }
+        }
         let cx = Cx::new(a, 0, ink);
         let w = cx.screen_w();
         let (bar, places) = frames::bar(&cx, w);

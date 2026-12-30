@@ -1013,6 +1013,12 @@ impl Drop for HeadsetWatcher {
     }
 }
 
+/// Windows ends the first pass over connected containers only after about ten seconds, although it names them all at
+/// once. The first report does not wait for that: what comes later is added like any new device.
+fn waits_for_first_pass(kind: DeviceInformationKind) -> bool {
+    kind != DeviceInformationKind::DeviceContainer
+}
+
 fn watch_headset_devices(
     query: HSTRING,
     kind: DeviceInformationKind,
@@ -1066,8 +1072,10 @@ fn watch_headset_devices(
             Ok(())
         })
     };
-    watcher.EnumerationCompleted(&on_done())?;
-    watcher.Stopped(&on_done())?;
+    if waits_for_first_pass(kind) {
+        watcher.EnumerationCompleted(&on_done())?;
+        watcher.Stopped(&on_done())?;
+    }
     watcher.Start()?;
     Ok(watcher)
 }
@@ -1145,6 +1153,7 @@ fn run_headset_watcher(tx: Sender<HeadsetJob>, rx: Receiver<HeadsetJob>, emit: E
     let mut removed = None;
     let mut hid_watch = None;
     let mut pads = crate::gamepad::Reader::new();
+    let mut pending = watchers.len();
     if levels {
         let connected = HSTRING::from("System.Devices.Connected:=System.StructuredQueryType.Boolean#True");
         if let Ok(w) = watch_headset_devices(connected, DeviceInformationKind::DeviceContainer, &tx_shared, true) {
@@ -1153,6 +1162,7 @@ fn run_headset_watcher(tx: Sender<HeadsetJob>, rx: Receiver<HeadsetJob>, emit: E
         let query = HSTRING::from(PNP_NODES);
         if let Ok(w) = watch_headset_devices(query, DeviceInformationKind::Device, &tx_shared, true) {
             watchers.push(w);
+            pending += 1;
         }
         let notify = || {
             let tx = Arc::downgrade(&tx_shared);
@@ -1167,7 +1177,7 @@ fn run_headset_watcher(tx: Sender<HeadsetJob>, rx: Receiver<HeadsetJob>, emit: E
         hid_watch = crate::gamepad::watch_hid(move || {
             if let Some(tx) = tx_hid.upgrade() { let _ = tx.send(HeadsetJob::Controller); }
         });
-        if watchers.is_empty() {
+        if pending == 0 {
             let mut list = Vec::new();
             pads.merge_into(&mut list);
             report(list);
@@ -1178,7 +1188,6 @@ fn run_headset_watcher(tx: Sender<HeadsetJob>, rx: Receiver<HeadsetJob>, emit: E
     let mut tracker = HeadsetTracker::default();
     let mut gatt = gatt_battery::Fallback::default();
     let mut reported = None;
-    let mut pending = watchers.len();
     let mut dirty = false;
     let mut flush_at: Option<Instant> = None;
 
@@ -1375,7 +1384,7 @@ mod tests {
                 let _ = tx.send(list);
             }
         }), true);
-        let list = rx.recv_timeout(Duration::from_secs(10)).expect("phải báo danh sách, kể cả khi trống");
+        let list = rx.recv_timeout(Duration::from_secs(5)).expect("phải báo danh sách, kể cả khi trống");
         println!("đang nối {}, báo pin {}", list.len(), list.iter().filter(|d| d.percent.is_some()).count());
         assert!(list.iter().all(|d| d.percent.is_none_or(|p| p <= 100)));
     }

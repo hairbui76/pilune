@@ -396,7 +396,7 @@ impl Plugins {
                 }
                 self.shared.1.notify_one();
             }
-            Ask::Mail(..) | Ask::CancelMail(_)
+            Ask::Mcp(..) | Ask::Mail(..) | Ask::CancelMail(_)
             | Ask::Minimize
             | Ask::Maximize
             | Ask::KeyPage

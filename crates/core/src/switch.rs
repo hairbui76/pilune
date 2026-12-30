@@ -293,18 +293,22 @@ mod tests {
 
     #[test]
     fn jump_cancel_and_click() {
-        let mut app = app();
-        key(&mut app, NEXT);
-        key(&mut app, Hot::Jump(2));
-        key(&mut app, Hot::Jump(8));
-        assert_eq!(app.switch.as_ref().unwrap().picked, 2);
-        assert!(!key(&mut app, Hot::Cancel).iter().any(|e| matches!(e, Effect::Activate(_))));
-        assert_eq!(app.switch, None);
-        // Thả Alt sau khi đã huỷ thì không chuyển đi đâu.
-        assert!(!key(&mut app, Hot::Commit).iter().any(|e| matches!(e, Effect::Activate(_))));
-        key(&mut app, NEXT);
-        assert!(app.on(50, Msg::Do(0, Action::SwitchClick(4))).contains(&Effect::Activate(4)));
-        assert_eq!(app.switch, None);
+        use crate::config::AltTabStyle::{Icons, List, Previews};
+        for style in [Previews, Icons, List] {
+            let mut app = app();
+            app.config.start.alt_tab_style = style;
+            key(&mut app, NEXT);
+            key(&mut app, Hot::Jump(2));
+            key(&mut app, Hot::Jump(8));
+            assert_eq!(app.switch.as_ref().unwrap().picked, 2);
+            assert!(!key(&mut app, Hot::Cancel).iter().any(|e| matches!(e, Effect::Activate(_))));
+            assert_eq!(app.switch, None);
+            // Thả Alt sau khi đã huỷ thì không chuyển đi đâu.
+            assert!(!key(&mut app, Hot::Commit).iter().any(|e| matches!(e, Effect::Activate(_))));
+            key(&mut app, NEXT);
+            assert!(app.on(50, Msg::Do(0, Action::SwitchClick(4))).contains(&Effect::Activate(4)));
+            assert_eq!(app.switch, None);
+        }
     }
 
     #[test]

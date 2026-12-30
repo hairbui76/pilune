@@ -184,7 +184,9 @@ fn compare_bar3(name: &str, got: &Bitmap, tol: Diff) -> Result<Diff, String> {
 #[test]
 fn mockup_cards_bar_and_pills_match() {
     let ink = Ink::new().unwrap();
-    let app = coding_app(&ink);
+    let mut app = coding_app(&ink);
+    // Ảnh mẫu vẽ pill theo màu giao diện, không theo bìa nhạc.
+    app.config.music.album_background = pilune_core::config::AlbumBackground::Off;
     let cx = Cx::new(&app, 0, &ink);
 
     let mut bad = Vec::new();

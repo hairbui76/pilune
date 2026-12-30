@@ -61,6 +61,7 @@ pub fn run(what: Sys) -> Result<()> {
         Sys::SettingsKnownNetworks => "ms-settings:network-wifisettings",
         Sys::SettingsWifi => "ms-settings:network-wifi",
         Sys::SettingsBluetooth => "ms-settings:bluetooth",
+        Sys::SettingsQuiet if crate::widgets::windows_build().is_some_and(|n| n < 22_000) => "ms-settings:quiethours",
         Sys::SettingsQuiet => "ms-settings:notifications",
         Sys::SettingsNight => "ms-settings:nightlight",
         Sys::SettingsSound => "ms-settings:sound",

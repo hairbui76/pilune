@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pilune_core::app::{App, EdgePeek, Open, Pill};
-use pilune_core::config::{Config, Edit, FullscreenBar, MotionFeel, SnapTool, WindowCorners, WorkspaceKeys, WorkspaceSource};
-use pilune_core::data::{MonitorId, Ms, Rect, TrayClick, TrayId, WindowId};
+use pilune_core::config::{Config, Edge, Edit, FullscreenBar, MotionFeel, SnapTool, WindowCorners, WorkspaceKeys, WorkspaceSource};
+use pilune_core::data::{MonitorId, Ms, Rect, Tool, TrayClick, TrayId, WindowId};
+
 use pilune_core::msg::{Action, Card, Effect, Emit, Event, Hot, Menu, Msg, Place, Why};
 use pilune_core::update::{Update, ready_notice};
 use pilune_core::{layout, procs, settings, snap as core_snap, taskmgr, widget};
 use pilune_platform::agents::T3;
-use pilune_core::desks::Tile;
 use pilune_platform::spaces::Spaces;
 use pilune_platform::apps::{self, Apps};
 use pilune_platform::arrange::Arrange;
@@ -45,7 +45,7 @@ use pilune_platform::screens::{self, Screen};
 use pilune_platform::shelf::{self, Shelf};
 use pilune_platform::sites::Sites;
 use pilune_platform::status::{self, Status};
-use pilune_platform::taskbar::Hidden;
+use pilune_platform::taskbar::{Hidden, Reservation};
 use pilune_platform::taskmgr::{self as platform_taskmgr, TaskMgr};
 use pilune_platform::tokens::TokenCount;
 use pilune_platform::tray::{self, MenuWatch, Step, Tray};
@@ -106,6 +106,16 @@ const TIMER_ART_IDLE: usize = 10;
 const TIMER_SWITCH: usize = 11;
 const TIMER_DISPLAY: usize = 12;
 const TIMER_BAR_NEAR: usize = 13;
+const TIMER_TASKBAR: usize = 14;
+
+fn retry_delay(attempt: u8) -> u32 {
+    (500_u32 << attempt.min(6)).min(30_000)
+}
+
+#[test]
+fn retry_start_with_an_old_explorer_backs_off() {
+    assert_eq!([0, 1, 4, 6, 255].map(retry_delay), [500, 1000, 8000, 30000, 30000]);
+}
 /// Đóng bảng quá 10 giây thì bỏ hẳn bộ phát bìa động để trả RAM.
 const ART_IDLE_MS: u32 = 10_000;
 /// Chu kỳ kiểm tra cửa sổ Trình quản lý tác vụ có bị thu nhỏ hay che kín không (chỉ chạy khi cửa sổ đang mở).
@@ -179,11 +189,14 @@ enum Item {
     TaskMgrFocusSearch,
     ScreensChanged,
     DisplaySettled,
+    TaskbarStarted(Result<Hidden, String>),
     OverlayReady,
     GlassCheck,
     /// The Settings window got another size.
     SettingsSized,
     ArtReady,
+    VideoSource(u64, Option<windows::Media::Core::MediaSource>),
+    VideoReady(u64, bool),
     ArtLoading(pilune_core::artwork::ArtKey),
 }
 
@@ -299,7 +312,11 @@ struct Hop {
 const LAND_MS: Ms = 130;
 const JUMP_MS: Ms = 620;
 
+mod video;
+
 struct Shell {
+    taskbar_attempt: u8,
+    taskbar_starting: bool,
     next_ram: Ms,
     bar_asleep: bool,
     term: term::Terminal,
@@ -367,6 +384,7 @@ struct Shell {
     watch_edge: bool,
     /// Monitor of the revealed bar, and the one whose bar the cursor is on.
     edge_near: Option<(usize, Option<usize>)>,
+    video: video::PreviewPlayer,
     art_player: Option<ArtPlayer>,
     art_surface_id: u64,
     art_idle: ArtIdle,
@@ -470,7 +488,14 @@ fn start(opt: Options) -> windows::core::Result<()> {
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("Ui");
     let host = host_window()?;
-    let raw_screens = screens::screens()?;
+    let raw_screens = match screens::screens() {
+        Ok(screens) => screens,
+        Err(e) if opt.take_over => {
+            diagnostics::record(&e);
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("màn hình");
     let (files, mut config, saved) = Files::open(emit.clone());
@@ -490,7 +515,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("cấu hình");
     // Ẩn taskbar trước rồi mới nhận khay, để icon khay không nháy trên taskbar cũ.
-    let hidden = opt.take_over.then(|| Hidden::start(&with_bar(&screens, &config), &frames::reserved(&config), emit.clone()));
+    let hidden = opt.take_over.then(|| Hidden::start(&with_bar(&screens, &config), &reservations(&screens, &config), emit.clone()));
     let hidden = match hidden {
         Some(Err(reason)) => {
             files.log("taskbar", &reason);
@@ -537,7 +562,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         machine: Machine::start(&worker, emit.clone()),
         procs: Procs::start(&worker, emit.clone()),
         taskmgr: TaskMgr::start(&worker, files.local().into(), config.task_manager.history, emit.clone()),
-        quotas: Quotas::start(&worker, config.t3code.enabled, saved.quotas.clone(), emit.clone()),
+        quotas: Quotas::start(&worker, config.t3code.enabled, online_quotas(&config), saved.quotas.clone(), emit.clone()),
         sessions: pilune_platform::tokens::SessionWatch::start(&worker, emit.clone()),
         trees: Default::default(),
         t3,
@@ -576,7 +601,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         hidden,
     };
     src.apps.watch_bounds(config.bar.auto_hide.smart());
-    src.apps.pinned(&config.apps.meta_ids());
+    src.apps.configure(&config);
     if !config.apps.icons.is_empty() {
         let icon_dir = files.local().join("icon");
         let entries = config.apps.icons.clone();
@@ -614,6 +639,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         let queue = queue.clone();
         Win::new(&ui, false, move |input| queue.push(item(input, Role::Pop(MonitorId::MAX), MonitorId::MAX)))?
     };
+    switch.raw_input(src.shelf.shell_moves(switch.hwnd()));
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("cửa sổ phụ");
     let mut app = App::new(config, saved);
@@ -623,6 +649,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
         GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SDECIMAL, Some(&mut decimal))
     };
+    app.start.windows_build = pilune_platform::widgets::windows_build();
     app.start.decimal_point = written == 2 && decimal[0] == u16::from(b'.');
     let themes_path = files.config_path().with_file_name("themes.toml");
     if let Ok(text) = std::fs::read_to_string(&themes_path) {
@@ -631,7 +658,9 @@ fn start(opt: Options) -> windows::core::Result<()> {
     app.name = name;
     app.home_dir = std::env::var("USERPROFILE").unwrap_or_default();
     app.taskbar_shown = src.hidden.is_none();
+    app.set_windows_light(pilune_ui::win::windows_light());
     app.set_glass_block(ui.glass_block());
+    ui.set_light(app.look().light);
     app.power_saver = pilune_platform::artwork::is_power_saver();
     app.can_hibernate = system::can_hibernate();
     if first_open && !opt.check {
@@ -646,6 +675,8 @@ fn start(opt: Options) -> windows::core::Result<()> {
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("App");
     let mut shell = Shell {
+        taskbar_attempt: 0,
+        taskbar_starting: false,
         focus_read: None,
         next_ram: now() + 60_000,
         bar_asleep: false,
@@ -697,6 +728,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
         fs_edge_on: false,
         watch_edge: false,
         edge_near: None,
+        video: Default::default(),
         art_player: None,
         art_surface_id: 0,
         art_idle: ArtIdle::default(),
@@ -716,6 +748,7 @@ fn start(opt: Options) -> windows::core::Result<()> {
     for effect in effects {
         shell.perform(effect);
     }
+    if opt.take_over && shell.src.hidden.is_none() { shell.retry_taskbar(); }
     if opt.check {
         shell.timer(TIMER_CHECK, Some(500));
     }
@@ -758,12 +791,14 @@ fn apply_look_ui(ui: &Ui, c: &Config) {
     ui.set_ui_scale(c.appearance.size.factor());
     ui.set_weight_shift(c.appearance.font_weight.delta());
     ui.set_motion(c.appearance.motion == MotionFeel::Smooth, c.appearance.motion_speed.factor());
+    ui.set_liquid(c.appearance.material == pilune_core::look::Material::LiquidGlass);
     ui.set_glass_blur(glass_blur_sigma(c));
 }
 
 /// Đồng bộ độ mờ kính mờ với `Ui` sau mỗi đợt xử lý tin nhắn, xoá bộ nhớ đệm khung khi độ mờ thật sự đổi.
 fn sync_glass_blur_after_batch(ui: &Ui, c: &Config, clear_frames: impl FnOnce()) -> bool {
-    if !ui.set_glass_blur(glass_blur_sigma(c)) {
+    let material_changed = ui.set_liquid(c.appearance.material == pilune_core::look::Material::LiquidGlass);
+    if !ui.set_glass_blur(glass_blur_sigma(c)) && !material_changed {
         return false;
     }
     clear_frames();
@@ -811,12 +846,29 @@ fn other_pc_empty_display_snapshot_cannot_replace_the_last_screen() {
     assert!(!displays_changed(&[1], &[1]));
 }
 
+/// Services the user lets Pilune ask with the sign-in their app keeps on this PC.
+fn online_quotas(c: &Config) -> Vec<Tool> {
+    let allowed = [(c.quota.cursor, Tool::Cursor), (c.quota.command_code, Tool::CommandCode)];
+    allowed.into_iter().filter(|a| a.0).map(|a| a.1).collect()
+}
+
 /// Những màn hình có thanh.
 fn with_bar(screens: &[Screen], c: &Config) -> Vec<Screen> {
     let mut shown: Vec<_> = screens.iter().enumerate()
         .filter(|(i, s)| c.bar.enabled_for(*i, &s.key)).map(|(_, s)| s.clone()).collect();
     if shown.is_empty() { shown.extend(screens.first().cloned()); }
     shown
+}
+
+fn reservations(screens: &[Screen], c: &Config) -> Vec<Reservation> {
+    let mut out = Vec::new();
+    for (i, screen) in screens.iter().enumerate() {
+        let edge = c.bar.edge_for(i, &screen.key);
+        out.extend(frames::reserved(c, edge).into_iter().map(|(edge, thickness)| {
+            Reservation { display: screen.handle, edge, thickness }
+        }));
+    }
+    out
 }
 
 fn walls(worker: &Worker, files: &Files, config: &Config, screens: &[Screen], emit: &Emit) -> WallLibrary {
@@ -905,42 +957,12 @@ fn apply_language(config: &Config) {
     lang::select(config.appearance.language, || !pilune_platform::system::speaks_vietnamese());
 }
 
-/// Phím trợ thủ quyền quản trị vừa báo.
-static ADMIN_KEY: Mutex<Option<(Hot, Instant)>> = Mutex::new(None);
-
-/// Giữ Win+V trong game: lần đầu tới từ trợ thủ, bảng Pilune lên trước, rồi những lần lặp tới hook thường. Đó không phải
-/// lần bấm mới, nhận thì bảng vừa mở lại đóng.
-fn repeats(last: &mut Option<(Hot, Instant)>, key: Hot, now: Instant) -> bool {
-    if matches!(key, Hot::Switch { .. } | Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute | Hot::Commit | Hot::Cancel | Hot::Tile(Tile::Resize(..)) | Hot::Own { held: true, .. }) {
-        return false;
-    }
-    let same = last.is_some_and(|(k, at)| k == key && now.saturating_duration_since(at) < Duration::from_millis(600));
-    *last = same.then_some((key, now));
-    same
-}
-
-#[test]
-fn held_admin_key_does_not_toggle_twice() {
-    let at = Instant::now();
-    let ms = |n| at + Duration::from_millis(n);
-    let mut last = Some((Hot::Clips, at));
-    assert!(repeats(&mut last, Hot::Clips, ms(500)) && repeats(&mut last, Hot::Clips, ms(900)));
-    assert!(!repeats(&mut last, Hot::Clips, ms(1600)), "nhả rồi bấm lại là lần mới");
-    let mut last = Some((Hot::Clips, at));
-    assert!(!repeats(&mut last, Hot::Win, ms(100)));
-    let mut last = Some((Hot::Switch { back: false }, at));
-    assert!(!repeats(&mut last, Hot::Switch { back: false }, ms(30)));
-}
-
 fn admin_keys(queue: &Arc<Queue>, c: &Config, hidden: bool, health: &UiHealth) -> Option<pilune_platform::elevation::Client> {
     let (keys, status) = (queue.clone(), queue.clone());
     pilune_platform::elevation::Client::start(
         keys_want(c, hidden),
         health.clone(),
-        move |key| {
-            *ADMIN_KEY.lock().unwrap() = Some((key, Instant::now()));
-            keys.push(Item::Msg(Msg::Do(0, Action::Hot(key))));
-        },
+        move |key| keys.push(Item::Msg(Msg::Do(0, Action::Hot(key)))),
         move |running| status.push(Item::AdminStatus(running)),
     )
     .ok()
@@ -950,11 +972,7 @@ fn hot_keys(queue: &Arc<Queue>, config: &Config, hidden: bool, health: &UiHealth
     let queue = queue.clone();
     let want = keys_want(config, hidden);
     // Màn hình thật được điền lúc lấy khỏi hàng đợi.
-    Keys::start_with_health(want, Some(health.clone()), move |key| {
-        if !repeats(&mut ADMIN_KEY.lock().unwrap(), key, Instant::now()) {
-            queue.push(Item::Msg(Msg::Do(0, Action::Hot(key))));
-        }
-    })
+    Keys::start_with_health(want, Some(health.clone()), move |key| queue.push(Item::Msg(Msg::Do(0, Action::Hot(key)))))
 }
 
 fn drag_target(click: Option<&Action>) -> Action {
@@ -982,6 +1000,15 @@ fn item(input: Input<Action>, role: Role, monitor: MonitorId) -> Item {
                 (GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0, GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0)
             };
             Item::Msg(Msg::Do(monitor, Action::TaskMgr(taskmgr::Do::RowClick { key, ctrl, shift })))
+        }
+        Input::Do(Action::ShelfOpen(path)) => {
+            // SAFETY: Read modifiers while processing the row click.
+            let (ctrl, shift) = unsafe {
+                (GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0, GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0)
+            };
+            let action = if ctrl || shift { Action::ShelfSelect { path, ctrl, shift } }
+                else { Action::ShelfOpen(path) };
+            Item::Msg(Msg::Do(monitor, action))
         }
         Input::Do(a) => Item::Msg(Msg::Do(monitor, a)),
         Input::Escape if role == Role::TaskMgr => Item::Msg(Msg::Do(0, Action::TaskMgr(taskmgr::Do::Escape))),
@@ -1016,6 +1043,7 @@ fn kind(item: &Item) -> &'static str {
             Event::Media(_) => "music",
             Event::Tray(_) => "tray",
             Event::Apps(_) => "apps",
+            Event::LargeIcons(_) => "large_icons",
             _ => "event",
         },
         Item::Msg(Msg::Do(..)) => "action",
@@ -1194,6 +1222,24 @@ impl Shell {
                             win.focus();
                         }
                     }
+                    Item::TaskbarStarted(result) => {
+                        self.taskbar_starting = false;
+                        match result {
+                            Ok(mut hidden) => {
+                                let (screens, heights) = self.taskbar_targets();
+                                hidden.update(&screens, &heights);
+                                self.src.hidden = Some(hidden);
+                                self.taskbar_attempt = 0;
+                                self.taskbar_changed();
+                            }
+                            Err(reason) => {
+                                if self.taskbar_attempt == 0 {
+                                    (self.emit)(Event::TaskbarBusy(reason));
+                                }
+                                self.retry_taskbar();
+                            }
+                        }
+                    }
                     Item::ScreensChanged => {
                         self.screens_pending = true;
                         self.timer(TIMER_DISPLAY, Some(200));
@@ -1217,8 +1263,14 @@ impl Shell {
                             }
                         }
                     }
-                    Item::GlassCheck | Item::SettingsSized => {}
+                    Item::GlassCheck => self.app.set_windows_light(pilune_ui::win::windows_light()),                    Item::SettingsSized => {}
+
                     Item::OverlayReady | Item::ArtReady => {}
+                    Item::VideoSource(id, source) => {
+                        let queue = self.queue.clone();
+                        self.video.open(id, source, self.ui.compositor(), move |ok| queue.push(Item::VideoReady(id, ok)));
+                    }
+                    Item::VideoReady(id, ok) => self.video.ready(id, ok),
                     Item::ArtLoading(key) => {
                         if self.app.artwork.is_pending(&key) {
                             self.art_loading = Some(key);
@@ -1228,7 +1280,13 @@ impl Shell {
             }
             // Dựng lại trước, để thẻ trả quyền gõ rồi mới đưa cửa sổ khác lên.
             let blur_changed = self.sync_glass_blur();
-            let redraw = blur_changed
+            let light_changed = self.ui.set_light(self.app.themes.first().is_some_and(|t| t.surface.light));
+            if light_changed {
+                self.clear_frames();
+                self.term_config_changed();
+                if let Some(p) = &self.prompt { p.refresh_theme(); }
+            }
+            let redraw = light_changed || blur_changed
                 || if only_glass {
                     old_glass != (self.app.glass_block, self.app.power_saver)
                 } else if let Some(old) = old_face
@@ -1335,7 +1393,7 @@ impl Shell {
         }
         let msg = match msg {
             Msg::Do(m, Action::PillClick) if matches!(&self.app.pill, Pill::Said(s) if s == admin_hint() || s == admin_update()) =>
-                Msg::Do(m, Action::Settings(settings::Do::Open(settings::Tab::Start))),
+                Msg::Do(m, Action::Settings(settings::Do::Open(settings::Tab::Startup))),
             Msg::Do(m, Action::PillClick) if matches!((&self.app.pill, &self.app.update), (Pill::Said(s), Update::Ready(v)) if *s == ready_notice(v)) =>
                 Msg::Do(m, Action::Settings(settings::Do::Open(settings::Tab::About))),
             msg => msg,
@@ -1346,7 +1404,7 @@ impl Shell {
         };
         let msg = match msg {
             Msg::Do(m, Action::TrayClick(id, click, _)) => {
-                Msg::Do(m, Action::TrayClick(id, click, self.tray_rect(m, id)))
+                Msg::Do(m, Action::TrayClick(id, click, self.tray_rect(m, id, click)))
             }
             Msg::Do(_, Action::Hot(Hot::TaskManager)) => {
                 let foreground = self.taskmgr.as_ref().is_some_and(|w| {
@@ -1505,7 +1563,7 @@ impl Shell {
     }
 
     fn config_changed(&mut self, old: &Config, effects: &mut Vec<Effect>) {
-        if old.terminal != self.app.config.terminal || old.bar.position != self.app.config.bar.position { self.term_config_changed(); }
+        if old.terminal != self.app.config.terminal || old.bar.position != self.app.config.bar.position || old.bar.screen_edges != self.app.config.bar.screen_edges { self.term_config_changed(); }
         let hidden = self.src.hidden.is_some();
         if self.app.config.appearance != old.appearance || self.app.config.color != old.color {
             apply_language(&self.app.config);
@@ -1546,7 +1604,7 @@ impl Shell {
             self.src.repos.count_commits(c.github.enabled);
         }
         self.src.apps.watch_bounds(c.bar.auto_hide.smart());
-        self.src.apps.pinned(&c.apps.meta_ids());
+        self.src.apps.configure(c);
         if (c.dock.workspaces, c.dock.workspace_source) != (old.dock.workspaces, old.dock.workspace_source) {
             // The old one first shows every window it hid.
             self.src.spaces = None;
@@ -1595,12 +1653,12 @@ impl Shell {
             self.src.taskmgr.set_history_enabled(c.task_manager.history);
         }
         self.src.update.auto(c.updates.auto);
-        let kept = |c: &Config| (c.bar.position, c.bar.other_screens, c.bar.auto_hide, c.bar.height, c.pill.shape, c.pill.edge, c.pill.reserve_space);
-        if (kept(c) != kept(old) || c.bar.hidden_screens != old.bar.hidden_screens || c.bar.gap != old.bar.gap)
+        let kept = |c: &Config| (c.bar.position, c.bar.other_screens, c.bar.auto_hide, c.bar.height, c.bar.width, c.pill.shape, c.pill.edge, c.pill.reserve_space);
+        if (kept(c) != kept(old) || c.bar.screen_edges != old.bar.screen_edges || c.bar.hidden_screens != old.bar.hidden_screens || c.bar.gap != old.bar.gap)
             && let Some(hidden) = &mut self.src.hidden
         {
             let screens: Vec<Screen> = self.monitors.iter().map(|m| m.screen.clone()).collect();
-            hidden.update(&with_bar(&screens, c), &frames::reserved(c));
+            hidden.update(&with_bar(&screens, c), &reservations(&screens, c));
         }
         if c != old {
             self.src.widgets.config(c);
@@ -1617,10 +1675,13 @@ impl Shell {
             if !t3 {
                 (self.emit)(Event::Agents(None));
             }
-            self.src.quotas = Quotas::start(&self.worker, t3, self.app.quotas.clone(), self.emit.clone());
+            self.src.quotas = Quotas::start(&self.worker, t3, online_quotas(c), self.app.quotas.clone(), self.emit.clone());
             self.src.quotas.refresh(Why::CardOpened);
             self.src.tokens = TokenCount::start(&self.worker, t3, self.emit.clone());
             self.src.hooks = Hooks::start(&self.worker, !t3, self.emit.clone());
+        }
+        if online_quotas(c) != online_quotas(old) {
+            self.src.quotas.set_online(online_quotas(c));
         }
         if quiet_changed {
             self.sync_quiet_windows();
@@ -1696,7 +1757,7 @@ impl Shell {
         self.term_config_changed();
         if let Some(hidden) = &mut self.src.hidden {
             let c = &self.app.config;
-            hidden.update(&with_bar(&screens, c), &frames::reserved(c));
+            hidden.update(&with_bar(&screens, c), &reservations(&screens, c));
         }
         Ok(())
     }
@@ -1723,7 +1784,7 @@ impl Shell {
         effects.extend(self.app.on(now(), Msg::Event(Event::Monitors(infos))));
         if let Some(hidden) = &mut self.src.hidden {
             let c = &self.app.config;
-            hidden.update(&with_bar(&screens, c), &frames::reserved(c));
+            hidden.update(&with_bar(&screens, c), &reservations(&screens, c));
         }
     }
 
@@ -1818,7 +1879,6 @@ impl Shell {
             return;
         }
         let now_ms = now();
-        let edges = [self.app.config.bar_below(), self.app.config.pill_below()];
         let mut changed = false;
         for i in 0..self.monitors.len() {
             let fs = self.app.fullscreen.get(i).copied().unwrap_or(false);
@@ -1831,10 +1891,17 @@ impl Shell {
             let open_here = self.app.open.as_ref().is_some_and(|o| o.monitor == i);
             let (at_edge, in_bar) = match apps::fullscreen_cursor_pos(r) {
                 Some((x, y)) if (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y) => {
-                    let band = (54.0 * info.scale).ceil() as i32;
-                    let edge = edges.iter().any(|&below| if below { y >= r.y + r.h - 3 } else { y <= r.y + 2 });
-                    let near = |&below: &bool| if below { y >= r.y + r.h - band } else { y < r.y + band };
-                    let bar = open_here || edges.iter().any(near);
+                    let side = self.app.bar_edge(i);
+                    let thickness = if side.vertical() { self.app.config.reserved_at(side) } else { 54. };
+                    let band = (54.0_f32.max(thickness) * info.scale).ceil() as i32;
+                    let distances = [side, self.app.config.pill_at(side)].map(|edge| match edge {
+                        Edge::Top => y - r.y,
+                        Edge::Bottom => r.y + r.h - 1 - y,
+                        Edge::Left => x - r.x,
+                        Edge::Right => r.x + r.w - 1 - x,
+                    });
+                    let edge = distances.iter().any(|&d| d < 3);
+                    let bar = open_here || distances.iter().any(|&d| d < band);
                     (edge, bar)
                 }
                 _ => (false, open_here),
@@ -1852,6 +1919,11 @@ impl Shell {
 
     fn render(&mut self) {
         let _cost = crate::ram::cost("build");
+        if self.src.hidden.as_ref().is_some_and(Hidden::stopped) {
+            self.src.hidden = None;
+            self.taskbar_changed();
+            self.retry_taskbar();
+        }
         self.render_once();
         // DWM hoặc compositor có thể từ chối ngay trong lần dựng đầu tiên.
         if self.app.glass() && self.ui.glass_failed() {
@@ -1904,6 +1976,8 @@ impl Shell {
         }
         // Giữ bộ phát cũ tới sau `render_pill` để mọi lớp Composition tách khỏi brush trước khi đóng.
         let _retired_art = self.sync_art_player();
+        if self.app.shelf_ui.preview.is_none() { self.src.shelf.cancel_preview(); }
+        self.video.sync(&self.app.shelf_ui, &self.worker, &self.queue);
         for i in 0..self.monitors.len() {
             let on = self.bar_visible(i);
             if on {
@@ -1931,8 +2005,9 @@ impl Shell {
                     }
                 }
                 if m.bar_frames != bar {
-                    let crossing = !self.app.config.pill_apart() && crosses_pill(&m.bar_frames, &bar, w);
+                    let crossing = !self.app.apart_on(i) && crosses_pill(&m.bar_frames, &bar, w);
                     m.bar_frames.clone_from(&bar);
+                    m.bar.bar_edge(self.app.bar_edge(i));
                     m.bar.clip_to_cluster(frames::dock_clip(&m.clusters));
                     let tucked = self.app.bar_tucked(i);
                     let changed = std::mem::replace(&mut m.bar_tucked, tucked) != tucked;
@@ -2001,7 +2076,7 @@ impl Shell {
 
     fn cx(&self, monitor: MonitorId) -> Cx<'_> {
         let lyric_room = self.monitors.get(monitor).map_or(LYRIC_W, |m| m.lyric_room);
-        Cx { wave: self.wave, lyric_room, ..Cx::new(&self.app, monitor, self.ui.ink()) }
+        Cx { video: self.video.surface(), wave: self.wave, lyric_room, ..Cx::new(&self.app, monitor, self.ui.ink()) }
     }
 
     fn home_open(&self, i: MonitorId) -> bool {
@@ -2027,7 +2102,7 @@ impl Shell {
     }
 
     fn render_pill(&mut self, i: MonitorId) {
-        self.monitors[i].pill.compact_overlay(self.app.config.pill_below() || self.app.fullscreen.get(i) == Some(&true));
+        self.monitors[i].pill.compact_overlay(self.app.config.pill_at(self.app.bar_edge(i)) == Edge::Bottom || self.app.fullscreen.get(i) == Some(&true));
         let count = if self.home_open(i) { self.app.config.pill.pages.len() + 1 } else { 0 };
         if self.monitors[i].pill.paging_motion(self.app.page_index(), count, |n| Action::Settings(settings::Do::PillPage(n)), self.app.config.bar.slide != 0) {
             return;
@@ -2041,7 +2116,7 @@ impl Shell {
         if m.pill_frames != pill {
             m.pill_frames.clone_from(&pill);
             let tucked = self.app.pill_tucked(i);
-            if std::mem::replace(&mut m.pill_tucked, tucked) != tucked && !self.app.config.pill_apart() {
+            if std::mem::replace(&mut m.pill_tucked, tucked) != tucked && !self.app.apart_on(i) {
                 m.pill.set_slide(pill, self.app.config.bar.slide);
             } else {
                 m.pill.set(pill);
@@ -2187,7 +2262,7 @@ impl Shell {
                     .or_else(|| self.app.group_of(id).and_then(|idx| key(Key::at("group", idx))))
                     .or_else(|| cluster(Cluster::Apps))
             }
-            Place::Card(card) => cluster(frames::home(card)),
+            Place::Card(card) => cluster(frames::home(&self.app, card)),
             Place::Menu(Menu::StartApp(id)) => m.pill.rect_of(Key::at("start-app", id)),
             // Opened from an empty part of the bar, the menu comes out where the pointer is.
             Place::Menu(Menu::Windows) => frames::BAR_SPACE.iter()
@@ -2205,6 +2280,7 @@ impl Shell {
     }
 
     fn render_pop(&mut self) {
+        self.pop.unlink_sort();
         let open = self.app.open.clone().and_then(|mut o| {
             match (&o.place, &self.app.start.menu) {
                 (Place::Start, Some(id)) => o.place = Place::Menu(Menu::StartApp(id.clone())),
@@ -2230,6 +2306,10 @@ impl Shell {
             self.pop_frames.clear();
             self.pop_on = Some(i);
             self.pop_anchor = None;
+        }
+        if matches!(&open.place, Place::Card(Card::Windows(id)) if id.is_empty()) {
+            self.monitors[i].bar.link_sort(&self.pop, crate::view::bar::APP_SORT_GROUP,
+                |id, target, after, into_more, capacity| Action::OverflowDrop(pilune_core::msg::OverflowDrop { id, target, after, into_more, capacity }));
         }
         let info = &self.monitors[i].screen.info;
         self.pop.drag_hover(matches!(open.place, Place::Card(Card::Windows(_))), drag_target);
@@ -2303,7 +2383,7 @@ impl Shell {
     }
 
     fn render_settings(&mut self) {
-        if self.app.settings.as_ref().is_some_and(|s| s.tab == settings::Tab::Start)
+        if self.app.settings.as_ref().is_some_and(|s| s.tab == settings::Tab::Terminal)
             && self.app.terminal_shells.is_none()
         {
             self.app.terminal_shells = Some(Vec::new());
@@ -2808,14 +2888,22 @@ impl Shell {
     }
 
     /// Chỗ của icon trên màn hình, để app đặt menu của nó sát icon.
-    fn tray_rect(&self, i: MonitorId, id: TrayId) -> Rect {
+    fn tray_rect(&self, i: MonitorId, id: TrayId, click: TrayClick) -> Rect {
         let i = i.min(self.monitors.len().saturating_sub(1));
         let Some(m) = self.monitors.get(i) else {
             return Rect { x: 0, y: 0, w: 0, h: 0 };
         };
         let in_card = (self.pop_on == Some(i)).then(|| self.pop.rect_of(tray_key(id))).flatten();
         let rect = in_card.or_else(|| m.bar.rect_of(tray_key(id))).or_else(|| m.bar.rect_of(ARROW));
-        self.to_screen(i, rect.unwrap_or(m.pill_rect))
+        let mut anchor = rect.unwrap_or(m.pill_rect);
+        let cx = self.cx(i);
+        if in_card.is_none() && cx.edge.vertical() && click == TrayClick::Right {
+            // The receiving app positions its native menu at the supplied center.
+            let inset = cx.bar_gap() + cx.thickness() + 4.;
+            anchor.x = if cx.edge == Edge::Left { inset } else { cx.screen_w() - inset };
+            anchor.w = 0.;
+        }
+        self.to_screen(i, anchor)
     }
 
     fn tray_open(&self) -> bool {
@@ -2916,6 +3004,9 @@ impl Shell {
         let at = now() + LAND_MS;
         let new: Vec<Hop> =
             self.app.apps.iter().filter(landed).map(|a| Hop { app: a.id.clone(), at, jumps: None, windows: 0 }).collect();
+        // A window may open and close again between two hops. The app got the click, so stop here.
+        let apps = &self.app.apps;
+        self.hops.retain(|h| h.jumps.is_none() || apps.iter().find(|a| a.id == h.app).is_none_or(|a| a.windows.len() <= h.windows));
         if !new.is_empty() {
             // Bấm dồn dập thì mỗi icon chỉ chờ một lần phồng.
             self.hops.retain(|h| h.jumps.is_some() || new.iter().all(|n| n.app != h.app));
@@ -2928,7 +3019,7 @@ impl Shell {
     fn jump_until_open(&mut self, id: &str) {
         let windows = self.app.apps.iter().find(|a| a.id == id).map_or(0, |a| a.windows.len());
         self.hops.retain(|h| h.app != id);
-        let jumps = Some(if windows == 0 { 10 } else { 3 });
+        let jumps = Some(if windows == 0 { 5 } else { 3 });
         self.hops.push(Hop { app: id.into(), at: now(), jumps, windows });
         self.hop_tick();
     }
@@ -2945,9 +3036,10 @@ impl Shell {
             }
         });
         for h in hops.iter_mut().filter(|h| h.at <= now) {
-            let how = if h.jumps.is_some() { Kick::Hop { down: !self.app.config.bar_below() } } else { Kick::Swell };
             for i in (0..self.monitors.len()).filter(|&i| self.bar_visible(i)) {
                 if let Some(key) = self.icon_key(i, &h.app) {
+                    let edge = self.app.bar_edge(i);
+                    let how = if h.jumps.is_some() && !edge.vertical() { Kick::Hop { down: edge == Edge::Top } } else { Kick::Swell };
                     self.monitors[i].bar.kick(key, how);
                 }
             }
@@ -3071,6 +3163,18 @@ impl Shell {
                     s.tile(what);
                 }
             }
+            Effect::LoadAppTasks(id, windows) => {
+                let emit = self.emit.clone();
+                self.worker.slow(move || {
+                    let tasks = apps::jump::titles(&id, &windows);
+                    if !tasks.is_empty() {
+                        emit(Event::AppTasks(id, tasks));
+                    }
+                });
+            }
+            Effect::RunAppTask(id, windows, title) => {
+                self.aside("app-task", move || apps::jump::run(&id, &windows, &title));
+            }
             Effect::InspectAppMenu(app_id, windows) => {
                 let emit = self.emit.clone();
                 self.worker.run(move || {
@@ -3103,11 +3207,12 @@ impl Shell {
             }
             Effect::Launch(id) => {
                 self.jump_until_open(&id);
+                let launch = self.src.apps.launcher(&id);
                 self.aside("open-app", move || {
                     if let Some(appid) = pilune_platform::steam::app_id(&id) {
                         pilune_platform::steam::launch(appid)
                     } else {
-                        apps::launch(&id)
+                        launch()
                     }
                 });
             }
@@ -3365,6 +3470,9 @@ impl Shell {
                 let text = pilune_ui::win::clipboard_text(hwnd).unwrap_or_default();
                 self.queue.push(Item::Msg(Msg::Do(0, Action::Settings(settings::Do::ApplyShareCode(text)))));
             }
+            Effect::Settings(settings::Ask::Mcp(id, job)) => {
+                pilune_platform::ask::run_mcp_settings(id, job, self.emit.clone());
+            }
             Effect::Settings(what) => {
                 if let settings::Ask::Secret(owner, key, value) = &what
                     && matches!(owner.as_str(), settings::CALENDARS | settings::MAIL)
@@ -3388,7 +3496,12 @@ impl Shell {
             Effect::ShelfAdd(paths) => self.src.shelf.add(paths),
             Effect::ShelfRemove(path) => self.src.shelf.remove(path),
             Effect::ShelfClear => self.src.shelf.clear(),
-            Effect::ShelfRefresh => self.src.shelf.refresh(),
+            Effect::ShelfRefresh => self.src.shelf.show(),
+            Effect::ShelfHidden => self.src.shelf.hide(),
+            Effect::PreviewFile(id, path) => {
+                let ui = &self.app.shelf_ui;
+                if ui.turn == id && ui.preview.is_some() { self.src.shelf.preview(id, path); }
+            }
             Effect::Layout(what) => {
                 let (arrange, emit) = (self.arrange.clone(), self.emit.clone());
                 let screens = self.app.monitors.iter().map(|m| (m.rect, m.scale)).collect();
@@ -3479,7 +3592,7 @@ impl Shell {
             Effect::TrayClick(id, click, at) => {
                 if let Some(tray) = &self.src.tray {
                     let at = if at.w == 0 && at.h == 0 {
-                        self.tray_rect(self.pop_on.unwrap_or(0), id)
+                        self.tray_rect(self.pop_on.unwrap_or(0), id, click)
                     } else {
                         at
                     };
@@ -3570,7 +3683,7 @@ impl Shell {
             Effect::Save(saved) => self.files.save(&saved),
             Effect::EditConfig(edit) => {
                 self.files.edit(&edit);
-                self.src.apps.pinned(&self.app.config.apps.meta_ids());
+                self.src.apps.configure(&self.app.config);
             }
             Effect::OpenConfig => self.perform(Effect::OpenFile(self.files.config_path().to_string_lossy().into())),
             Effect::OpenLicenses => {
@@ -3621,15 +3734,36 @@ impl Shell {
         }
     }
 
+    fn taskbar_targets(&self) -> (Vec<Screen>, Vec<Reservation>) {
+        let screens: Vec<_> = self.monitors.iter().map(|m| m.screen.clone()).collect();
+        let c = &self.app.config;
+        (with_bar(&screens, c), reservations(&screens, c))
+    }
+
+    fn retry_taskbar(&mut self) {
+        self.timer(TIMER_TASKBAR, Some(retry_delay(self.taskbar_attempt)));
+        self.taskbar_attempt = self.taskbar_attempt.saturating_add(1);
+    }
+
     fn toggle_taskbar(&mut self) {
-        if self.src.hidden.take().is_none() && self.opt.take_over {
-            let screens: Vec<Screen> = self.monitors.iter().map(|m| m.screen.clone()).collect();
-            let c = &self.app.config;
-            match Hidden::start(&with_bar(&screens, c), &frames::reserved(c), self.emit.clone()) {
-                Ok(h) => self.src.hidden = Some(h),
-                Err(reason) => (self.emit)(Event::TaskbarBusy(reason)),
-            }
+        if !self.opt.take_over || self.taskbar_starting { return; }
+        self.timer(TIMER_TASKBAR, None);
+        if self.src.hidden.take().is_some() {
+            self.taskbar_attempt = 0;
+            self.taskbar_changed();
+            return;
         }
+        // Recovery can wait for Explorer or the preceding guard. Keep the UI responsive.
+        self.taskbar_starting = true;
+        let (screens, heights) = self.taskbar_targets();
+        let queue = self.queue.clone();
+        let emit = self.emit.clone();
+        self.worker.slow(move || {
+            queue.push(Item::TaskbarStarted(Hidden::start(&screens, &heights, emit)));
+        });
+    }
+
+    fn taskbar_changed(&mut self) {
         self.app.taskbar_shown = self.src.hidden.is_none();
         self.sync_quiet_windows();
         if self.opt.take_over {
@@ -3728,6 +3862,14 @@ impl Shell {
                 }
             }
             TIMER_SWITCH => self.render_switch(),
+            TIMER_TASKBAR if self.taskbar_attempt > 0 && self.src.hidden.is_none() => {
+                if self.monitors.is_empty() {
+                    self.queue.push(Item::ScreensChanged);
+                    self.retry_taskbar();
+                } else {
+                    self.toggle_taskbar();
+                }
+            }
             TIMER_DISPLAY => {
                 self.timer(TIMER_DISPLAY, None);
                 self.queue.push(Item::DisplaySettled);
@@ -4452,6 +4594,7 @@ fn sample_dirty(app: &App, old: pilune_core::data::Sample, visible: bool) -> boo
             shown && match part {
                 settings::Part::Machine(Tab::Gpu) => old.gpu != new.gpu,
                 settings::Part::Machine(Tab::Ram) => old.ram.percent().min(100) != new.ram.percent().min(100),
+                settings::Part::Disk => false,
                 _ => old.cpu != new.cpu,
             }
         })

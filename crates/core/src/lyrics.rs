@@ -443,9 +443,6 @@ impl LyricsState {
 
 const LONG_REST: Ms = 8_000;
 
-/// Trượt sớm một chút để câu tới điểm sáng đúng nhịp.
-pub const LEAD: Ms = 280;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricDo {
     Scroll(i32),
@@ -680,7 +677,7 @@ mod tests {
         app.on(3, open(Page::Lyrics));
         assert_eq!(app.page_index(), 1);
         assert!(!app.lyrics_from_media());
-        assert_eq!(app.wake_deadlines(3)[0], Some(3000 - LEAD));
+        assert_eq!(app.wake_deadlines(3)[0], Some(3000));
         app.on(4, Msg::Do(0, Action::Settings(crate::settings::Do::PillPage(0))));
         assert_eq!(app.open.as_ref().unwrap().place, Place::Panel(Page::Home));
         assert_eq!(app.wake_deadlines(4)[0], None);
@@ -712,9 +709,9 @@ mod tests {
             let song = parse_lrc("[00:00]A\n[00:05]B\n[00:09]C");
             app.on(0, Msg::Event(Event::Lyrics(key, Some(song))));
             let scroll = || Msg::Do(0, Action::Lyric(LyricDo::Scroll(-1)));
-            // Trang đã trượt đến B ở mốc 5000 - LEAD.
+            // Câu A vẫn đang hát cho đến đúng mốc 5000.
             app.on(4900, scroll());
-            assert_eq!(app.lyrics.preview, Some(2));
+            assert_eq!(app.lyrics.preview, Some(1));
             app.on(4901, Msg::Do(0, Action::Lyric(LyricDo::Follow)));
             app.config.bar.slide = 0;
             app.on(4902, scroll());
@@ -741,7 +738,9 @@ mod tests {
         app.on(0, Msg::Do(0, Action::Open(Place::Panel(Page::Lyrics))));
         let song = parse_lrc("[00:01]Gió\n[00:05]Đồi\n[00:09]Đá");
         let fx = app.on(0, Msg::Event(Event::Lyrics(key.clone(), Some(song))));
-        assert!(fx.contains(&Effect::Wake(Some(1000 - LEAD))));
+        assert!(fx.contains(&Effect::Wake(Some(1000))));
+        app.on(999, Msg::Event(Event::Wake));
+        assert_eq!(app.wake_deadlines(999)[0], Some(1000));
         let act = |d| Msg::Do(0, Action::Lyric(d));
         app.on(1200, Msg::Event(Event::Wake));
         assert_eq!(app.current_lyric(), Some("Gió"));

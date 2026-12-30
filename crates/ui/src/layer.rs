@@ -1097,7 +1097,29 @@ struct LiveLayer {
     opacity: f32,
     opacity_until: Option<Instant>,
     size_px: (f32, f32),
+    /// Hạt giống lắc hiện tại; `None` là đứng yên.
+    wiggle_seed: Option<u64>,
     body: LayerBody,
+}
+
+const WIGGLE_AMP: f32 = 0.6;
+const WIGGLE_KEYFRAMES: usize = 9;
+
+fn wiggle_period_ms(seed: u64) -> u64 {
+    240 + seed % 61
+}
+
+fn wiggle_phase_turns(seed: u64) -> f32 {
+    let mix = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (seed >> 32);
+    (mix as f32 / u64::MAX as f32).fract()
+}
+
+fn wiggle_deg_at(seed: u64, t: f32) -> f32 {
+    WIGGLE_AMP * (std::f32::consts::TAU * (wiggle_phase_turns(seed) + t)).sin()
+}
+
+fn wiggle_keyframe_values(seed: u64) -> [f32; WIGGLE_KEYFRAMES] {
+    std::array::from_fn(|i| wiggle_deg_at(seed, i as f32 / (WIGGLE_KEYFRAMES - 1) as f32))
 }
 
 impl LiveLayer {
@@ -1136,6 +1158,44 @@ impl LiveLayer {
         if let Some((grip, x, ratio)) = &self.grip {
             let _ = grip.SetOffset(Vector3 { x: *x, y: (-y * ratio).max(0.), z: 0. });
         }
+    }
+
+    fn sync_wiggle(
+        &mut self,
+        comp: &Compositor,
+        seed: Option<u64>,
+        reduced_motion: bool,
+    ) -> windows::core::Result<()> {
+        let want = if reduced_motion { None } else { seed };
+        if let Some(seed) = want {
+            let cx = self.size_px.0 * 0.5;
+            let cy = self.size_px.1 * 0.5;
+            self.holder.SetCenterPoint(Vector3 { x: cx, y: cy, z: 0. })?;
+            if self.wiggle_seed == Some(seed) {
+                return Ok(());
+            }
+        } else if self.wiggle_seed == want {
+            return Ok(());
+        }
+        self.wiggle_seed = want;
+        self.holder.StopAnimation(h!("RotationAngleInDegrees"))?;
+        if let Some(seed) = want {
+            let cx = self.size_px.0 * 0.5;
+            let cy = self.size_px.1 * 0.5;
+            self.holder.SetCenterPoint(Vector3 { x: cx, y: cy, z: 0. })?;
+            let linear = comp.CreateLinearEasingFunction()?;
+            let anim = comp.CreateScalarKeyFrameAnimation()?;
+            anim.SetDuration(ticks_ms(wiggle_period_ms(seed)))?;
+            anim.SetIterationBehavior(windows::UI::Composition::AnimationIterationBehavior::Forever)?;
+            for (i, deg) in wiggle_keyframe_values(seed).into_iter().enumerate() {
+                let t = i as f32 / (WIGGLE_KEYFRAMES - 1) as f32;
+                anim.InsertKeyFrameWithEasingFunction(t, deg, &linear)?;
+            }
+            self.holder.StartAnimation(h!("RotationAngleInDegrees"), &anim)?;
+        } else {
+            self.holder.SetRotationAngleInDegrees(0.)?;
+        }
+        Ok(())
     }
 
     fn scroll_to(&mut self, y: f32) {
@@ -1402,6 +1462,11 @@ impl LayerSet {
                 && let LayerBody::Surface { current: Some(s), .. } = &mut live.body
             {
                 let _ = s.drift(comp, visible.then_some(playing));
+            }
+        }
+        if !visible {
+            for live in self.layers.values_mut() {
+                let _ = live.sync_wiggle(comp, None, true);
             }
         }
     }
@@ -1688,6 +1753,9 @@ impl LayerSet {
                     }
                 }
                 live.scroll_to(py);
+            }
+            if let (Some(live), Some(nref)) = (self.layers.get_mut(&spec.key), node_refs.get(&spec.key)) {
+                let _ = live.sync_wiggle(comp, nref.node.wiggle, reduced_motion);
             }
         }
 
@@ -2239,6 +2307,7 @@ impl LayerSet {
             opacity: spec.opacity,
             opacity_until,
             size_px: (pw, ph),
+            wiggle_seed: None,
             body,
         })
     }
@@ -2658,8 +2727,9 @@ impl LayerSet {
         if let Motion::Lyric(delay) = motion {
             let speed = crate::spring::tune().1;
             let anim = comp.CreateScalarKeyFrameAnimation()?;
-            let curve = comp.CreateCubicBezierEasingFunction(Vector2 { x: 0.86, y: 0. }, Vector2 { x: 0.2, y: 1. })?;
-            anim.SetDuration(ticks_ms((750. * speed).max(1.) as u64))?;
+            // Start moving immediately at the vocal onset, then settle gently.
+            let curve = comp.CreateCubicBezierEasingFunction(Vector2 { x: 0.18, y: 0.7 }, Vector2 { x: 0.3, y: 1. })?;
+            anim.SetDuration(ticks_ms((360. * speed).max(1.) as u64))?;
             anim.SetDelayTime(ticks_ms((f32::from(delay) * speed) as u64))?;
             anim.InsertKeyFrameWithEasingFunction(1., target.y, &curve)?;
             live.pos_track.snap(target);
@@ -3379,6 +3449,20 @@ mod tests {
         let l = layout(&ink, &tree, 200.0, 40.0);
         let snap = extract(Key::of("root"), &tree, &l);
         assert!(diff(&snap, &snap).is_empty());
+    }
+
+    #[test]
+    fn wiggle_keyframes_swing_full_range_for_many_seeds() {
+        let min_need = -0.9 * WIGGLE_AMP;
+        let max_need = 0.9 * WIGGLE_AMP;
+        for seed in 0..50_u64 {
+            let vals = wiggle_keyframe_values(seed);
+            let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            assert!(lo <= min_need, "seed {seed}: min {lo}");
+            assert!(hi >= max_need, "seed {seed}: max {hi}");
+            assert!((vals[0] - vals[WIGGLE_KEYFRAMES - 1]).abs() < 1e-5, "seed {seed}: loop mismatch");
+        }
     }
 
     #[test]

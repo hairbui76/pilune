@@ -2,6 +2,7 @@
 
 use pilune_core::{t, tf};
 use pilune_core::color::{BAD, BLACK, Color, MUTED, OK, TILE2, WARN, WHITE};
+use pilune_core::widget::chat;
 use pilune_core::fmt;
 use pilune_core::msg::{Action, Place};
 use pilune_core::widget::downloads::{
@@ -43,7 +44,7 @@ pub(super) fn glyph(cx: &Cx, g: &Glyph, size: f32) -> Node<Action> {
         Glyph::Icon(name) if name.starts_with("f-") => icon(name, size).color(cx.theme().accent_light),
         Glyph::Icon(name) if name.starts_with("m-") => icon(name, size).color(WHITE),
         Glyph::Icon(name) => icon(name, size),
-        Glyph::Pic(p) => pic(p, size, size).radius(size * 0.22),
+        Glyph::Pic(p) => pic(p, size, size).color(WHITE).radius(size * 0.22),
         Glyph::Swatch(c) => row([blank(Len::Px(size - 2.0), size - 2.0).bg(*c).radius(size * 0.5)]).size(size, size).center(),
     }
 }
@@ -60,7 +61,7 @@ pub(super) fn cluster(cx: &Cx, id: WidgetId) -> Option<Node<Action>> {
         && let Some(mark) = super::billing::next_logo(cx, 18.0)
     {
         kids.push(mark);
-    } else if !matches!(face.chip.first(), Some(Bit::Glyph(_))) {
+    } else if !matches!(face.chip.first(), Some(Bit::Glyph(_) | Bit::New(_))) {
         match (find(id), plugin.and_then(|p| p.icon.as_ref())) {
             (Some(i), _) => kids.push(glyph(cx, &Glyph::Icon(i.icon), 17.0)),
             (_, Some(g)) => kids.push(glyph(cx, g, 17.0)),
@@ -84,6 +85,22 @@ pub(super) fn cluster(cx: &Cx, id: WidgetId) -> Option<Node<Action>> {
     } else {
         Action::Toggle(place)
     };
+    if cx.edge.vertical() {
+        let mut parts = vec![badge(cx, id, 18.)];
+        if id == "music" && let Some(media) = &cx.app.media {
+            if let Some(cover) = cx.app.current_cover().or(media.cover.as_ref()) {
+                parts[0] = pic(cover, 28., 28.).radius(7.);
+            }
+            let (symbol, label) = if media.playing { ("f-pause", t!("Tạm dừng", "Pause")) } else { ("f-play", t!("Phát", "Play")) };
+            parts.push(row([icon(symbol, 15.)]).size(28., 24.).center().button(label, Action::Media(pilune_core::data::MediaKey::Toggle)));
+        } else if let Some(value) = face.chip.iter().find_map(|bit| match bit {
+            Bit::Number(s) | Bit::Text(s, _) if !s.is_empty() => Some(s),
+            _ => None,
+        }) {
+            parts.push(super::ellipsis(value, 11., 550).max_w(cx.thickness() - 6.).color(WHITE));
+        }
+        return Some(col(parts).align(Align::Center).gap(2.).button(name, click));
+    }
     Some(row(kids).gap(7.0).button(name, click))
 }
 
@@ -126,6 +143,7 @@ fn bit(cx: &Cx, id: WidgetId, i: usize, b: &Bit) -> Node<Action> {
     let key = |what: &str| Key::at(what, format!("{id}/{i}"));
     match b {
         Bit::Glyph(g) => glyph(cx, g, 17.0),
+        Bit::New(g) => super::with_new_mark(glyph(cx, g, 17.0), 17.0),
         Bit::Text(s, t) => {
             let weight = if *t == Tone::Muted { 500 } else { 600 };
             ellipsis(s, 14.5, weight).color(tone(cx, *t)).max_w(170.0)
@@ -165,6 +183,9 @@ fn bar(color: Color, w: f32, h: f32, v: f32) -> Node<Action> {
 pub(super) fn card(cx: &Cx, id: WidgetId) -> Vec<Node<Action>> {
     let name = cx.app.cluster_name(id).to_string();
     if id == "subscriptions" { return vec![super::billing::card(cx)]; }
+    if id == "messages" {
+        return messages_card(cx);
+    }
     let mut out = vec![title(&name).pad(0.0, 0.0, 0.0, 12.0)];
     if id == "downloads" {
         out.extend(downloads_card(cx));
@@ -206,6 +227,74 @@ pub(super) fn card(cx: &Cx, id: WidgetId) -> Vec<Node<Action>> {
 
 fn gap(h: f32) -> Node<Action> {
     blank(Len::Px(1.0), h)
+}
+
+fn messages_card(cx: &Cx) -> Vec<Node<Action>> {
+    let name = cx.app.cluster_name("messages").to_string();
+    let Some(face) = cx.app.face("messages") else {
+        return vec![
+            title(&name).pad(0.0, 0.0, 0.0, 12.0),
+            note(t!("Tiện ích này không còn nữa", "Widget unavailable")),
+        ];
+    };
+    let empty = !face.card.iter().any(|b| matches!(b, Block::Lines(ls) if !ls.is_empty()));
+    let picking = cx.app.notices_picked.is_some();
+    let unread = chat::chat_unread_count(cx.app);
+    let mut out = vec![messages_card_header(cx, &name, empty, picking, unread)];
+    if !empty && picking {
+        out.push(messages_pick_toolbar(cx));
+    }
+    out.extend(blocks(cx, "messages", &face));
+    out
+}
+
+fn messages_card_header(cx: &Cx, name: &str, empty: bool, picking: bool, unread: usize) -> Node<Action> {
+    if empty {
+        return title(name).pad(0.0, 0.0, 0.0, 12.0);
+    }
+    let title_node = title(name);
+    let right = if picking {
+        let n = cx.app.notices_picked.as_ref().map(|s| s.len()).unwrap_or(0);
+        row([
+            text(tf!("Đã chọn {n}", "{n} selected"), 13.0, 500).color(MUTED),
+            super::small_button(t!("Xong", "Done"), Action::NoticePickEnd),
+        ])
+        .gap(8.0)
+    } else {
+        let mut kids = Vec::new();
+        if unread > 0 {
+            kids.push(super::small_button(t!("Đọc hết", "Read all"), Action::NoticesRead));
+        }
+        kids.push(super::small_button(t!("Chọn", "Select"), Action::NoticePickStart));
+        row(kids).gap(8.0)
+    };
+    row([title_node.grow(), right])
+        .justify(Align::Between)
+        .align(Align::Center)
+        .w(Len::Px(W))
+        .pad(0.0, 0.0, 0.0, 12.0)
+}
+
+fn messages_pick_toolbar(cx: &Cx) -> Node<Action> {
+    let scope = cx.app.notices_in_pick_scope();
+    let picked = cx.app.notices_picked.as_ref().unwrap();
+    let all_on = picked.len() == scope.len() && scope.iter().all(|id| picked.contains(id));
+    let toggle_all = super::small_button(
+        if all_on {
+            t!("Bỏ chọn", "Select none")
+        } else {
+            t!("Chọn tất cả", "Select all")
+        },
+        Action::NoticePickAll,
+    );
+    let on = !picked.is_empty();
+    let read = super::notice_pick::pick_btn(t!("Đã đọc", "Mark read"), Action::NoticesPickedRead, on);
+    let dismiss = super::notice_pick::pick_btn(t!("Xoá", "Delete"), Action::NoticesPickedClose, on);
+    row([toggle_all, read, dismiss])
+        .gap(8.0)
+        .justify(Align::Center)
+        .w(Len::Px(W))
+        .pad(0.0, 0.0, 0.0, 8.0)
 }
 
 fn wrapped(s: &str) -> Node<Action> {
@@ -262,7 +351,20 @@ fn block(cx: &Cx, id: WidgetId, i: usize, b: &Block) -> Node<Action> {
         Block::Hero(h) => hero(cx, &at, h),
         Block::Tiles(t) => tiles(t),
         Block::Section(s) => heading(s.as_str()),
-        Block::Lines(l) => col(l.iter().enumerate().map(|(n, l)| line(cx, &format!("{at}/{n}"), l)).collect::<Vec<_>>()),
+        Block::Lines(l) => {
+            let rows = l
+                .iter()
+                .enumerate()
+                .map(|(n, l)| {
+                    if id == "messages" {
+                        message_line(cx, &format!("{at}/{n}"), l)
+                    } else {
+                        line(cx, &format!("{at}/{n}"), l)
+                    }
+                })
+                .collect::<Vec<_>>();
+            col(rows)
+        }
         Block::Chart(c) => chart(cx, c),
         Block::Heat(days) => super::library::heat(cx, days),
         Block::Strip(cells) => strip(cx, cells),
@@ -358,6 +460,50 @@ fn tiles(list: &[Tile]) -> Node<Action> {
         row(cells).gap(GAP).align(Align::Stretch)
     });
     col(rows.collect::<Vec<_>>()).gap(GAP).w(Len::Px(W))
+}
+
+fn notice_id_from_action(a: &Action) -> Option<u32> {
+    match a {
+        Action::NoticeClick(id) | Action::NoticePick(id) | Action::NoticeHold(id) => Some(*id),
+        _ => None,
+    }
+}
+
+fn message_line(cx: &Cx, at: &str, l: &Line) -> Node<Action> {
+    let Some(id) = l.action.as_ref().and_then(notice_id_from_action) else {
+        return line(cx, at, l);
+    };
+    let tall = !l.sub.is_empty();
+    let h = if tall { 46.0 } else { 38.0 };
+    let picking = cx.app.notices_picked.is_some();
+    if picking {
+        let picked = cx.app.notices_picked.as_ref().is_some_and(|s| s.contains(&id));
+        let mut plain = l.clone();
+        plain.action = None;
+        let inner = line(cx, at, &plain).grow();
+        let check = super::notice_pick::pick_check(cx, picked);
+        let name = if picked {
+            tf!("Đã chọn: {}", "Selected: {}", l.title)
+        } else {
+            tf!("Chưa chọn: {}", "Not selected: {}", l.title)
+        };
+        let mut row_node = row([check, inner])
+            .gap(10.0)
+            .h(Len::Px(h))
+            .w(Len::Px(W))
+            .radius(10.0)
+            .hover(HOVER)
+            .key(Key::at("notice", id), Motion::Slide)
+            .button(name, Action::NoticePick(id));
+        if !cx.app.reduced_motion {
+            row_node = row_node.wiggle(u64::from(id));
+        }
+        return row_node;
+    }
+    line(cx, at, l)
+        .h(Len::Px(h))
+        .key(Key::at("notice", id), Motion::Slide)
+        .on_hold(Action::NoticeHold(id))
 }
 
 fn line(cx: &Cx, at: &str, l: &Line) -> Node<Action> {

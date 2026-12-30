@@ -80,7 +80,7 @@ fn a_lyrics_page_follows_the_music() {
     app.lyrics.insert(key, Some(parse_lrc("[00:01]Sáng nay phố gấp đôi\n[00:05]Tờ lịch ngồi trên mái\n[00:09]Mây xếp thành con thuyền\n[00:13]Bên kia một dòng sông")));
     let wake = |fx: Vec<Effect>| fx.into_iter().find_map(|e| if let Effect::Wake(Some(at)) = e { Some(at) } else { None });
     let fx = app.on(5_500, Msg::Do(0, Action::Settings(Do::PillPage(2))));
-    assert!(wake(fx).is_some_and(|at| at < 9_000), "không hẹn dậy ở câu kế tiếp");
+    assert_eq!(wake(fx), Some(9_000), "không hẹn dậy ở câu kế tiếp");
     check(&ink, "page-lyrics", &frame(&mut app, &ink, 2).content);
 }
 

@@ -223,16 +223,35 @@ fn the_store_heading_stays_put_and_bar_placement_lives_in_bar_style() {
     let (all, inside, _) = scrolled(&app, "settings-store-pin-search");
     assert!(all.iter().any(|t| t == "Kho tiện ích") && !inside.iter().any(|t| t == "Kho tiện ích"));
 
+    let has_other_screens_toggle = |app: &App| {
+        let n = view::settings::settings(&Cx::new(app, 0, &ink), app.settings.as_ref().unwrap());
+        let laid = layout(&ink, &n, 900., 640.);
+        let mut found = false;
+        walk(&n, &laid, &mut |node, _| {
+            if node.on.iter().any(|(_, a)| matches!(a, Action::Settings(Do::Put(sec, key, _)) if sec == "bar" && key == "other_screens")) {
+                found = true;
+            }
+        });
+        found
+    };
     run(&mut app, Do::Open(Tab::Bar));
     let (_, inside, _) = scrolled(&app, "settings-bar-style");
-    assert!(!inside.iter().any(|t| t == "Hiện trên màn hình phụ"));
+    for present in ["Vị trí thanh", "Khi có ứng dụng toàn màn hình", "Hiện thanh Pilune trên màn hình phụ"] {
+        assert!(inside.iter().any(|t| t == present), "thiếu {present}");
+    }
+    assert!(!has_other_screens_toggle(&app));
+
+    app.monitors.truncate(1);
+    run(&mut app, Do::Open(Tab::Displays));
+    let (_, inside, _) = scrolled(&app, "settings-displays-one-screen");
+    assert!(!inside.iter().any(|t| t == "Hiện thanh Pilune trên màn hình phụ"));
+    assert!(!has_other_screens_toggle(&app));
     app.monitors = [0, 1920].map(|x| MonitorInfo {
         rect: Rect { x, y: 0, w: 1920, h: 1080 }, scale: 1., hz: 60,
     }).to_vec();
-    let (_, inside, _) = scrolled(&app, "settings-bar-style-two-screens");
-    for moved in ["Vị trí thanh", "Hiện trên màn hình phụ", "Khi app toàn màn hình"] {
-        assert!(inside.iter().any(|t| t == moved), "thiếu {moved}");
-    }
+    let (_, inside, _) = scrolled(&app, "settings-displays-two-screens");
+    assert!(inside.iter().any(|t| t == "Hiện thanh Pilune trên màn hình phụ"));
+    assert!(has_other_screens_toggle(&app));
 }
 
 /// Thanh thời gian của bài hát: bấm hay kéo chỗ nào thì nhạc tới chỗ đó, núm hiện khi chuột ở trên mà không xê dịch gì.
@@ -362,8 +381,8 @@ fn pill_page_renders_all_states_with_simulated_pill_and_spare_list() {
     assert_eq!(pill_tiles.len(), 16, "cả ô mờ lẫn ô sáng đều phải nằm trong pill giả lập");
     assert!(!spare_srcs.is_empty(), "mục ở cột kho phải có cờ nguồn để kéo được");
     let texts_mixed = collect_texts(&n_mixed, &l_mixed);
-    assert!(texts_mixed.iter().any(|t| t == "Sắp xếp ô"));
-    assert!(texts_mixed.iter().any(|t| t == "Kiểu dáng"));
+    assert!(texts_mixed.iter().any(|t| t == "Các ô trong bảng"));
+    assert!(texts_mixed.iter().any(|t| t == "Dáng và cách mở"));
     assert!(texts_mixed.iter().any(|t| t == "Chưa có trong pill"));
     assert!(texts_mixed.iter().any(|t| t == "Kéo ô lên số trang để chuyển, kéo ra ngoài để bỏ."));
     assert!(texts_mixed.iter().any(|t| t.contains("tự hiện khi")), "ô mờ phải ghi khi nào tự hiện");
@@ -437,13 +456,13 @@ fn pill_page_renders_all_states_with_simulated_pill_and_spare_list() {
     check_settings_invariants("settings-pill-style", &n_beh, &l_beh);
     let beh_texts = collect_texts(&n_beh, &l_beh);
     assert!(beh_texts.iter().any(|t| t == "Mở bảng chính khi"));
-    for want in ["Dáng của pill", "Notch", "Vị trí pill"] {
+    for want in ["Dáng Pill / Notch", "Notch", "Vị trí pill"] {
         assert!(beh_texts.iter().any(|t| t == want), "{want}");
     }
     assert!(beh_texts.iter().any(|t| t == "Nhớ 30 thứ vừa chép trong RAM, mục ghim lưu mã hoá trên máy này"));
     let hits = view::settings::search_index_hits(&Cx::new(&behavior, 0, &ink), "lời bài hát");
-    assert!(hits.contains(&(Tab::Music, "Lời bài hát".into())), "{hits:?}");
-    run(&mut behavior, Do::Jump { tab: Tab::Music, row: "Lời bài hát".into() });
+    assert!(hits.contains(&(Tab::Music, "Hiện lời bài hát chạy theo nhạc".into())), "{hits:?}");
+    run(&mut behavior, Do::Jump { tab: Tab::Music, row: "Hiện lời bài hát chạy theo nhạc".into() });
     assert_eq!(behavior.settings.as_ref().unwrap().tab, Tab::Music);
     assert!(!behavior.settings.as_ref().unwrap().arrange);
 
@@ -456,13 +475,16 @@ fn pill_page_renders_all_states_with_simulated_pill_and_spare_list() {
     check_settings_invariants("settings-pill-short-500", &n_low, &l_low);
     assert!((l_low.rect.h - 500.0).abs() < 0.5, "cửa sổ phải co còn 500 px: {}", l_low.rect.h);
     // Kiểm tra dòng dưới cùng (about_tile) vẫn nằm trọn trong 500 px.
+    let mut saw_about = false;
     walk(&n_low, &l_low, &mut |node, r| {
         if let Kind::Text(s, _) = &node.kind
-            && s.contains("Kéo một mục vào pill")
+            && s.contains("Kéo ô lên số trang")
         {
+            saw_about = true;
             assert!(r.y + r.h <= 500.5, "dòng hướng dẫn bị tràn khỏi 500 px: {r:?}");
         }
     });
+    assert!(saw_about);
 
     // 7. Thanh ở dưới + dáng Notch (có backdrop), và Notch không backdrop.
     let mut notch_bot = full_16_tiles_app(&ink);

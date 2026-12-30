@@ -295,6 +295,7 @@ pub fn frame(model: &Model, logo: &Pic) -> Frame<Action> {
         radius: [0.0; 4],
         fill,
         shadow: Shadow::None,
+        background_opacity: 1.,
         opacity: 1.0,
         from: None,
         into: None,

@@ -35,7 +35,7 @@ fn frames_of(ink: &Ink, app: &App, art: Option<&Surface>) -> Vec<Frame<Action>> 
     let (mut all, spots) = frames::bar(&cx, W);
     all.extend(frames::pill(&cx, W));
     if let Some(Open { place: place @ Place::Card(card), .. }) = &app.open {
-        let home = frames::home(card);
+        let home = frames::home(app, card);
         let mut from = spots.iter().find(|(c, _)| *c == home).map_or(RectF { x: W / 2.0, y: 8.0, w: 40.0, h: 34.0 }, |(_, r)| *r);
         if let Card::Windows(id) = card {
             // Thẻ xem trước chảy ra từ icon của app, không phải cả cụm.
@@ -402,5 +402,5 @@ fn every_scene_is_reached_by_real_clicks() {
         s.shot(&format!("theme-{name}"), &look);
         s.save(&format!("look-{name}"), vec![frames::settings(&Cx::new(&look, 0, &ink), &Settings { tab: Tab::Look, ..Settings::default() })]);
     }
-    s.save("widgets", vec![frames::settings(&Cx::new(&look, 0, &ink), &Settings { tab: Tab::Bar, arrange: true, ..Settings::default() })]);
+    s.save("widgets", vec![frames::settings(&Cx::new(&look, 0, &ink), &Settings { tab: Tab::Widgets, arrange: true, ..Settings::default() })]);
 }

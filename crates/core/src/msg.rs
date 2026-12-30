@@ -1,5 +1,6 @@
 //! Ba loại tin: nguồn báo [`Event`], người dùng tạo [`Action`], logic trả về [`Effect`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::artwork::ArtKey;
@@ -41,6 +42,8 @@ pub enum Event {
     Fullscreen(MonitorId, bool),
     /// Danh sách đầy đủ, theo thứ tự mở. Đã gộp cửa sổ theo app.
     Apps(Vec<AppEntry>),
+    /// An app showed its own notification window. Carries the app id.
+    AppPopup(String),
     FrontIcons(Vec<Option<Pic>>),
     /// All workspaces in order. `None` while there are none, for example when only GlazeWM is wanted and it is not running.
     Workspaces(Option<Vec<Workspace>>),
@@ -48,7 +51,11 @@ pub enum Event {
     WorkspaceRest(Option<crate::data::WorkspaceRest>),
     /// The answer to [`Effect::NameWindows`]. Sent again when an icon is ready.
     WindowApps(Vec<WindowApp>),
+    /// Sharper app icons by app id, for places larger than the normal icon.
+    LargeIcons(HashMap<String, Pic>),
+    BrowserProfiles(HashMap<String, (String, Pic)>),
     /// Trạng thái treo và quyền buộc tắt cho menu chuột phải của một app.
+    AppTasks(String, Vec<String>),
     AppMenuStatus { app_id: String, hung: Vec<WindowId>, can_kill: bool },
     /// Các icon riêng đã đọc từ `%LOCALAPPDATA%\Pilune\icon\`.
     CustomIcons(std::collections::HashMap<String, Pic>),
@@ -147,7 +154,8 @@ pub enum Event {
     Plugins(Vec<widget::Plugin>),
     PluginChecked(widget::WidgetId, crate::data::Ms, std::collections::BTreeMap<String, String>, Result<String, String>),
     /// Danh sách file đang nằm trên Kệ file.
-    Shelf(Vec<ShelfItem>),
+    Shelf(Vec<ShelfItem>, Vec<(String, String)>),
+    FilePreview(u64, crate::shelf::Preview),
     /// Chỗ đứng của các cửa sổ, trả lời [`crate::layout::Ask::Read`].
     Spots(Vec<(WindowId, crate::layout::Spot)>),
     /// Kết quả tìm lời bài hát cho một bài.
@@ -165,6 +173,7 @@ pub enum Event {
     DownloadDone(DownloadDone),
     /// Tin từ công cụ chụp màn hình.
     Chat(crate::ask::Update),
+    Mcp(u64, crate::settings::McpData),
     Snap(snap::SnapEvent),
 }
 
@@ -279,6 +288,18 @@ pub enum Menu {
     StartApp(String),
     /// `Shift` + chuột phải một biểu tượng khay.
     Tray(TrayId),
+}
+
+/// Shared by dock slots, overflow rows and release hit testing.
+pub const APP_SORT_GROUP: u64 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverflowDrop {
+    pub id: u64,
+    pub target: u64,
+    pub after: bool,
+    pub into_more: bool,
+    pub capacity: usize,
 }
 
 /// Từng bước khi kéo một món trong hàng để đổi chỗ, xem `Node::sort` của `ui`.
@@ -493,12 +514,14 @@ pub enum Action {
 
     AppClick(String),
     /// Bấm giữa, hoặc "Cửa sổ mới".
+    AppTask(String, String),
     AppNew(String),
     AppMiddle(String),
     AppPin(String, bool),
     AppClose(String),
     /// Kéo từng icon app đổi chỗ trong hàng app.
     AppSort(u64, Sorted),
+    OverflowDrop(OverflowDrop),
     /// Ẩn khỏi thanh (`true`) hoặc hiện lại (`false`).
     AppHide(String, bool),
     /// Mở hộp thoại chọn icon riêng cho app.
@@ -605,6 +628,11 @@ pub enum Action {
     /// Vừa thả danh sách đường dẫn file lên pill.
     ShelfDrop(Vec<String>),
     ShelfOpen(String),
+    ShelfSelect { path: String, ctrl: bool, shift: bool },
+    ShelfSelectAll,
+    PreviewFile(String),
+    ClosePreview,
+    TogglePreview,
     ShelfReveal(String),
     ShelfRemove(String),
     ShelfClear,
@@ -660,6 +688,20 @@ pub enum Action {
     NoticeClose(u32),
     NoticesRead,
     NoticesClear,
+    /// Vào chế độ chọn trên trang Thông báo (không chọn dòng nào).
+    NoticePickStart,
+    /// Giữ một dòng: vào chế độ chọn và chọn dòng đó.
+    NoticeHold(u32),
+    /// Bật/tắt chọn một dòng trong chế độ chọn.
+    NoticePick(u32),
+    /// Chọn tất cả hoặc bỏ chọn hết.
+    NoticePickAll,
+    /// Đóng các dòng đang chọn.
+    NoticesPickedClose,
+    /// Đánh dấu đã đọc các dòng đang chọn.
+    NoticesPickedRead,
+    /// Thoát chế độ chọn.
+    NoticePickEnd,
     FocusTodo(u32),
     FocusAnswer(bool),
     FocusBreaks,
@@ -726,6 +768,8 @@ pub enum Effect {
     /// Đóng mọi cửa sổ của một app.
     CloseApp(Vec<WindowId>),
     /// Hỏi `IsHungAppWindow` và quyền buộc tắt cho các cửa sổ của app đang mở menu.
+    LoadAppTasks(String, Vec<WindowId>),
+    RunAppTask(String, Vec<WindowId>, String),
     InspectAppMenu(String, Vec<WindowId>),
     /// Tắt các tiến trình đang giữ cửa sổ của app này.
     ForceKillApp(String, Vec<WindowId>),
@@ -787,6 +831,8 @@ pub enum Effect {
     ShelfRemove(String),
     ShelfClear,
     ShelfRefresh,
+    ShelfHidden,
+    PreviewFile(u64, String),
     Layout(crate::layout::Ask),
     Chat(Option<crate::ask::Request>),
     Prompt,

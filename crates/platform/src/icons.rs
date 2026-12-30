@@ -474,7 +474,7 @@ fn is_safe_icon_filename(name: &str) -> bool {
     Path::new(name).file_name().and_then(|s| s.to_str()) == Some(name)
 }
 
-fn decode_wic_bytes(bytes: &[u8], max_px: u32) -> Option<Pic> {
+pub(crate) fn decode_wic_bytes(bytes: &[u8], max_px: u32) -> Option<Pic> {
     if bytes.is_empty() || max_px == 0 {
         return None;
     }
@@ -561,7 +561,7 @@ fn decode_wic_bytes(bytes: &[u8], max_px: u32) -> Option<Pic> {
     }
 }
 
-fn decode_wic_file(path: &Path, max_px: u32) -> Option<Pic> {
+pub(crate) fn decode_wic_file(path: &Path, max_px: u32) -> Option<Pic> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CUSTOM_FILE_BYTES {
         return None;
@@ -778,6 +778,34 @@ fn fit_app_icon(pic: Pic, px: u32) -> Pic {
     } else {
         pic
     }
+}
+
+/// Put a circular portrait on a premultiplied browser icon. The pale rim keeps
+/// the portrait legible over a dark icon and at the 16 px preview size.
+pub fn profile_badge(base: &Pic, portrait: &Pic) -> Pic {
+    let (b, p) = (&base.0, &portrait.0);
+    let side = b.w.min(b.h);
+    let crop = p.w.min(p.h);
+    if side < 4 || crop == 0 { return base.clone() }
+    let d = (side * 9 / 16).max(2);
+    let radius = d as f32 / 2.;
+    let mut px = b.px.clone();
+    for y in 0..d {
+        for x in 0..d {
+            let dist = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
+            if dist > radius { continue }
+            let src = (((p.h - crop) / 2 + y * crop / d) * p.w + (p.w - crop) / 2 + x * crop / d) as usize * 4;
+            let dst = ((b.h - d + y) * b.w + b.w - d + x) as usize * 4;
+            let out = &mut px[dst..dst + 4];
+            out.fill(255);
+            if dist <= radius - (side as f32 / 24.).max(1.) {
+                for (ch, byte) in out[..3].iter_mut().enumerate() {
+                    *byte = p.px[src + ch].saturating_add(255 - p.px[src + 3]);
+                }
+            }
+        }
+    }
+    Pic(Arc::new(Bitmap { w: b.w, h: b.h, px }))
 }
 
 #[test]

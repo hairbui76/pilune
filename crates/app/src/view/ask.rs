@@ -149,15 +149,23 @@ pub fn panel(cx: &Cx) -> N {
     let inner = w - 40.;
     let h = (cx.screen_h() - 95.).clamp(300., 680.);
     let theme = cx.theme();
-    let name = match cx.app.config.chat.provider {
+    let provider_name = match cx.app.config.chat.provider {
         Provider::ClaudeCode => "Claude Code",
         Provider::Codex => "Codex",
-        Provider::ApiKey => &cx.app.config.chat.model,
+        Provider::ApiKey => "",
+    };
+    let subtitle = if cx.app.config.chat.provider == Provider::ApiKey {
+        cx.app.config.chat.model.clone()
+    } else {
+        match cx.app.config.chat.cli_model().trim() {
+            "" => provider_name.into(),
+            m => format!("{provider_name} · {m}"),
+        }
     };
     let title = row([
         icon("k-bot-sparkle", 20.).color(theme.accent_light),
         text(t!("Hỏi AI", "Ask AI"), 16., 700),
-        text(name, 13., 500).color(MUTED).grow(),
+        super::ellipsis(&subtitle, 13., 500).color(MUTED).grow(),
         button(t!("Cuộc mới", "New chat"), Do::New),
     ])
     .gap(10.);

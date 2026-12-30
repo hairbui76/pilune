@@ -251,6 +251,10 @@ impl Files {
         folder(&FOLDERID_LocalAppData)
     }
 
+    pub(crate) fn config_dir() -> PathBuf {
+        folder(&FOLDERID_RoamingAppData)
+    }
+
     pub fn open(emit: Emit) -> (Self, Config, Saved) {
         Self::open_in(
             emit,
@@ -342,7 +346,7 @@ impl Files {
         let mut queue = self.edits.lock().unwrap();
         // Mỗi lệnh chỉ sửa một phần cấu hình. Giữ lệnh mới nhất cho từng khoá.
         // Không gộp hai lần sửa nằm hai bên mốc đặt lại hoặc hoàn tác.
-        let boundary = queue.pending.iter().rposition(|item| matches!(item, Edit::Page(..))).map_or(0, |i| i + 1);
+        let boundary = queue.pending.iter().rposition(|item| matches!(item, Edit::Page(..) | Edit::Change(..))).map_or(0, |i| i + 1);
         let mut index = 0;
         queue.pending.retain(|prev| {
             index += 1;
@@ -585,7 +589,7 @@ impl Shared {
         if text.trim().is_empty() {
             return Err(t!("File cấu hình trống.", "Empty settings file").into());
         }
-        self.apply_text(text,Some(src))
+        self.apply_text(config::imported_chat_defaults(text)?,Some(src))
     }
 
     fn import_glaze(&self, src: &Path) -> Result<Vec<String>, String> {
@@ -604,14 +608,31 @@ impl Shared {
         Ok(import.skipped)
     }
 
-    fn apply_text(&self,text:String,source:Option<&Path>)->Result<Config,String>{
-        let cfg = parse(&text)?;
+    fn apply_text(&self,mut text:String,source:Option<&Path>)->Result<Config,String>{
         let mut current = self.current.lock().unwrap();
         let _lock = lock_store(&self.path)
             .map_err(|e| tf!("Không khoá được file cấu hình trước khi nhập: {e}", "Could not lock settings for import: {e}"))?;
-        if self.path.exists() {
-            let old_bytes = fs::read(&self.path)
-                .map_err(|e| tf!("Không đọc được bản cấu hình cũ để sao lưu: {e}", "Could not read settings for backup: {e}"))?;
+        let previous = if self.path.exists() {
+            Some(fs::read(&self.path)
+                .map_err(|e| tf!("Không đọc được bản cấu hình cũ để sao lưu: {e}", "Could not read settings for backup: {e}"))?)
+        } else { None };
+        if source.is_none() {
+            use config::Language;
+            // An external edit may have reached disk before the watcher runs.
+            let active = previous.as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|input| parse(input).ok())
+                .map_or(current.appearance.language, |cfg| cfg.appearance.language);
+            let language = match active {
+                Language::Vi => "vi",
+                Language::En => "en",
+                Language::Auto => "auto",
+                Language::Other(i) => pilune_core::lang::LANGUAGES.get(i.saturating_sub(2) as usize).map_or("auto", |l| l.0),
+            };
+            text = config::edit(&text, &Edit::Put("appearance".into(), "language".into(), config::Value::Text(language.into())))?;
+        }
+        let cfg = parse(&text)?;
+        if let Some(old_bytes) = previous {
             let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
             let default_backup = dir.join("config.before-import.toml");
             let try_default = source.is_none_or(|src|!same_file_id(src, &default_backup));
@@ -1306,9 +1327,11 @@ mod tests {
     fn reset_preserves_previous_config(){
         let dir=Temp::new();
         let (f,_,_,_rx)=dir.open();
-        let old="[calendar]\nlunar=false\n";
+        let old="[appearance]\nlanguage=\"en\"\n[calendar]\nlunar=false\n";
         fs::write(f.config_path(),old).unwrap();
-        assert!(f.resetter()().unwrap().calendar.lunar);
+        let reset=f.resetter()().unwrap();
+        assert!(reset.calendar.lunar);
+        assert_eq!(reset.appearance.language,config::Language::En);
         assert_eq!(fs::read_to_string(f.config_path().with_file_name("config.before-import.toml")).unwrap(),old);
     }
 

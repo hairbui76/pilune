@@ -159,6 +159,7 @@ fn look(name: &str, ink: &Ink, n: &Node<Action>) -> Laid {
     }
     walk(n, &laid, &mut |n, l| {
         assert!(l.rect.x + l.rect.w <= laid.rect.w + 0.5, "{name}: {:?} thò ra ngoài {:?}", n.label, l.rect);
+        if n.press < 1. { assert!(n.hover.is_some(), "{name}: {:?}", n.label); }
         if !n.on.is_empty() && n.label.is_some() {
             assert!(l.rect.w >= 28.0 && l.rect.h >= 28.0, "{name}: vùng bấm {:?} nhỏ {:?}", n.label, l.rect);
         }

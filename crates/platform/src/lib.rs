@@ -64,6 +64,7 @@ pub mod tokens;
 pub mod tray;
 pub mod update;
 pub mod wallpaper;
+mod wallpaper_engine;
 pub mod walls;
 pub mod widgets;
 pub mod worker;

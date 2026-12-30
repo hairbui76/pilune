@@ -87,6 +87,7 @@ impl PowerPlan {
                     }
                     return;
                 }
+                Set::Quiet(_) | Set::Night(_) if !direct_toggles(crate::widgets::windows_build()) => return,
                 Set::Quiet(on) => {
                     quiet = set_quiet(on).map(|()| on);
                 }
@@ -125,12 +126,26 @@ fn perf_pc_no_battery() {
     eprintln!("Private bytes: {}", mem.PrivateUsage);
 }
 
+// The private Quiet Hours interface and Night Light record layout were
+// verified on Windows 11 only. None routes clicks to native Settings.
+fn direct_toggles(build: Option<u32>) -> bool {
+    build.is_some_and(|n| n >= 22_000)
+}
+
+#[test]
+fn windows_10_uses_native_power_toggles() {
+    assert!(!direct_toggles(Some(19045)));
+    assert!(!direct_toggles(None));
+    assert!(direct_toggles(Some(22000)));
+}
+
 fn read() -> Power {
+    let direct = direct_toggles(crate::widgets::windows_build());
     Power {
         left: remaining(crate::status::has_battery()),
         mode: overlay(None),
-        quiet: quiet(),
-        night: night(None),
+        quiet: if direct { quiet() } else { None },
+        night: if direct { night(None) } else { None },
     }
 }
 fn guid(m: PowerMode) -> GUID {

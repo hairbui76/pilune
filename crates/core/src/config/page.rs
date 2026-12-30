@@ -10,56 +10,7 @@ pub type Field = (&'static str, &'static str);
 pub fn changed(tab: Tab, cfg: &Config) -> Vec<Field> {
     static DEFAULTS: LazyLock<Config> = LazyLock::new(Config::default);
     let mut fields = Vec::new();
-    macro_rules! check {
-        ($($section:ident { $($key:ident),+ })+) => {{
-            $($(if cfg.$section.$key != DEFAULTS.$section.$key {
-                fields.push((stringify!($section), stringify!($key)));
-            })+)+
-        }};
-    }
-    match tab {
-        Tab::Bar => check! { bar { left_edge, left, right, right_edge, hidden_clusters, position, other_screens, desktop_corner, gap, side_gap, shadow, radius, hidden_screens, apps_per_screen, notices_on,
-                fullscreen, auto_hide, reveal_delay, slide, wheel, double_click, middle_click, height, icon_size, hidden_status } machine { show } quota { show } },
-        Tab::Look => check! {
-            appearance { language, size, font_weight, motion, motion_speed, glass, theme, material, background_top,
-                background_bottom, corners, thin_border, glass_blur, glass_tint, glass_saturation }
-            color { follow_app, accent }
-        },
-        Tab::Walls => check! { wallpaper { folder } },
-        Tab::Pill => check! { pill { shape, edge, reserve_space, hide_after, stay_for_music, open_by, tiles, pages, lyrics_page_removed } clipboard { enabled } },
-        Tab::Music => check! { music { lyrics, motion_cover, album_background, cover_quality } },
-        Tab::Alerts => {
-            check! { pill { notice_seconds, hide_banners, notice_icon, notice_pop, ignored_apps, download_notices } downloads { folder, use_hyperdownload } }
-        }
-        Tab::Apps => check! {
-            dock { magnify, middle_click_closes, labels, split_windows, previews }
-            tray { hidden } apps { hidden, icons } coding_time { enabled, apps } screen_time { enabled } dev_ports { extra }
-        },
-        Tab::Desks => check! {
-            dock { workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_other_screens, workspace_toggle, workspace_names, workspace_keep, workspace_displays }
-            tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border, border_other, border_width, opacity, opacity_other, corners, hide_title_bars, cursor_jump, focus_follows_mouse, float_apps, ignore_apps, workspace_apps, keys }
-        },
-        Tab::Start => check! {
-            start { terminal, hidden, pinned_only, project_folders, win_key, alt_tab, alt_tab_this_screen, alt_tab_this_workspace, alt_tab_delay, web_search, search_engines }
-            keys { block_win_in_games, win_a, win_b, win_v, win_n, win_s, win_x, ctrl_shift_esc, volume }
-            terminal { enabled, shortcut, shell, height, font, font_size }
-            screenshot { auto_name, tool, print_screen, shortcut, folder }
-        },
-        Tab::Ai => {
-            check! { github { enabled } t3code { enabled } chat { enabled, shortcut, provider, api, address, model }
-            quick_commands { commands } sites { server } }
-        }
-        Tab::Clock => check! {
-            calendar { early_reminder, final_reminder, chime, lunar, week_start }
-            clock { twelve_hour, seconds, weekday, two_lines, date, pattern }
-            weather { place, latitude, longitude } world_clock { places } news { sources }
-        },
-        Tab::Memory => {
-            check! { ram { zones, excluded, auto, quiet_windows } cleanup { project_days, ignored } }
-        }
-        Tab::Privacy => check! { task_manager { history } },
-        Tab::Hello | Tab::About | Tab::Plugins | Tab::Sort => {}
-    }
+    (tab.page().changes)(cfg, &DEFAULTS, &mut fields);
     fields
 }
 
@@ -122,4 +73,136 @@ fn reset_and_undo_preserve_other_pages_and_newer_edits() {
     assert!(restored.contains("# test"));
     assert!(!parse(&restored).unwrap().music.lyrics);
     assert!(parse(&restored).unwrap().music.motion_cover);
+}
+
+/// A single preference written by Settings. Capture the original TOML under
+/// the file lock, including the distinction between absent and explicit.
+#[derive(Clone)]
+pub struct Change {
+    pub tab: Tab,
+    pub field: Field,
+    value: super::Value,
+    previous: Arc<OnceLock<Option<Item>>>,
+}
+
+impl std::fmt::Debug for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Change").field(&self.field).finish()
+    }
+}
+
+impl PartialEq for Change {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.previous, &other.previous)
+    }
+}
+
+impl Change {
+    pub(crate) fn new(section: &str, key: &str, value: &super::Value) -> Option<Self> {
+        // Exclude lists, free text, account data and paths. Only remember
+        // switches, numbers and fixed choices with a known settings home.
+        match value {
+            super::Value::List(_) => return None,
+            super::Value::Text(_)
+                if !matches!(
+                    (section, key),
+                    ("bar", "position" | "app_alignment" | "fullscreen" | "auto_hide")
+                        | (
+                            "appearance",
+                            "size" | "language" | "font_weight" | "motion" | "motion_speed"
+                        )
+                        | ("pill", "shape" | "edge" | "open_by")
+                        | ("music", "cover_quality")
+                        | ("dock", "magnify")
+                        | ("start", "alt_tab_style")
+                        | ("calendar", "week_start")
+                        | ("screenshot", "tool")
+                ) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+        Tab::ALL.into_iter().find_map(|tab| {
+            let &field = tab.page().fields.iter().find(|&&f| f == (section, key))?;
+            Some(Self {
+                tab,
+                field,
+                value: value.clone(),
+                previous: Arc::default(),
+            })
+        })
+    }
+
+    pub fn previous_label(&self) -> String {
+        let Some(Some(item)) = self.previous.get() else {
+            return crate::t!("Mặc định", "Default").into();
+        };
+        if let Some(on) = item.as_bool() {
+            return if on { crate::t!("Bật", "On") } else { crate::t!("Tắt", "Off") }.into();
+        }
+        if let Some(n) = item.as_integer() { return n.to_string(); }
+        if let Some(n) = item.as_float() { return n.to_string(); }
+        item.as_str().unwrap_or(crate::t!("Mặc định", "Default")).into()
+    }
+
+    pub fn recorded(&self) -> bool {
+        self.previous.get().is_some()
+    }
+
+    pub(super) fn apply(&self, doc: &mut DocumentMut, undo: bool) -> Result<(), String> {
+        let (section, key) = self.field;
+        if undo && doc.get(section).and_then(|item| item.get(key)).is_none() {
+            return Ok(());
+        }
+        let table = table_mut(doc, section)?;
+        let value = self.value.toml();
+        let unchanged = table.get(key).and_then(Item::as_value).is_some_and(|v| {
+            let mut expected = value.clone();
+            *expected.decor_mut() = v.decor().clone();
+            v.to_string() == expected.to_string()
+        });
+        if undo {
+            // A newer manual edit or reset takes precedence.
+            if unchanged && let Some(previous) = self.previous.get() {
+                if let Some(item) = previous {
+                    let mut restored = item.clone();
+                    if let (Some(new), Some(current)) = (
+                        restored.as_value_mut(),
+                        table.get(key).and_then(Item::as_value),
+                    ) {
+                        *new.decor_mut() = current.decor().clone();
+                    }
+                    table.insert(key, restored);
+                } else {
+                    table.remove(key);
+                }
+            }
+        } else if !unchanged {
+            self.previous.get_or_init(|| table.get(key).cloned());
+            super::set_value(table, key, value);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn recent_change_preserves_absence_comments_and_later_edits() {
+    use super::{Edit, Value, edit};
+    for src in ["[music]\n", "[music]\nlyrics = true # keep\n"] {
+        let change = Change::new("music", "lyrics", &Value::Bool(false)).unwrap();
+        let next = edit(src, &Edit::Change(change.clone(), false)).unwrap();
+        let undo = Edit::Change(change, true);
+        assert_eq!(edit(&next, &undo).unwrap(), src);
+        let newer = "[music]\nlyrics = true # newer\n";
+        assert_eq!(edit(newer, &undo).unwrap(), newer);
+        assert_eq!(edit("", &undo).unwrap(), "");
+        if src.contains("keep") {
+            assert_eq!(
+                edit("[music]\nlyrics = false # updated\n", &undo).unwrap(),
+                "[music]\nlyrics = true # updated\n"
+            );
+        }
+    }
+    assert!(Change::new("chat", "api", &Value::Text("private".into())).is_none());
 }

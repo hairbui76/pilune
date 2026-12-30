@@ -1,6 +1,30 @@
 use crate::msg::Effect;
 use std::sync::Arc;
 
+pub const CLAUDE_CODE_MODELS: &[&str] = &["fable", "opus", "sonnet", "haiku"];
+
+pub fn valid_cli_model_name(name: &str) -> Result<(), &'static str> {
+    let name = name.trim();
+    let plain = name.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(b, b'.' | b'/' | b'_' | b':' | b'@' | b'[' | b']' | b'-')
+    });
+    if name.is_empty() || !name.as_bytes()[0].is_ascii_alphanumeric() || name.len() > 100 || !plain {
+        return Err(crate::t!("Tên model không hợp lệ.", "The model name is not valid."));
+    }
+    Ok(())
+}
+
+#[test]
+fn ask_ai_model_names() {
+    for bad in ["-c", "/cmd", "a b", "x&dir", "a|b", "a%PATH%", "a!b", "a^b", "a\nb", "x\"y", &"a".repeat(101)] {
+        assert!(valid_cli_model_name(bad).is_err());
+    }
+    for good in ["opus", "model-5.1", "vendor/model_2"] {
+        assert!(valid_cli_model_name(good).is_ok());
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Do {
     Draft(String),
@@ -258,6 +282,33 @@ mod tests {
             assert!(app.open.is_none() && !fx.iter().any(|f| matches!(f, Effect::Chat(_))));
         }
     }
+    #[test]
+    fn ask_ai_close_cancels_and_ignores_late_send() {
+        let mut app = App::new(Default::default(), Default::default());
+        app.config.chat.enabled = true;
+        app.on(1, Msg::Do(0, Action::Hot(Hot::Chat)));
+        app.chat.draft = "hello".into();
+        app.on(2, Msg::Do(0, Action::Chat(Do::Send)));
+        let fx = app.on(3, Msg::Do(0, Action::Hot(Hot::Chat)));
+        assert!(app.chat.busy && !fx.contains(&Effect::Chat(None)), "a plain answer keeps going");
+        app.on(3, Msg::Do(0, Action::Hot(Hot::Chat)));
+        app.config.chat.run_commands = true;
+        let fx = app.on(3, Msg::Do(0, Action::Hot(Hot::Chat)));
+        assert!(fx.contains(&Effect::Chat(None)));
+        app.chat.draft = "late".into();
+        app.on(4, Msg::Do(0, Action::Chat(Do::Send)));
+        assert!(!app.chat.busy);
+    }
+
+    #[test]
+    fn ask_ai_long_quoted_prompt_stays_in_history() {
+        let prompt = r#""quoted" %PATH% !x! & | $() "#.repeat(500);
+        let mut chat = Chat { draft: prompt.clone(), ..Default::default() };
+        let mut fx = vec![];
+        chat.act(Do::Send, &mut fx);
+        assert!(matches!(&fx[..], [Effect::Chat(Some(req))] if req.messages[0].1 == prompt.trim()));
+    }
+
     #[test]
     fn conversation() {
         let mut app = App::new(Default::default(), Default::default());

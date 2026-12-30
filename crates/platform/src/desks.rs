@@ -1516,11 +1516,11 @@ mod tests {
 
     /// Only a window of this program counts, because the test closes it. The windows of the person stay out of it.
     fn open(app: &str, exe: &str) -> WindowId {
-        let before: Vec<_> = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId).collect();
+        let before: Vec<_> = apps::enumerate_app_windows(&[]).map(|h| h.0 as WindowId).collect();
         let mut child = std::process::Command::new(app).spawn().unwrap();
         thread::spawn(move || child.wait());
         let find = || {
-            let all = apps::enumerate_app_windows(&[]).into_iter().map(|h| h.0 as WindowId);
+            let all = apps::enumerate_app_windows(&[]).map(|h| h.0 as WindowId);
             all.filter(|id| !before.contains(id)).find(|&id| runs(id, exe))
         };
         wait(exe, || find().is_some());
@@ -2048,7 +2048,7 @@ mod tests {
             let hid = cloak::set(id, true);
             println!("{app}: {hid:?} in {:?}, hidden {}", at.elapsed(), cloak::is_hidden(id));
             assert!(cloak::is_hidden(id));
-            assert!(apps::enumerate_app_windows(&[]).iter().any(|h| h.0 as WindowId == id), "still listed for Alt+Tab");
+            assert!(apps::enumerate_app_windows(&[]).any(|h| h.0 as WindowId == id), "still listed for Alt+Tab");
             // What the guard does after a crash: it knows only the file.
             cloak::forget(id);
             Journal { desks: Desks::default(), hidden: vec![(id, pid)], painted: vec![] }.write(&path).unwrap();

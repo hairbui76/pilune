@@ -255,10 +255,10 @@ fn weight(u: &Use, now: Unix) -> f32 {
 
 /// Tối đa sáu dòng, cộng dòng tìm trên web ở cuối. Chuỗi trống trả danh sách trống.
 pub fn find(query: &str, src: &Source) -> Vec<Found> {
-    find_with_decimal(query, src, crate::t!(',', '.'))
+    find_for_build(query, src, crate::t!(',', '.'), None)
 }
 
-pub(crate) fn find_with_decimal(query: &str, src: &Source, decimal: char) -> Vec<Found> {
+pub(crate) fn find_for_build(query: &str, src: &Source, decimal: char, build: Option<u32>) -> Vec<Found> {
     let query = query.trim();
     if query.is_empty() {
         return vec![];
@@ -304,6 +304,9 @@ pub(crate) fn find_with_decimal(query: &str, src: &Source, decimal: char) -> Vec
         add(&p.name, "", &p.name, "", 1.0, &|| Found::Widget(p.id));
     }
     for (idx, page) in windows_pages::PAGES.iter().enumerate() {
+        if !page.available_on(build) {
+            continue;
+        }
         let vi = bare(page.vi);
         let en = bare(page.en);
         let best_vi = ways.iter().map(|q| matches(&vi, page.keywords, q)).fold(0.0, f32::max);
@@ -774,6 +777,20 @@ mod tests {
         assert!(!matches!(find1("word 2016"), Found::Event(_)));
         assert!(!matches!(find1("hẹn giờ 10"), Found::Event(_)));
         assert!(!matches!(find1("localhost:3000"), Found::Event(_)));
+    }
+
+    #[test]
+    fn windows_10_search_keeps_original_page_indices() {
+        let src = Source { apps: &[], repos: &[], pinned: &[], hidden: &[], uses: &[], plugins: &[], now: NOW, clock: test_clock() };
+        let includes = |query, build, id: &str| {
+            find_for_build(query, &src, '.', Some(build)).iter().any(|hit|
+                matches!(hit, Found::WindowsPage(i) if windows_pages::get(*i).is_some_and(|p| p.id == id)))
+        };
+        assert!(!includes("energy recommendations", 19045, "win:energy"));
+        assert!(includes("energy recommendations", 26100, "win:energy"));
+        assert!(!includes("cameras", 19045, "win:camera"));
+        assert!(includes("camera privacy", 19045, "win:privacy-cam"));
+        assert!(includes("services", 19045, "win:services"));
     }
 
     #[test]

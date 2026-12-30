@@ -29,10 +29,16 @@ const UI_ALIVE_MS: u64 = 1_000;
 /// Chỉ gửi ping kiểm tra luồng giao diện nếu lần trả lời gần nhất đã cũ hơn mốc này.
 const UI_PING_GAP_MS: u64 = 400;
 
+#[derive(Debug)]
+struct Shared {
+    last_pong: AtomicU64,
+    admin_key: HeldKey,
+}
+
 /// Nhịp sống của luồng giao diện để hook biết nó còn trả lời hay đã treo.
 #[derive(Clone, Debug)]
 pub struct UiHealth {
-    last_pong: Arc<AtomicU64>,
+    shared: Arc<Shared>,
     ping_hwnd: isize,
     ping_msg: u32,
     foreground: Option<isize>,
@@ -41,7 +47,7 @@ pub struct UiHealth {
 impl UiHealth {
     pub fn new(ping_hwnd: isize, ping_msg: u32) -> Self {
         Self {
-            last_pong: Arc::new(AtomicU64::new(now())),
+            shared: Arc::new(Shared { last_pong: AtomicU64::new(now()), admin_key: HeldKey::default() }),
             ping_hwnd,
             ping_msg,
             foreground: None,
@@ -50,12 +56,9 @@ impl UiHealth {
 
     #[cfg(test)]
     fn with_pong(last_pong: u64) -> Self {
-        Self {
-            last_pong: Arc::new(AtomicU64::new(last_pong)),
-            ping_hwnd: 0,
-            ping_msg: 0,
-            foreground: None,
-        }
+        let health = Self::new(0, 0);
+        health.shared.last_pong.store(last_pong, Ordering::Release);
+        health
     }
 
     pub(crate) fn for_helper(hwnd: isize) -> Self {
@@ -63,30 +66,46 @@ impl UiHealth {
     }
 
     pub fn pong(&self) {
-        self.last_pong.store(now(), Ordering::Release);
+        self.shared.last_pong.store(now(), Ordering::Release);
+    }
+
+    pub(crate) fn admin_down(&self, vk: u8) {
+        self.shared.admin_key.press(vk, now());
+    }
+
+    pub(crate) fn admin_up(&self, vk: u8) {
+        self.shared.admin_key.consume(vk, false, now());
+    }
+
+    pub(crate) fn admin_held(&self, vk: u8) -> bool {
+        self.shared.admin_key.0.load(Ordering::Acquire) as u8 == vk
+    }
+
+    pub(crate) fn reset_admin_key(&self) {
+        self.shared.admin_key.0.store(0, Ordering::Release);
     }
 
     pub fn alive_at(&self, at_ms: u64) -> bool {
         // Trợ thủ nhận nhịp sống qua pipe, chậm hơn một nhịp.
         let limit = if self.foreground.is_some() { UI_ALIVE_MS * 3 / 2 } else { UI_ALIVE_MS };
-        at_ms.saturating_sub(self.last_pong.load(Ordering::Acquire)) <= limit
+        at_ms.saturating_sub(self.shared.last_pong.load(Ordering::Acquire)) <= limit
     }
 
     /// Giao diện vừa trả lời, chưa cần hỏi lại.
     pub(crate) fn just_ponged(&self) -> bool {
-        now().saturating_sub(self.last_pong.load(Ordering::Acquire)) < UI_PING_GAP_MS
+        now().saturating_sub(self.shared.last_pong.load(Ordering::Acquire)) < UI_PING_GAP_MS
     }
 
     pub(crate) fn heartbeat(&self) -> u64 {
         self.maybe_ping(now());
-        self.last_pong.load(Ordering::Acquire)
+        self.shared.last_pong.load(Ordering::Acquire)
     }
 
     fn maybe_ping(&self, at_ms: u64) {
         if self.ping_hwnd == 0 || self.ping_msg == 0 {
             return;
         }
-        let last = self.last_pong.load(Ordering::Acquire);
+        let last = self.shared.last_pong.load(Ordering::Acquire);
         if at_ms.saturating_sub(last) >= UI_PING_GAP_MS {
             // SAFETY: `PostMessageW` không chặn hook; nếu cửa sổ đã đóng thì Windows bỏ qua.
             unsafe {
@@ -109,6 +128,34 @@ const TAP_MS: u64 = 500;
 /// Giữ phím thì Windows lặp lại tin nhấn. Cách nhau lâu hơn thì là lần nhấn mới, tin nhả đã mất.
 /// Windows cho chỉnh thời gian chờ trước khi lặp tới 2 giây.
 const REPEAT_MS: u64 = 2_100;
+
+// Windows chỉ lặp phím vừa nhấn. Gộp mã phím và mốc cuối để hook không phải chờ luồng pipe.
+#[derive(Debug, Default)]
+struct HeldKey(AtomicU64);
+
+impl HeldKey {
+    fn press(&self, vk: u8, ms: u64) {
+        self.0.store(ms << 8 | u64::from(vk), Ordering::Release);
+    }
+
+    fn consume(&self, vk: u8, down: bool, ms: u64) -> bool {
+        let held = self.0.load(Ordering::Acquire);
+        if held == 0 || held as u8 != vk {
+            return false;
+        }
+        // Chỉ dùng thời hạn khi mất tin nhả. Mỗi tin lặp thật gia hạn lần giữ này.
+        let active = ms.saturating_sub(held >> 8) <= REPEAT_MS;
+        let next = if down && active { ms << 8 | u64::from(vk) } else { 0 };
+        self.0.compare_exchange(held, next, Ordering::AcqRel, Ordering::Acquire).is_ok() && active
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyEvent {
+    Hot(Hot),
+    Down(Hot, u8),
+    Up(u8),
+}
 
 /// Những phím người dùng cho Pilune nhận. `numbers` là `Win`+số khi taskbar bị ẩn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -428,7 +475,11 @@ impl Machine {
             }
         }
         // Lần nhấn mới. Còn dấu của lần trước nghĩa là tin nhả đã mất.
-        let out = if self.choosing {
+        // Windows owns layout cycling and IME switching even with a conflicting
+        // custom shortcut or while our Alt+Tab overlay is on screen.
+        let out = if vk == VK_SPACE && (mods.win || (mods.ctrl && !mods.alt)) {
+            PASS
+        } else if self.choosing {
             self.choose(vk, mods, char)
         } else {
             self.first(vk, mods, audio, ui_alive)
@@ -677,7 +728,7 @@ struct State {
     machine: Machine,
     /// Mốc của phím gần nhất hook nhận được.
     seen: u32,
-    tx: mpsc::SyncSender<Hot>,
+    tx: mpsc::SyncSender<KeyEvent>,
     /// Chốt hoặc huỷ chưa gửi được vì kênh đầy, sẽ gửi lại. Mất nó thì bảng Alt+Tab không bao giờ đóng.
     owed: Option<Hot>,
     /// Không còn ai nhận phím nữa: trả mọi phím về cho Windows.
@@ -701,9 +752,9 @@ impl State {
     }
 
     fn push(&mut self, hot: Hot) {
-        match self.tx.try_send(hot) {
+        match self.tx.try_send(KeyEvent::Hot(hot)) {
             Ok(()) => {}
-            Err(mpsc::TrySendError::Full(hot)) => {
+            Err(mpsc::TrySendError::Full(_)) => {
                 if matches!(hot, Hot::Commit | Hot::Cancel) {
                     self.owed = Some(hot);
                 }
@@ -719,9 +770,19 @@ impl State {
     fn deliver(&mut self, vk: VIRTUAL_KEY, out: Out) -> bool {
         if let Some(hot) = out.hot {
             if return_on_failure(hot) {
-                if !self.try_send_now(hot) {
+                let event = if self.health.as_ref().is_some_and(|h| h.foreground.is_some())
+                    && !matches!(hot, Hot::VolumeUp | Hot::VolumeDown | Hot::VolumeMute)
+                {
+                    KeyEvent::Down(hot, vk.0 as u8)
+                } else {
+                    KeyEvent::Hot(hot)
+                };
+                if !self.try_send_now(event) {
                     self.machine.give_back(vk);
                     return false;
+                }
+                if let (Some(h), KeyEvent::Down(_, key)) = (&self.health, event) {
+                    h.admin_down(key);
                 }
             } else {
                 self.tell(hot);
@@ -730,7 +791,15 @@ impl State {
         out.block
     }
 
-    fn try_send_now(&mut self, hot: Hot) -> bool {
+    fn release_admin(&mut self, vk: u8) {
+        // Không gửi ký tự nhập khi chọn cửa sổ, chỉ báo nhả chính phím tắt đã gửi.
+        if let Some(h) = &self.health && h.foreground.is_some() && h.admin_held(vk) {
+            h.reset_admin_key();
+            let _ = self.try_send_now(KeyEvent::Up(vk));
+        }
+    }
+
+    fn try_send_now(&mut self, hot: KeyEvent) -> bool {
         if let Some(owed) = self.owed.take() {
             self.push(owed);
         }
@@ -763,16 +832,27 @@ fn now() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+/// Keys sent by software go straight to Windows, except volume: keyboard software turns a volume knob into such keys,
+/// and Windows would then show its own volume bar next to ours. Pilune never sends volume keys itself.
+fn skips_injected(vk: VIRTUAL_KEY, injected: bool) -> bool {
+    injected && volume_key(vk).is_none()
+}
+
 /// Trả `true` là chặn phím.
 fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let vk = VIRTUAL_KEY(k.vkCode as u16);
     let before = with(|s| s.waiting());
     let Some(out) = with(|s| {
         s.seen = k.time;
-        if s.dead || k.flags.contains(LLKHF_INJECTED) {
+        if s.dead || skips_injected(vk, k.flags.contains(LLKHF_INJECTED)) {
             return PASS;
         }
         let at = now();
+        // Bảng vừa lên trước: hook thường nhận phần còn lại, kể cả khi Win đã nhả.
+        if let Some(h) = &s.health && h.foreground.is_none() && h.shared.admin_key.consume(vk.0 as u8, down, at) {
+            s.machine.spoil();
+            return BLOCK;
+        }
         if let Some(h) = &s.health && let Some(hwnd) = h.foreground {
             // SAFETY: So sánh với cửa sổ đã kiểm tra quyền, không truy cập bộ nhớ của app.
             // Đang chọn cửa sổ thì bảng của Pilune ở trước thay cho app đó.
@@ -819,6 +899,9 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         if !ours {
             s.machine.give_back(vk);
             return Out { commit: out.commit, ..PASS };
+        }
+        if !down && out.block {
+            s.release_admin(vk.0 as u8);
         }
         // Báo ngay, vì phím mới có thể bị trả lại ở dưới.
         if out.commit {
@@ -1049,6 +1132,18 @@ impl Keys {
         health: Option<UiHealth>,
         on: impl Fn(Hot) + Send + 'static,
     ) -> io::Result<Self> {
+        Self::start_events(want, health, move |event| {
+            if let KeyEvent::Hot(hot) = event {
+                on(hot);
+            }
+        })
+    }
+
+    pub(crate) fn start_events(
+        want: Want,
+        health: Option<UiHealth>,
+        on: impl Fn(KeyEvent) + Send + 'static,
+    ) -> io::Result<Self> {
         if !want.any() {
             return Ok(Self { id: 0, hook: None, dispatch: None });
         }
@@ -1096,6 +1191,11 @@ impl Keys {
                 }
                 match msg.message {
                     WM_REFRESH_KEYS => {
+                        with(|s| {
+                            if let Some(h) = &s.health {
+                                h.reset_admin_key();
+                            }
+                        });
                         drop(watchdog.hook.take());
                         watchdog.hook = Hook::install(WH_KEYBOARD_LL, keyboard).ok();
                         watchdog.previous = last_input().unwrap_or_default();
@@ -1122,7 +1222,7 @@ impl Keys {
             if let Some(s) = STATE.take()
                 && s.waiting()
             {
-                let _ = s.tx.send(Hot::Cancel);
+                let _ = s.tx.send(KeyEvent::Hot(Hot::Cancel));
             }
         })?;
         let id = start.recv().map_err(|_| io::Error::other("Luồng phím đã dừng"))??;
@@ -1148,6 +1248,54 @@ impl Drop for Keys {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn regression_helper_reports_only_the_shortcut_release() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let mut s = State {
+            machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None,
+            health: Some(UiHealth::for_helper(1)),
+        };
+        assert!(s.deliver(VK_V, block(Hot::Clips)));
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Down(Hot::Clips, b'V')));
+        s.release_admin(b'A');
+        s.release_admin(b'V');
+        s.release_admin(b'V');
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Up(b'V')));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn regression_second_press() {
+        let held = HeldKey::default();
+        held.press(b'V', 10);
+        assert!(held.consume(b'V', false, 50));
+        assert!(!held.consume(b'V', true, 110));
+    }
+
+    #[test]
+    fn regression_long_hold() {
+        let held = HeldKey::default();
+        held.press(b'V', 10);
+        assert!(!held.consume(VK_LWIN.0 as u8, false, 40));
+        assert!(!held.consume(b'A', true, 100));
+        for ms in [1010, 2010, 3010, 4010] {
+            assert!(held.consume(b'V', true, ms));
+        }
+        assert!(held.consume(b'V', false, 4020));
+        assert!(!held.consume(b'V', true, 4030));
+    }
+
+    #[test]
+    fn regression_lost_admin_release() {
+        let health = UiHealth::new(0, 0);
+        let hook = health.clone();
+        health.admin_down(b'V');
+        health.reset_admin_key();
+        assert!(!hook.shared.admin_key.consume(b'V', true, now()));
+        health.shared.admin_key.press(b'V', 10);
+        assert!(!hook.shared.admin_key.consume(b'V', true, 11 + REPEAT_MS));
+    }
+
     #[test]
     fn wake_hook_once_per_event() {
         assert!(refresh_keys(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC));
@@ -1355,6 +1503,34 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_language_shortcuts_go_to_windows_even_with_conflicts() {
+        for modifier in [VK_LWIN, VK_RWIN, VK_LCONTROL] {
+            let win = modifier != VK_LCONTROL;
+            let mut b = Board::new(Want {
+                terminal: VK_SPACE.0,
+                chat: Some(Shortcut { win, ctrl: !win, shift: false, alt: false, vk: VK_SPACE.0 }),
+                ..ALL
+            });
+            assert_eq!(b.down(modifier), PASS);
+            for _ in 0..3 {
+                assert_eq!(b.down(VK_SPACE), PASS);
+                assert_eq!(b.down(VK_SPACE), PASS);
+                assert_eq!(b.up(VK_SPACE), PASS);
+            }
+            assert_eq!(b.up(modifier), PASS);
+            b.idle();
+        }
+        for modifier in [VK_LMENU, VK_LCONTROL] {
+            let mut b = Board::new(ALL);
+            assert_eq!(b.down(modifier), PASS);
+            assert_eq!(b.down(VK_LSHIFT), PASS);
+            assert_eq!(b.up(VK_LSHIFT), PASS);
+            assert_eq!(b.up(modifier), PASS);
+            b.idle();
+        }
+    }
+
+    #[test]
     fn win_held_too_long() {
         for (wait, tap) in [(TAP_MS - 20, true), (TAP_MS, false)] {
             let mut b = Board::new(ALL);
@@ -1531,12 +1707,12 @@ mod tests {
         assert!(!s.waiting(), "phím lặp bị bỏ thì thôi");
         s.tell(Hot::Commit);
         assert!(s.waiting());
-        assert_eq!(rx.try_recv(), Ok(Hot::Switch { back: false }));
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Hot(Hot::Switch { back: false })));
         // Kênh vừa có chỗ mà người dùng đã Alt+Tab lần nữa: lần chốt cũ phải tới trước.
         s.tell(Hot::Switch { back: true });
-        assert_eq!(rx.try_recv(), Ok(Hot::Commit));
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Hot(Hot::Commit)));
         s.tell(Hot::Switch { back: true });
-        assert_eq!(rx.try_recv(), Ok(Hot::Switch { back: true }));
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Hot(Hot::Switch { back: true })));
         assert!(!s.waiting());
         // Bên nhận đã chết thì thôi giành phím.
         drop(rx);
@@ -1808,8 +1984,17 @@ mod tests {
         assert!(!s.deliver(VK_VOLUME_UP, out2), "hàng chờ đầy phải trả phím về Windows");
         let up = s.machine.on(VK_VOLUME_UP, false, 140, Mods::default(), || false, || true, || true, || None);
         assert_eq!(up, PASS, "tin nhả sau khi trả về Windows cũng phải đi qua");
-        assert_eq!(rx.try_recv(), Ok(Hot::VolumeUp));
+        assert_eq!(rx.try_recv(), Ok(KeyEvent::Hot(Hot::VolumeUp)));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn volume_keys_sent_by_a_knob_are_handled_like_real_ones() {
+        for vk in [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE] {
+            assert!(!skips_injected(vk, true));
+        }
+        assert!(skips_injected(VK_TAB, true));
+        assert!(!skips_injected(VK_TAB, false));
     }
 
     #[test]

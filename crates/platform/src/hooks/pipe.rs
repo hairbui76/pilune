@@ -206,6 +206,10 @@ pub(super) fn listen(
 
 pub(super) fn send(name: &str, tool: &str, input: impl Read) {
     let start = Instant::now();
+    send_while(name, tool, input, || start.elapsed() < Duration::from_millis(80));
+}
+
+pub(super) fn send_while(name: &str, tool: &str, input: impl Read, mut can_open: impl FnMut() -> bool) {
     let wide = HSTRING::from(name);
     // SAFETY: Chuỗi UTF-16 còn sống trong lúc Windows kiểm tra pipe.
     if !unsafe { WaitNamedPipeW(&wide, 60) }.as_bool() {
@@ -219,7 +223,7 @@ pub(super) fn send(name: &str, tool: &str, input: impl Read) {
         return;
     };
     let Ok(me) = user() else { return };
-    while start.elapsed() < Duration::from_millis(80) {
+    while can_open() {
         match OpenOptions::new()
             .write(true)
             .security_qos_flags(SECURITY_ANONYMOUS.0)

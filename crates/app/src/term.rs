@@ -591,7 +591,9 @@ impl Shell {
         let height = (m.rect.h as f32 / m.scale * self.app.config.terminal.height).floor();
         let cols = ((w - 24.) / width(&self.app.config.terminal.font, size)).max(2.) as usize;
         let lines = ((height - 56.) / h).max(1.) as usize;
-        let bar = crate::frames::bar_strip(&self.app.config);
+        let edge = self.app.bar_edge(self.term.monitor);
+        let edge = if edge.vertical() { self.app.config.pill_at(edge) } else { edge };
+        let bar = self.app.config.bar_height_reserved();
         let height = (lines as f32 * h + 56.).max(match self.term.tabs.question {
             Some(Question::Paste(_)) => 224.,
             Some(Question::Close) => 156.,
@@ -599,8 +601,8 @@ impl Shell {
         });
         let r = RectF {
             x: ((m.rect.w as f32 / m.scale - w) * 0.5).floor(),
-            y: if bar < 0. {
-                m.rect.h as f32 / m.scale + bar - height
+            y: if edge == pilune_core::config::Edge::Bottom {
+                m.rect.h as f32 / m.scale - bar - height
             } else {
                 bar
             },
@@ -669,7 +671,7 @@ impl Shell {
             h,
             t,
         );
-        if self.cx(idx).below() {
+        if self.cx(idx).below() || (self.app.bar_edge(idx).vertical() && self.cx(idx).for_pill().below()) {
             let from = RectF {
                 y: r.y + r.h + 32.,
                 h: 1.,

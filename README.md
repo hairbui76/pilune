@@ -49,7 +49,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 
 <img src="docs/media/bar.webp" width="100%" alt="Window previews, the app menu, the system tray and the quick menu">
 
-- Replaces the Windows taskbar at the top or bottom edge, on every display or only the ones you choose. Each display can show only its own apps.
+- Replaces the Windows taskbar on any edge, with a separate position for each display. On shared edges, pause on the last two pixels before crossing to reveal a hidden bar. Each display can show only its own apps.
 - Floats away from the edge, or attaches to it with a notch like a MacBook. The pill can sit on the bar, stand apart, or move to the opposite edge.
 - Pinned and open apps with their real icons. Magnify on hover, labels, one icon per window, a “not responding” mark, custom icons.
 - Nine workspaces can take the place of the app icons. Each shows the apps in it, and a click switches to it. They work on their own, or show those of [GlazeWM](https://github.com/glzr-io/glazewm) while it runs.
@@ -96,9 +96,9 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 
 - Windows notifications arrive on the pill. The corner banner is hidden while Pilune runs, and restored when it stops.
 - Open a notification to reply, choose an option or press the app's own buttons. Calls, alarms and reminders stay until you act.
-- List of recent notifications, with dismiss, clear all, muted apps and a display time from 3 to 15 seconds.
+- List of recent notifications, with dismiss, clear all, muted apps and a display time from 3 to 15 seconds. Press and hold one to pick several, then mark them read or delete them.
 - Or collect them behind an icon on the bar, with a count and a button to mark all as read. New ones show for a few seconds first, or not at all.
-- Quiet mode, and a Messages widget for Zalo, Messenger, WhatsApp, Telegram and other chat apps.
+- Quiet mode, and a Messages widget for Zalo, Messenger, WhatsApp, Telegram and other chat apps, with the number of unread messages.
 
 #### Start
 
@@ -160,7 +160,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 
 <img src="docs/media/files.webp" width="100%" alt="Sorting the Downloads folder and following downloads">
 
-- **File shelf:** drop files on the pill and drag them out later. Only paths are kept.
+- **File shelf:** drop files on the pill and drag them out later, one or several at once. Press Space to preview pictures, text, PDF and video. Only paths are kept, and a file you rename or move is still found.
 - **Sort files:** rules by type, name, age, size and the site a file came from. Presets by type or month. Preview before moving, watch a folder, undo, and recover if a run was interrupted.
 - **Downloads:** several connections per file, pause and resume. Magnet and torrent links go to hyperdownload when it is running. Browser downloads show on the pill.
 
@@ -213,8 +213,10 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 <img src="docs/media/themes.webp" width="100%" alt="Colors following the wallpaper, then five themes">
 
 - Colors from your wallpaper, 16 built-in themes, or 1,276 more in the gallery, including Catppuccin, Nord, Dracula and Tokyo Night.
-- Wallpaper, vivid wallpaper, frosted glass or solid background. Your own accent and background colors, with contrast fixed for you.
+- When Wallpaper Engine is your desktop, Pilune takes colors and the wallpaper preview from its active wallpaper on each screen.
+- Choose dark, light or follow Windows. Pair it with wallpaper, vivid wallpaper, frosted glass, liquid glass or a solid background. Your own accent and background colors, with contrast fixed for you.
 - Adjust corners, outline, shadow, edge gap, bar height, icon size, text size and weight, and animation style and speed.
+- Search Settings for **Icon spacing** to adjust the gap between apps from 6 to 18 px (default 9 px). The bar updates as you drag. With 16 px icons, the minimum gap is 12 px to keep each button at least 28 px wide.
 - Save themes, or share one as a short `pilune-1:` code.
 - Wallpaper per display, from public-domain paintings of the Cleveland Museum of Art, Wallhaven, or your own folder.
 
@@ -225,7 +227,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 - An overview with a small picture of your screen: click a part to change it. The search understands phrases such as “hide bar”.
 - Changed settings are marked. Reset one page and undo it, or reset everything with a backup.
 - Export and import a `.pilune` file, without addresses, private paths or secrets.
-- New versions download in the background and install the next time Pilune opens. Turn this off in Settings → About.
+- New versions download in the background and install the next time Pilune opens. Turn this off in Settings → System → Updates and about.
 - English and Vietnamese.
 
 ### Extra tools if you code
@@ -237,7 +239,7 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 <img src="docs/media/agents.webp" width="100%" alt="An agent asking for approval, then finishing">
 
 - **Agents:** the coding agents running in T3 Code, and which one waits for approval or an answer. Pilune tells you when one finishes and opens its thread.
-- **AI usage:** 5-hour and weekly limits of Claude, Codex and Antigravity, several accounts each, with the reset time and whether the rest will last at your current pace.
+- **AI usage:** 5-hour and weekly limits of Claude, Codex, Antigravity and, if you turn them on, Cursor and Command Code, several accounts each, with the reset time and whether the rest will last at your current pace.
 - **Projects:** branch, uncommitted files and unpushed commits. Open in VS Code, T3 Code or the terminal.
 - **GitHub:** pull requests, review requests, checks and your contribution graph, through the `gh` you already signed in to.
 - **Dev ports and Docker:** what listens on which port. Open it, stop it, start and stop containers.
@@ -259,7 +261,8 @@ Every animation below is Pilune drawing its own interface. Almost everything can
 
 <img src="docs/media/chat.webp" width="100%" alt="Asking a question and reading the answer">
 
-- Alt+C opens a chat that uses Claude Code, Codex or an API key of your own.
+- Alt+C opens a chat that uses Claude Code, Codex or an API key of your own. Each tool remembers its own model.
+- Claude Code can read files, use the web, edit files, run commands or call your MCP servers. All of this stays off until you turn it on.
 - Shows Markdown, code and math. Chats stay in memory and disappear when Pilune exits.
 
 ### Widgets and plugins
@@ -335,11 +338,11 @@ Services that support it offer browser sign-in or reuse the official command-lin
 | Print Screen | Screenshot |
 | Volume keys | Volume on the pill |
 
-Each one can be given back to Windows in Settings → Shortcuts and Start. The Windows key alone can be blocked in fullscreen games.
+Each one can be given back to Windows in Settings → Start, windows and keys → Keyboard shortcuts. The Windows key alone can be blocked in fullscreen games.
 
 #### Privacy and recovery
 
-- No telemetry and no Pilune account. Settings → Privacy and reset lists every address your current setup contacts. Details in [PRIVACY.md](PRIVACY.md).
+- No telemetry and no Pilune account. Settings → System → Privacy and data lists every address your current setup contacts. Details in [PRIVACY.md](PRIVACY.md).
 - Keys and passwords live in Windows Credential Manager.
 - Administrator rights are optional. One helper, approved once, handles shortcuts in elevated apps and deeper RAM cleanup. Details in [SECURITY.md](SECURITY.md).
 - A second process watches the bar. If the bar stops unexpectedly, the Windows taskbar comes back and Pilune restarts.
@@ -353,7 +356,9 @@ The songs are real: *Blinding Lights* by The Weeknd and *Kill Bill* by SZA, with
 
 ## Install
 
-Pilune needs Windows 11 (x64). Get `Pilune-Setup.exe` from [Releases](https://github.com/JunnDung/pilune/releases), or [build it](#build-from-source). It installs for the current user without administrator rights, starts with Windows as soon as you sign in, and keeps itself up to date from GitHub Releases. The installer is not code-signed yet, so SmartScreen may warn about an unknown publisher. Compare the SHA-256 on the release page first.
+Pilune officially supports Windows 11 (x64). Get `Pilune-Setup.exe` from [Releases](https://github.com/JunnDung/pilune/releases), or [build it](#build-from-source). It installs for the current user without administrator rights, starts with Windows as soon as you sign in, and keeps itself up to date from GitHub Releases. The installer is not code-signed yet, so SmartScreen may warn about an unknown publisher. Compare the SHA-256 on the release page first.
+
+**Windows 10 22H2 (x64, build 19045) compatibility is experimental.** Pilune uses a solid background for frosted glass and opens Windows Settings for Focus assist and Night light. Search omits several Windows 11 settings pages. The installer, system tray and taskbar restoration still need testing on Windows 10.
 
 **To get the Windows taskbar back**, run this in PowerShell, or uninstall Pilune in Windows Settings → Apps:
 

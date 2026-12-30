@@ -21,6 +21,25 @@ pub const MAX_SHARE_LEN: usize = 128;
 /// Dữ liệu nhị phân gọn của Kho chủ đề (1.326 chủ đề tối từ `themes.json` của rustyfiles, MIT).
 static CATALOG_BIN: &[u8] = include_bytes!("theme-catalog.bin");
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Brightness {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl Brightness {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+}
+
 /// Chất liệu nền (độc lập với chủ đề).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,13 +53,11 @@ pub enum Material {
     FrostedGlass,
     /// Đúng màu của chủ đề, không lấy gì từ hình nền, nhẹ nhất.
     Solid,
-    /// Chừa chỗ cho Việc 27 (Kính lỏng, chỉ dùng GPU). Nhận được từ cấu hình nhưng chưa hiện trong danh sách.
     LiquidGlass,
 }
 
 impl Material {
-    /// Bốn lựa chọn hiện trong Cài đặt → Giao diện (chưa hiện `KinhLong`).
-    pub const VISIBLE: [Self; 4] = [Self::Wallpaper, Self::WallpaperVivid, Self::FrostedGlass, Self::Solid];
+    pub const VISIBLE: [Self; 5] = [Self::Wallpaper, Self::WallpaperVivid, Self::FrostedGlass, Self::LiquidGlass, Self::Solid];
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -68,7 +85,7 @@ impl Material {
             Self::WallpaperVivid => crate::t!("Lấy tông màu từ hình nền với sắc độ đậm và rõ hơn.", "Use richer colors from the wallpaper."),
             Self::FrostedGlass => crate::t!("Làm mờ trực tiếp những gì ở phía sau thanh, bảng, thẻ và Start.", "Blur the background of the bar, panels, cards and Start."),
             Self::Solid => crate::t!("Giữ đúng màu của chủ đề, không pha hình nền và nhẹ nhất.", "Use the theme color. Lowest resource use."),
-            Self::LiquidGlass => crate::t!("Bẻ cong và làm mờ nền phía sau bằng GPU (sắp ra mắt).", "Bend and blur with the GPU (coming soon)."),
+            Self::LiquidGlass => crate::t!("Nền mờ nhẹ với viền sáng như mép kính.", "Light blur with a softly lit glass edge."),
         }
     }
 
@@ -88,6 +105,7 @@ impl Material {
             1 => Some(Self::WallpaperVivid),
             2 => Some(Self::FrostedGlass),
             3 => Some(Self::Solid),
+            4 => Some(Self::LiquidGlass),
             _ => None,
         }
     }
@@ -348,6 +366,7 @@ pub struct CustomTheme {
 /// Dữ liệu một chủ đề đã ghép sẵn để áp lên [`crate::color::Theme`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
+    pub light: bool,
     pub id: String,
     pub wallpaper_base: bool,
     pub oled_pure: bool,
@@ -364,6 +383,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
+            light: false,
             id: WALLPAPER_ID.into(),
             wallpaper_base: true,
             oled_pure: false,
@@ -418,6 +438,7 @@ impl Look {
             tint: g.glass_saturation.min(100),
         };
         Self {
+            light: g.brightness == Brightness::Light,
             id: id.into(),
             wallpaper_base: wallpaper_base && top.is_none() && deep.is_none(),
             oled_pure: oled_pure && hex(&g.background_top).is_none() && hex(&g.background_bottom).is_none(),
@@ -434,7 +455,7 @@ impl Look {
 
     /// Trả `true` khi là trạng thái mặc định thuần (Theo hình nền, không chỉnh gì thêm) để giữ sai lệch 0 điểm ảnh.
     pub fn is_plain_wallpaper(&self) -> bool {
-        self.wallpaper_base
+        !self.light && self.wallpaper_base
             && self.top.is_none()
             && self.deep.is_none()
             && self.accent.is_none()
@@ -450,7 +471,7 @@ impl Look {
             top: self.top,
             deep: self.deep,
             accent: self.accent_override.or(self.accent),
-            material: if self.material == Material::LiquidGlass { Material::FrostedGlass } else { self.material },
+            material: self.material,
             glass: self.glass,
             corners: self.corners,
             thin_border: self.thin_border,
@@ -759,10 +780,7 @@ pub fn encode_share(s: &ShareLook) -> String {
     }
     flags |= (s.corners.to_u8() & 0x03) << 4;
 
-    let mat = match s.material {
-        Material::LiquidGlass => Material::FrostedGlass.to_u8(),
-        m => m.to_u8(),
-    };
+    let mat = s.material.to_u8();
     let rgb = |c: Option<Color>| c.map_or([0, 0, 0], |c| [c.r, c.g, c.b]);
     let [tr, tg, tb] = rgb(s.top);
     let [dr, dg, db] = rgb(s.deep);
@@ -1028,6 +1046,12 @@ mod tests {
             let ac = clamp_accent(c, clamped, Color::rgb(0x0a0a0a));
             assert!(contrast_ratio(ac, clamped) >= 3.0, "màu nhấn #{i} ({ac:?}) trên ({clamped:?}) < 3:1");
         }
+    }
+
+    #[test]
+    fn liquid_glass_keeps_its_material_in_share_codes() {
+        let look = Look { material: Material::LiquidGlass, ..Look::default() };
+        assert_eq!(decode_share(&encode_share(&look.to_share())).unwrap().material, Material::LiquidGlass);
     }
 
     #[test]

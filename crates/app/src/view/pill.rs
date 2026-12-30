@@ -42,6 +42,40 @@ pub const TUCKED: (f32, f32) = (112.0, 4.0);
 const CODE_DURATION_MS: f32 = 60_000.0;
 const CONFIG_ERR_PREFIX: &str = "File cấu hình sai";
 
+pub(crate) fn album_colors(cx: &Cx) -> Option<(Color, Color)> {
+    use pilune_core::color::{adjust_chroma, mix_color, theme};
+    use pilune_core::config::AlbumBackground;
+    use std::sync::Weak;
+
+    let app = cx.app;
+    if app.terminal_alert.is_some() || !matches!(app.pill, Pill::Media(_))
+        || app.config.music.album_background == AlbumBackground::Off
+        || !app.media.as_ref().is_some_and(|m| m.playing && !m.video)
+    {
+        return None;
+    }
+    let cover = app.current_cover()?;
+    // Sample once per image, including artwork that arrived after playback began.
+    type Palette = (Weak<Bitmap>, (Color, Color));
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Palette>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((source, colors)) = last && source.as_ptr() == Arc::as_ptr(&cover.0) {
+            return Some(*colors);
+        }
+        let palette = theme(&cover.0, None);
+        let top = if palette.top.r == palette.top.g && palette.top.g == palette.top.b {
+            palette.top
+        } else {
+            adjust_chroma(mix_color(palette.top, palette.accent, 0.16), 1.6)
+        };
+        let colors = (top, mix_color(top, palette.deep, 0.65));
+        *last = Some((Arc::downgrade(&cover.0), colors));
+        Some(colors)
+    })
+}
+
 /// Dựng viên pill. Ở dáng Notch, nút trả về gồm cả hai vai cong 9 px hai bên.
 pub fn pill(cx: &Cx) -> Node<Action> {
     let body = pill_body(cx);
@@ -50,7 +84,7 @@ pub fn pill(cx: &Cx) -> Node<Action> {
     }
     // Nền bo hai góc phía trong màn hình 13 px: lớp dưới bo bốn góc, lớp trên phủ vuông phía dính mép.
     let edge = if cx.below() { Align::End } else { Align::Start };
-    let notch_bg = cx.theme().surface.notch;
+    let notch_bg = album_colors(cx).map_or(cx.theme().surface.notch, |c| c.0);
     let base = |h: Len| Node::new(Kind::Space).w(Len::Fill(1.0)).h(h).bg(notch_bg);
     let cap = row([base(Len::Px(NOTCH_RADIUS))]).w(Len::Fill(1.0)).h(Len::Fill(1.0)).align(edge);
     let body = stack([base(Len::Fill(1.0)).radius(NOTCH_RADIUS), cap, body]);
@@ -66,6 +100,12 @@ fn round(cx: &Cx, h: f32) -> f32 {
 
 /// Phần thân của pill. Khoá đổi theo loại nội dung để hai loại mờ chéo sang nhau.
 pub fn pill_body(cx: &Cx) -> Node<Action> {
+    let mut body = pill_content(cx);
+    super::button_feedback(&mut body, Some("pill-button"));
+    body
+}
+
+fn pill_content(cx: &Cx) -> Node<Action> {
     let base_h = pill_h(cx);
     if let Some(id) = cx.app.terminal_alert {
         let mut n = row([text("●", 12., 600).color(WARN), text(t!("Terminal đang chờ", "Terminal waiting"), 13., 550).color(WHITE)])
@@ -185,13 +225,28 @@ pub fn pill_body(cx: &Cx) -> Node<Action> {
     }
     if !notch {
         let theme = cx.theme();
-        body = body.fill(Fill::Down(vec![(0.0, theme.top), (210.0, theme.surface.bottom)])).radius(round(cx, h));
+        let (top, bottom, end) = album_colors(cx).map_or((theme.top, theme.surface.bottom, 210.), |(a, b)| (a, b, h));
+        body = body.fill(Fill::Down(vec![(0.0, top), (end, bottom)])).radius(round(cx, h));
     }
-    body.button(t!("Viên thuốc", "Pill"), Action::PillClick).on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)))
+    body.button("Pill", Action::PillClick).on(Gesture::Right, Action::Open(Place::Menu(Menu::Pill)))
 }
 
 /// Hai vai cong nối pill với mép màn hình ở dáng Notch.
 pub fn shoulders(cx: &Cx) -> (Node<Action>, Node<Action>) {
+    if let Some((color, _)) = album_colors(cx) {
+        type Shoulders = (Color, bool, Pic, Pic);
+        thread_local! {
+            static LAST: std::cell::RefCell<Option<Shoulders>> = const { std::cell::RefCell::new(None) };
+        }
+        let below = cx.below();
+        return LAST.with_borrow_mut(|last| {
+            if last.as_ref().is_none_or(|(c, b, ..)| *c != color || *b != below) {
+                *last = Some((color, below, build_shoulder(false, below, color), build_shoulder(true, below, color)));
+            }
+            let (_, _, left, right) = last.as_ref().unwrap();
+            (pic(left, SHOULDER_SZ, SHOULDER_SZ), pic(right, SHOULDER_SZ, SHOULDER_SZ))
+        });
+    }
     let (left, right) = &notch_shoulders()[usize::from(cx.below())];
     (pic(left, SHOULDER_SZ, SHOULDER_SZ), pic(right, SHOULDER_SZ, SHOULDER_SZ))
 }
@@ -235,7 +290,7 @@ pub(crate) fn wave_height(level: f32) -> f32 {
 
 fn pill_media(cx: &Cx, media: &Media, show_wait: bool, w: f32, h: f32) -> Node<Action> {
     let theme = cx.theme();
-    let cover = match media.cover.as_ref().or_else(|| cx.app.current_cover()) {
+    let cover = match cx.app.current_cover().or(media.cover.as_ref()) {
         Some(p) => pic(p, 23.0, 23.0).radius(6.5),
         None => row([text("♪", 17., 600).color(MUTED)]).size(23., 23.).center(),
     };
@@ -435,7 +490,7 @@ fn pill_battery_icon(bat: BatterySaid) -> Node<Action> {
         }
         BatterySaid::Unplugged(pct) => {
             let w = (16.0 * f32::from(pct) / 100.0).clamp(2.5, 16.0);
-            let fill = row([Node::new(Kind::Space).size(w, 7.0).bg(WHITE).radius(1.6)])
+            let fill = row([Node::new(Kind::Space).size(w, 7.0).bg(WHITE).color(WHITE).radius(1.6)])
                 .pad(2.5, 3.5, 0.0, 0.0);
             stack([pic(&shells[1], 24.0, 14.0), fill]).size(24.0, 14.0)
         }
@@ -647,10 +702,10 @@ fn format_otp(code: &str) -> String {
 /// `radial-gradient(circle at 0 100%, transparent 8.6px, #000 9px)`.
 fn notch_shoulders() -> &'static [(Pic, Pic); 2] {
     static CACHE: OnceLock<[(Pic, Pic); 2]> = OnceLock::new();
-    CACHE.get_or_init(|| [false, true].map(|below| (build_shoulder(false, below), build_shoulder(true, below))))
+    CACHE.get_or_init(|| [false, true].map(|below| (build_shoulder(false, below, BLACK), build_shoulder(true, below, BLACK))))
 }
 
-fn build_shoulder(right: bool, below: bool) -> Pic {
+fn build_shoulder(right: bool, below: bool, color: Color) -> Pic {
     const SCALE: u32 = 4;
     const SZ: u32 = 9 * SCALE;
     let mut px = vec![0u8; (SZ * SZ * 4) as usize];
@@ -663,8 +718,9 @@ fn build_shoulder(right: bool, below: bool) -> Pic {
             let d = (lx - cx).hypot(ly - cy);
             let a = ((d - 8.6) / 0.4).clamp(0.0, 1.0);
             let i = ((y * SZ + x) * 4) as usize;
-            // Đen nhân sẵn alpha: B=0, G=0, R=0, A=a.
-            px[i + 3] = (a * 255.0).round() as u8;
+            for (channel, value) in [color.b, color.g, color.r, 255].into_iter().enumerate() {
+                px[i + channel] = (a * f32::from(value)).round() as u8;
+            }
         }
     }
     Pic(Arc::new(Bitmap { w: SZ, h: SZ, px }))

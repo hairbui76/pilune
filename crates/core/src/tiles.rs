@@ -79,7 +79,7 @@ impl App {
 
     pub(crate) fn select_page(&mut self, page: usize) {
         self.pill_page = page.min(self.config.pill.pages.len());
-        if let Some(s) = self.settings.as_mut().filter(|s| s.tab == crate::settings::Tab::Pill) {
+        if let Some(s) = self.settings.as_mut().filter(|s| matches!(s.tab,crate::settings::Tab::Tiles | crate::settings::Tab::Pill)) {
             s.delete_page = false;
             s.editing = None;
             s.picked = None;
@@ -151,7 +151,7 @@ impl App {
                 pill.today = true;
                 fx.push(Effect::EditConfig(Edit::Put("pill".into(), "today".into(), Value::Bool(true))));
             }
-            if let Some(s) = self.settings.as_mut().filter(|s| s.tab == crate::settings::Tab::Pill) {
+            if let Some(s) = self.settings.as_mut().filter(|s| matches!(s.tab,crate::settings::Tab::Tiles | crate::settings::Tab::Pill)) {
                 s.picked = Some(id);
                 let turn = s.pill_reveal.map_or(1, |(_, t)| t.wrapping_add(1));
                 s.pill_reveal = Some((id, turn));
@@ -524,7 +524,7 @@ mod tests {
         let mut app = app();
         run(&mut app, Do::Tiles(Some("shelf")));
         let s = app.settings.as_ref().unwrap();
-        assert_eq!((s.tab, s.picked), (Tab::Pill, Some("shelf")));
+        assert_eq!((s.tab, s.picked), (Tab::Tiles, Some("shelf")));
         run(&mut app, Do::Tile("shelf", false));
         assert_eq!(app.settings.as_ref().unwrap().picked, None);
         assert_eq!(app.tiles(), ["agent", "todos", "calendar"]);

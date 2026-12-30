@@ -1,6 +1,6 @@
 //! Cửa sổ Cài đặt: đang mở trang nào, và đổi từng khoá trong file cấu hình.
 //!
-//! Mọi thay đổi đi qua [`Edit::Put`]: ghi vào file rồi cấu hình mới quay lại bằng [`crate::msg::Event::Config`],
+//! Các thay đổi đi qua [`Edit`]: ghi vào file rồi cấu hình mới quay lại bằng [`crate::msg::Event::Config`],
 //! nên sửa bằng tay hay bằng cửa sổ này đều cho cùng kết quả.
 
 use crate::app::{App, Open};
@@ -13,112 +13,49 @@ use crate::msg::{Action, Effect, Menu, Place, Sorted};
 use crate::pill::FEEDBACK_MS;
 use crate::widget::{self, Group, Info, WidgetId, find_tile, intern, zones};
 
+pub mod nav;
+pub mod rows;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tab {
     Hello,
     #[default]
     Bar,
-    Pill,
-    Look,
-    Walls,
-    Music,
-    Alerts,
-    Plugins,
     Apps,
-    Desks,
+    Widgets,
+    Status,
+    Pill,
+    Tiles,
+    Music,
+    Look,
+    Glass,
+    Text,
+    Walls,
+    Alerts,
+    Focus,
     Start,
-    Ai,
+    Switch,
+    Keys,
+    Capture,
+    Terminal,
+    Desks,
     Clock,
+    Calendar,
+    Mail,
+    Weather,
     Memory,
     Sort,
+    Downloads,
+    Ai,
+    Chat,
+    Developer,
+    Plugins,
+    Language,
+    Startup,
+    Displays,
     Privacy,
+    Backup,
     About,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 16] = [
-        Tab::Bar,
-        Tab::Pill,
-        Tab::Look,
-        Tab::Walls,
-        Tab::Music,
-        Tab::Alerts,
-        Tab::Plugins,
-        Tab::Apps,
-        Tab::Desks,
-        Tab::Start,
-        Tab::Ai,
-        Tab::Clock,
-        Tab::Memory,
-        Tab::Sort,
-        Tab::Privacy,
-        Tab::About,
-    ];
-
-    pub const ALL_WITH_HELLO: [Tab; 17] = [
-        Tab::Hello,
-        Tab::Bar,
-        Tab::Pill,
-        Tab::Look,
-        Tab::Walls,
-        Tab::Music,
-        Tab::Alerts,
-        Tab::Plugins,
-        Tab::Apps,
-        Tab::Desks,
-        Tab::Start,
-        Tab::Ai,
-        Tab::Clock,
-        Tab::Memory,
-        Tab::Sort,
-        Tab::Privacy,
-        Tab::About,
-    ];
-
-    /// Một dòng nói trang này chỉnh gì, hiện dưới tên trang và ở các lối dẫn tới trang.
-    pub fn about(self) -> &'static str {
-        match self {
-            Tab::Hello => crate::t!("Bấm vào phần bạn muốn chỉnh", "Click the part you want to change"),
-            Tab::Bar => crate::t!("Vị trí, kích cỡ, tự ẩn và tiện ích", "Position, size, hiding and widgets"),
-            Tab::Pill => crate::t!("Dáng, vị trí và các ô trong bảng", "Shape, position and panel tiles"),
-            Tab::Look => crate::t!("Chủ đề, màu, cỡ chữ, ngôn ngữ và chuyển động", "Theme, colors, text size, language and motion"),
-            Tab::Walls => crate::t!("Đổi hình nền cho từng màn hình", "Change the wallpaper of each display"),
-            Tab::Music => crate::t!("Lời bài hát và bìa album trên pill", "Lyrics and album art on the pill"),
-            Tab::Alerts => crate::t!("Tin hiện trên pill, app bị chặn và tải xuống", "Alerts on the pill, muted apps and downloads"),
-            Tab::Plugins => crate::t!("Nối thêm dịch vụ khác vào thanh và pill", "Connect other services to the bar and pill"),
-            Tab::Apps => crate::t!("Biểu tượng ứng dụng trên thanh và giờ tập trung", "App icons on the bar and focus time"),
-            Tab::Desks => crate::t!("Xếp cửa sổ, viền, phím và quy tắc", "Tiling, borders, keys and rules"),
-            Tab::Start => crate::t!("Phím Win, Alt+Tab, terminal và chụp màn hình", "Win key, Alt+Tab, terminal and screenshots"),
-            Tab::Ai => crate::t!("Trợ lý AI, GitHub và lệnh nhanh", "AI assistants, GitHub and quick commands"),
-            Tab::Clock => crate::t!("Đồng hồ, lịch, nhắc hẹn và nơi xem thời tiết", "Clock, calendar, reminders and weather location"),
-            Tab::Memory => crate::t!("Dọn máy, dọn RAM và sắp xếp file", "Clean up the PC and RAM, sort files"),
-            Tab::Sort => crate::t!("Tự chuyển file vào đúng thư mục", "Move files into the right folders"),
-            Tab::Privacy => crate::t!("Pilune gửi gì ra mạng và đặt lại cài đặt", "What Pilune sends online, and reset"),
-            Tab::About => crate::t!("Phiên bản, cập nhật, sao lưu và báo lỗi", "Version, updates, backup and bug reports"),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Tab::Hello => crate::t!("Tổng quan", "Overview"),
-            Tab::Bar => crate::t!("Thanh", "Bar"),
-            Tab::Look => crate::t!("Chủ đề và chữ", "Theme and text"),
-            Tab::Walls => crate::t!("Hình nền", "Wallpaper"),
-            Tab::Pill => crate::t!("Pill và Notch", "Pill and notch"),
-            Tab::Music => crate::t!("Nhạc và lời", "Music and lyrics"),
-            Tab::Alerts => crate::t!("Thông báo", "Notifications"),
-            Tab::Plugins => crate::t!("Plugin", "Plugins"),
-            Tab::Apps => crate::t!("Ứng dụng", "Apps"),
-            Tab::Desks => crate::t!("Workspace", "Workspaces"),
-            Tab::Start => crate::t!("Phím tắt và Start", "Shortcuts and Start"),
-            Tab::Ai => crate::t!("AI và GitHub", "AI and GitHub"),
-            Tab::Clock => crate::t!("Lịch và thời tiết", "Date and weather"),
-            Tab::Memory => crate::t!("Tệp và dọn dẹp", "Files and cleanup"),
-            Tab::Sort => crate::t!("Sắp xếp file", "Sort files"),
-            Tab::Privacy => crate::t!("Riêng tư và đặt lại", "Privacy and reset"),
-            Tab::About => crate::t!("Giới thiệu", "About"),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -153,7 +90,10 @@ pub struct Settings {
     /// Thời điểm viên thuốc xem thử chuyển động co lại về cỡ nghỉ.
     pub motion_pulse_until: Option<Ms>,
     pub wheel_preview: Option<u8>,
+    pub background_opacity: Option<u8>,
+    pub icon_spacing: Option<u8>,
     pub bar_size: Option<(bool, u8)>,
+    pub side_width: Option<u8>,
     pub bar_style: Option<(bool, u8)>,
     pub bar_radius: Option<u8>,
     /// While its slider moves.
@@ -163,6 +103,7 @@ pub struct Settings {
     pub window: Option<(f32, f32)>,
     /// The row with the two gap sliders is open.
     pub spacing: bool,
+    pub switch_slider: Option<(bool, u8)>,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở đầu cột trái.
     pub find: String,
     /// Dòng cài đặt vừa nhảy tới từ kết quả tìm, đang sáng lên một nhịp.
@@ -180,12 +121,23 @@ pub struct Settings {
     pub pill_reveal: Option<(WidgetId, u32)>,
     /// Kho chủ đề (chỉ nạp vào RAM khi mở, đóng là thả ngay).
     pub catalog_open: bool,
+    pub mcp: Option<Result<crate::mcp::Store, &'static str>>,
+    pub mcp_import: Option<Vec<crate::mcp::ImportRow>>,
+    pub mcp_import_open: bool,
+    pub mcp_request: Option<u64>,
+    pub mcp_err: Option<&'static str>,
+    pub mcp_draft: McpDraft,
+    pub mcp_remove_ask: Option<String>,
+    pub mcp_pending_profile: Option<String>,
+
     pub catalog: Option<Vec<CatalogEntry>>,
     pub catalog_hits: Vec<usize>,
     pub catalog_query: String,
     pub catalog_scroll: usize,
     /// Danh sách chọn Chất liệu nền đang mở.
     pub material_menu: bool,
+    /// Danh sách chọn Ngôn ngữ đang mở.
+    pub language_menu: bool,
     /// Danh sách chọn việc khi bấm chỗ trống đang mở (`Some(false)` bấm đôi, `Some(true)` bấm giữa).
     pub blank_menu: Option<bool>,
     /// Thông báo kết quả chép / dán mã chia sẻ chủ đề (`true` là lỗi).
@@ -203,6 +155,28 @@ pub struct PluginForm {
     pub draft: std::collections::BTreeMap<String, String>,
     pub checking: Option<Ms>,
     pub result: Option<Result<String, String>>,
+}
+
+/// Bản nháp thêm máy chủ MCP. Giá trị bí mật không in ra nhật ký.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct McpDraft {
+    pub add_open: bool,
+    pub name: String,
+    pub endpoint: String,
+    pub secret_names: Vec<String>,
+    pub secrets: std::collections::BTreeMap<String, crate::data::Secret>,
+    pub name_err: Option<&'static str>,
+    pub endpoint_err: Option<&'static str>,
+    pub secret_err: Option<(usize, &'static str)>,
+}
+
+impl std::fmt::Debug for McpDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpDraft")
+            .field("add_open", &self.add_open)
+            .field("secret_names", &self.secret_names)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -335,6 +309,7 @@ pub struct Sorting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Machine(crate::msg::Tab),
+    Disk,
     Quota(Tool),
 }
 
@@ -344,6 +319,7 @@ impl Part {
             Part::Machine(crate::msg::Tab::Gpu) => "gpu",
             Part::Machine(crate::msg::Tab::Ram) => "ram",
             Part::Machine(_) => "cpu",
+            Part::Disk => "disk",
             Part::Quota(tool) => tool.key(),
         }
     }
@@ -358,9 +334,24 @@ pub enum Side {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
+    McpRetry,
+    McpImport,
+    McpAddOpen,
+    McpAddCancel,
+    McpAddSecret,
+    McpAddSave,
+    McpRemoveServer(String),
+    McpRemoveServerConfirm(String),
+    McpToggle(String),
+    McpProfilePick(String),
+    McpProfileNew,
+    McpProfileRename,
+    McpProfileDelete,
+    McpImportAdd(crate::mcp::McpCli, String),
     Reset(Option<bool>),
     ResetPage,
     UndoPage,
+    UndoChange(crate::config::page::Change),
     Advanced,
     ConfirmReset,
     Display(usize),
@@ -428,12 +419,16 @@ pub enum Do {
     PreviewMotion,
     PreviewWheel(i32),
     StatusIcon(&'static str),
+    BackgroundOpacity(u8),
+    IconSpacing(u8),
     BarSize(bool, u8),
+    SideWidth(u8),
     BarStyle(bool, u8),
     BarRadius(u8),
     BorderWidth(u8),
     BarSide(u8),
     ToggleSpacing,
+    SwitchSlider(bool, u8),
     FinishSize,
     /// Chữ đang gõ trong ô "Tìm cài đặt" ở cột trái.
     Find(String),
@@ -454,10 +449,13 @@ pub enum Do {
     UndoTheme,
     /// Mở/đóng danh sách chọn Chất liệu nền.
     ToggleMaterialMenu,
+    /// Mở/đóng danh sách chọn Ngôn ngữ.
+    ToggleLanguageMenu,
     /// Mở/đóng danh sách chọn việc khi bấm chỗ trống (`false` bấm đôi, `true` bấm giữa).
     ToggleBlankMenu(bool),
     /// Đổi việc khi bấm chỗ trống (`false` bấm đôi, `true` bấm giữa) và đóng danh sách.
     SetBlank(bool, crate::config::BlankAction),
+    SetBrightness(crate::look::Brightness),
     /// Đổi chất liệu nền (độc lập với chủ đề).
     SetMaterial(Material),
     /// Chỉnh ba thanh kéo Kính mờ (`0..=100`).
@@ -508,6 +506,7 @@ pub enum Account {
 /// Việc `platform` phải làm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
+    Mcp(u64, McpJob),
     Reset(bool),
     Mail(u64, mail::Job),
     CancelMail(u64),
@@ -533,6 +532,100 @@ pub enum Ask {
     PickColor(ThemeColorSlot),
     /// Đọc văn bản trên clipboard để dán mã chia sẻ chủ đề.
     PasteThemeCode,
+}
+
+/// Việc nền cho kho MCP trong trang Hỏi AI.
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpJob {
+    Load,
+    Import,
+    Change {
+        change: crate::mcp::McpChange,
+        secrets: Vec<(String, crate::data::Secret)>,
+    },
+}
+
+impl std::fmt::Debug for McpJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Load => f.write_str("Load"),
+            Self::Import => f.write_str("Import"),
+            Self::Change { change, .. } => f.debug_tuple("Change").field(change).finish(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum McpData {
+    Mcp(Result<crate::mcp::Store, &'static str>),
+    McpImport(Vec<crate::mcp::ImportRow>),
+}
+
+fn mcp_request(s: &mut Settings, job: McpJob, fx: &mut Vec<Effect>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    s.mcp_request = Some(id);
+    fx.push(Effect::Settings(Ask::Mcp(id, job)));
+}
+
+pub(crate) fn mcp_result(app: &mut App, id: u64, data: McpData, fx: &mut Vec<Effect>) {
+    let Some(s) = &mut app.settings else { return };
+    if s.tab != Tab::Chat || s.mcp_request != Some(id) { return; }
+    s.mcp_request = None;
+    s.mcp_err = None;
+    match data {
+        McpData::Mcp(res) => {
+            let pending = s.mcp_pending_profile.take();
+            match res {
+                Ok(store) => {
+                    s.mcp = Some(Ok(store));
+                    if let Some(name) = pending {
+                        put(fx, "chat", "mcp_profile", Value::Text(name));
+                    }
+                }
+                // Bản đọc được trước đó vẫn đúng: lần đổi này không được ghi.
+                Err(e) if matches!(s.mcp, Some(Ok(_))) => s.mcp_err = Some(e),
+                Err(e) => s.mcp = Some(Err(e)),
+            }
+        }
+        McpData::McpImport(rows) => {
+            s.mcp_import = Some(rows);
+        }
+    }
+}
+
+fn close_mcp_draft(s: &mut Settings) {
+    s.mcp_draft = McpDraft::default();
+    s.mcp_import_open = false;
+    s.mcp_import = None;
+    s.mcp_remove_ask = None;
+}
+
+fn mcp_store_ok(s: &Settings) -> bool {
+    matches!(s.mcp, Some(Ok(_)))
+}
+
+/// Thử thay đổi trên bản đang thấy trước, để báo lỗi ngay và không đụng tới gì. Nền sẽ làm lại trên file thật.
+fn mcp_push(
+    fx: &mut Vec<Effect>,
+    change: crate::mcp::McpChange,
+    secrets: Vec<(String, crate::data::Secret)>,
+    s: &mut Settings,
+) -> bool {
+    s.mcp_err = None;
+    let Some(Ok(store)) = &s.mcp else { return false };
+    if s.mcp_request.is_some() {
+        return false;
+    }
+    if !matches!(change, crate::mcp::McpChange::Import { .. })
+        && let Err(e) = crate::mcp::apply_change(store.clone(), &change)
+    {
+        s.mcp_err = Some(e);
+        return false;
+    }
+    mcp_request(s, McpJob::Change { change, secrets }, fx);
+    true
 }
 
 /// Mốc ở cuối bên trái (sát pill) và cuối bên phải, cho lúc bên đó không còn cụm nào.
@@ -617,11 +710,29 @@ impl App {
         f32::from(radius).min(self.bar_height() * 0.5)
     }
 
+    pub fn background_opacity(&self) -> u8 {
+        self.settings.as_ref().and_then(|s| s.background_opacity).unwrap_or(self.config.bar.background_opacity)
+    }
+
+    // Keep each app target at least 28 px wide without rewriting the saved gap when icons shrink.
+    pub fn min_icon_spacing(&self) -> u8 {
+        28u8.saturating_sub(self.bar_icon() as u8).max(crate::config::MIN_ICON_SPACING)
+    }
+
+    pub fn icon_spacing(&self) -> u8 {
+        self.settings.as_ref().and_then(|s| s.icon_spacing).unwrap_or(self.config.bar.icon_spacing)
+            .clamp(self.min_icon_spacing(), crate::config::MAX_ICON_SPACING)
+    }
+
     pub fn bar_size(&self, height: bool) -> u8 {
         let bar = &self.config.bar;
         let saved = if height { bar.height } else { bar.icon_size };
         self.settings.as_ref().and_then(|s| s.bar_size)
             .filter(|&(h, _)| h == height).map_or(saved, |(_, v)| v)
+    }
+
+    pub fn side_width(&self) -> u8 {
+        self.settings.as_ref().and_then(|s| s.side_width).unwrap_or(self.config.bar.width)
     }
 
     pub fn bar_height(&self) -> f32 {
@@ -632,9 +743,32 @@ impl App {
         f32::from(self.bar_size(false)).min(self.bar_height() - 6.)
     }
 
+    /// Record only direct control edits, never side effects of an account,
+    /// theme, import, or another multi-field operation.
+    pub(crate) fn settings_action(&mut self, mon: MonitorId, what: Do, fx: &mut Vec<Effect>) {
+        let record = self.settings.is_some() && matches!(what, Do::Put(..) | Do::FinishSize);
+        let start = fx.len();
+        self.settings_do(mon, what, fx);
+        if record {
+            for effect in &mut fx[start..] {
+                if let Effect::EditConfig(Edit::Put(section, key, value)) = effect
+                    && let Some(change) = crate::config::page::Change::new(section, key, value)
+                {
+                    self.recent_settings.retain(|old| old.field != change.field);
+                    self.recent_settings.insert(0, change.clone());
+                    self.recent_settings.truncate(5);
+                    *effect = Effect::EditConfig(Edit::Change(change, false));
+                }
+            }
+        }
+    }
+
     pub(crate) fn settings_do(&mut self, mon: MonitorId, what: Do, fx: &mut Vec<Effect>) {
         if matches!(what, Do::Open(_) | Do::Close | Do::Jump { .. } | Do::Find(_))
             && let Some(s) = &mut self.settings {
+            if !matches!(what, Do::Find(_)) {
+                close_mcp_draft(s);
+            }
             s.reset=None;
             s.cancel_mail(fx);
             s.mail = mail::Wizard::default();
@@ -653,11 +787,15 @@ impl App {
                     back: old.as_ref().is_some_and(|s| tab < s.tab),
                     page_undo: old.filter(|s| s.tab == tab).and_then(|s| s.page_undo),
                     tab,
+                    arrange: matches!(tab, Tab::Tiles | Tab::Widgets),
                     hello,
                     window,
                     turn,
                     ..Settings::default()
                 });
+                if tab == Tab::Chat {
+                    self.settings_do(mon, Do::McpRetry, fx);
+                }
                 if tab == Tab::Sort {
                     self.sort.sync_rule_ids();
                     if self.sort.entries.is_empty() && !self.sort.busy {
@@ -690,6 +828,11 @@ impl App {
             }
             Do::Put(section, key, value) => {
                 // Cập nhật trực tiếp cấu hình màu/giao diện để người dùng và test thấy ngay không chờ đĩa.
+                if section == "chat" && key == "provider" && let Some(s) = &mut self.settings {
+                    close_mcp_draft(s);
+                    s.editing = None;
+                    s.text.clear();
+                }
                 if section == "color"
                     && key == "accent"
                     && let Value::Text(ref t) = value
@@ -712,10 +855,26 @@ impl App {
                                 if *b { Material::FrostedGlass } else { Material::Wallpaper };
                             self.tint();
                         }
+                        ("language", Value::Text(code)) => {
+                            if let Some(s) = &mut self.settings {
+                                s.language_menu = false;
+                            }
+                            if let Ok(parsed) = serde::Deserialize::deserialize(
+                                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(code),
+                            ) {
+                                self.config.appearance.language = parsed;
+                            }
+                        }
                         _ => {}
                     }
                 }
                 put(fx, &section, &key, value);
+            }
+            Do::UndoChange(change) => {
+                if let Some(i) = self.recent_settings.iter().position(|item| *item == change) {
+                    self.recent_settings.remove(i);
+                    fx.push(Effect::EditConfig(Edit::Change(change, true)));
+                }
             }
             Do::Remove(section, key, item) => {
                 if section == "start" && key == "search_engines" && crate::config::engine(&item).is_some_and(|e| e.2 == self.config.start.web_search) {
@@ -737,8 +896,8 @@ impl App {
             }
             Do::Mail(action) => {
                 if action == mail::Do::Accounts
-                    || (action == mail::Do::Add && (self.open.is_some() || self.settings.as_ref().is_none_or(|s| s.tab != Tab::Clock))) {
-                    self.settings_do(mon, Do::Open(Tab::Clock), fx);
+                    || (action == mail::Do::Add && (self.open.is_some() || self.settings.as_ref().is_none_or(|s| s.tab != Tab::Mail))) {
+                    self.settings_do(mon, Do::Open(Tab::Mail), fx);
                 }
                 if let Some(s) = &mut self.settings {
                     s.mail_do(&self.config.mail, action, fx);
@@ -812,7 +971,7 @@ impl App {
                 }
                 let list: Vec<String> = on.iter().map(|p| p.key().into()).collect();
                 match part {
-                    Part::Machine(_) => self.config.machine.show = list.clone(),
+                    Part::Machine(_) | Part::Disk => self.config.machine.show = list.clone(),
                     Part::Quota(_) => self.config.quota.show = list.clone(),
                 }
                 put(fx, id, "show", Value::List(list));
@@ -832,7 +991,7 @@ impl App {
                 if let Some(page) = id.and_then(|id| self.tile_page(id)) {
                     self.select_page(page);
                 }
-                self.settings_do(mon, Do::Open(Tab::Pill), fx);
+                self.settings_do(mon, Do::Open(Tab::Tiles), fx);
                 if let Some(s) = &mut self.settings {
                     s.arrange = true;
                     s.picked = id;
@@ -843,13 +1002,21 @@ impl App {
                 }
             }
             Do::Widgets => {
-                self.settings_do(mon, Do::Open(Tab::Bar), fx);
+                self.settings_do(mon, Do::Open(Tab::Widgets), fx);
                 if let Some(s) = &mut self.settings {
                     s.arrange = true;
                 }
             }
             Do::Arrange(on) => {
                 if let Some(s) = &mut self.settings {
+                    s.tab = match (s.tab,on) {
+                        (Tab::Pill,true) => Tab::Tiles,
+                        (Tab::Tiles,false) => Tab::Pill,
+                        (Tab::Bar,true) => Tab::Widgets,
+                        (Tab::Widgets,false) => Tab::Bar,
+                        (tab,_) => tab,
+                    };
+                    s.page_undo = None;
                     s.back = !on && s.arrange;
                     s.arrange = on;
                     s.pill_reveal = None;
@@ -929,9 +1096,15 @@ impl App {
                     Some(s) if s.mail.step != mail::Step::List => s.mail_back(&self.config.mail, fx),
                     Some(s) if s.delete_page => s.delete_page = false,
                     Some(s) if s.editing.is_some() => {
+                        s.text.clear();
                         s.editing = None;
                     }
+                    Some(s) if s.mcp_draft.add_open || s.mcp_import_open || s.mcp_remove_ask.is_some() => {
+                        close_mcp_draft(s);
+                        s.text.clear();
+                    }
                     Some(s) if s.material_menu => s.material_menu = false,
+                    Some(s) if s.language_menu => s.language_menu = false,
                     Some(s) if s.blank_menu.is_some() => s.blank_menu = None,
                     Some(s) if s.catalog_open => {
                         s.catalog_open = false;
@@ -957,9 +1130,206 @@ impl App {
             Do::Minimize => fx.push(Effect::Settings(Ask::Minimize)),
             Do::Maximize => fx.push(Effect::Settings(Ask::Maximize)),
             Do::Typed(text) => {
+                if let Some(s) = &mut self.settings
+                    && matches!(&s.editing, Some(Slot::Text(section, key)) if section == "chat" && key == "codex_model")
+                    && !text.trim().is_empty() && crate::ask::valid_cli_model_name(&text).is_err()
+                {
+                    s.text = text;
+                    return;
+                }
                 let slot = self.settings.as_mut().and_then(|s| s.editing.take());
                 if let Some(slot) = slot {
                     self.typed(slot, text.trim(), fx);
+                }
+            }
+            Do::McpRetry => {
+                let Some(s) = &mut self.settings else { return };
+                if s.mcp_request.is_none() {
+                    mcp_request(s, McpJob::Load, fx);
+                }
+            }
+            Do::McpImport => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                s.mcp_import_open = true;
+                mcp_request(s, McpJob::Import, fx);
+            }
+            Do::McpAddOpen => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                s.mcp_draft.add_open = true;
+            }
+            Do::McpAddCancel => {
+                if let Some(s) = &mut self.settings {
+                    close_mcp_draft(s);
+                    s.editing = None;
+                    s.text.clear();
+                }
+            }
+            Do::McpAddSecret => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) {
+                    return;
+                }
+                s.mcp_draft.secret_names.push(String::new());
+            }
+            Do::McpAddSave => {
+                use crate::mcp::{McpChange, Server, valid_url, valid_name, valid_secret_name};
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                let d = &mut s.mcp_draft;
+                d.name_err = None;
+                d.endpoint_err = None;
+                d.secret_err = None;
+                let name = d.name.trim();
+                let endpoint = d.endpoint.trim();
+                if !valid_name(name) {
+                    d.name_err = Some(crate::t!("Tên không dùng được", "Name cannot be used"));
+                    return;
+                }
+                if let Some(store) = s.mcp.as_ref().and_then(|r| r.as_ref().ok())
+                    && store.servers.iter().any(|x| x.name.eq_ignore_ascii_case(name))
+                {
+                    d.name_err = Some(crate::t!("Tên đã có", "Name is already taken"));
+                    return;
+                }
+                if !valid_url(endpoint) {
+                    d.endpoint_err = Some(crate::t!("Dùng địa chỉ HTTPS không chứa khoá.", "Use an HTTPS URL without keys."));
+                    return;
+                }
+                let mut secrets = Vec::new();
+                let mut creds = Vec::new();
+                for (i, key) in d.secret_names.iter().enumerate() {
+                    let key = key.trim();
+                    if !valid_secret_name(key) {
+                        d.secret_err = Some((i, crate::t!("Tên không dùng được", "Name cannot be used")));
+                        return;
+                    }
+                    let slot = format!("s:{i}");
+                    let Some(val) = d.secrets.get(&slot) else {
+                        d.secret_err = Some((i, crate::t!("Thiếu giá trị", "Value is missing")));
+                        return;
+                    };
+                    if val.0.is_empty() || val.0.chars().any(char::is_control) {
+                        d.secret_err = Some((i, crate::t!("Thiếu giá trị", "Value is missing")));
+                        return;
+                    }
+                    secrets.push(key.to_string());
+                    creds.push((key.to_string(), val.clone()));
+                }
+                let server = Server { name: name.into(), url: endpoint.into(), secrets };
+                let profile = self.config.chat.mcp_profile.clone();
+                let used = !profile.trim().is_empty();
+                if mcp_push(fx, McpChange::Add { server, profile }, creds, s) {
+                    close_mcp_draft(s);
+                    s.editing = None;
+                    s.text.clear();
+                    if used {
+                        self.chat.reset(fx);
+                    }
+                }
+            }
+            Do::McpRemoveServer(name) => {
+                if let Some(s) = &mut self.settings
+                    && mcp_store_ok(s) {
+                        s.mcp_remove_ask = Some(name);
+                    }
+            }
+            Do::McpRemoveServerConfirm(name) => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                s.mcp_remove_ask = None;
+                let profile = self.config.chat.mcp_profile.clone();
+                let touched = s
+                    .mcp
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|store| {
+                        store.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(profile.trim()))
+                    })
+                    .is_some_and(|p| p.servers.iter().any(|n| n.eq_ignore_ascii_case(&name)));
+                if mcp_push(fx, crate::mcp::McpChange::Remove(name), vec![], s) && touched {
+                    self.chat.reset(fx);
+                }
+            }
+            Do::McpToggle(server) => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                let profile = self.config.chat.mcp_profile.trim().to_string();
+                if profile.is_empty() {
+                    return;
+                }
+                let on = s
+                    .mcp
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|store| store.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(&profile)))
+                    .is_some_and(|p| p.servers.iter().any(|n| n.eq_ignore_ascii_case(&server)));
+                if mcp_push(fx, crate::mcp::McpChange::Toggle { profile, server, on: !on }, vec![], s) {
+                    self.chat.reset(fx);
+                }
+            }
+            Do::McpProfilePick(name) => {
+                if let Some(s) = &mut self.settings {
+                    if s.mcp_request.is_some() { return; }
+                    close_mcp_draft(s);
+                    s.editing = None;
+                    s.text.clear();
+                }
+                put(fx, "chat", "mcp_profile", Value::Text(name));
+            }
+            Do::McpProfileNew => {
+                if let Some(s) = &mut self.settings
+                    && mcp_store_ok(s) {
+
+                        s.editing = Some(Slot::Text("mcp".into(), "profile_new".into()));
+                        s.text.clear();
+                        s.turn = s.turn.wrapping_add(1);
+                    }
+            }
+            Do::McpProfileRename => {
+                if let Some(s) = &mut self.settings
+                    && mcp_store_ok(s) && !self.config.chat.mcp_profile.trim().is_empty() {
+
+                        s.editing = Some(Slot::Text("mcp".into(), "profile_rename".into()));
+                        s.text = self.config.chat.mcp_profile.clone();
+                        s.turn = s.turn.wrapping_add(1);
+                    }
+            }
+            Do::McpProfileDelete => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                let name = self.config.chat.mcp_profile.clone();
+                if name.trim().is_empty() {
+                    return;
+                }
+                if mcp_push(fx, crate::mcp::McpChange::DeleteProfile(name), vec![], s) {
+                    s.mcp_pending_profile = Some(String::new());
+                }
+            }
+            Do::McpImportAdd(source, name) => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) || s.mcp_request.is_some() {
+                    return;
+                }
+                let profile = self.config.chat.mcp_profile.clone();
+                let used = !profile.trim().is_empty();
+                let Some(expected) = s.mcp_import.as_ref().and_then(|items| items.iter()
+                    .find(|item| item.source == source && item.name == name)?.server.clone()) else { return };
+                if mcp_push(fx, crate::mcp::McpChange::Import { source, expected, profile }, vec![], s) && used {
+                    self.chat.reset(fx);
                 }
             }
             Do::Tool(tool, on) => fx.push(Effect::Hook(tool, on)),
@@ -1008,6 +1378,9 @@ impl App {
                 }
                 fx.push(Effect::Settings(Ask::Secret(id.into(), key, String::new())));
             }
+            Do::SideWidth(width) => {
+                if let Some(s) = &mut self.settings { s.side_width = Some(width.clamp(40, 64)); }
+            }
             Do::BarSize(height, size) => {
                 if let Some(s) = &mut self.settings {
                     s.bar_size = Some((height, size));
@@ -1038,6 +1411,22 @@ impl App {
                     s.border_width = Some(value);
                 }
             }
+            Do::SwitchSlider(dim, value) => {
+                if let Some(s) = &mut self.settings {
+                    s.switch_slider = Some((dim, value));
+                }
+            }
+            Do::BackgroundOpacity(value) => {
+                if let Some(s) = &mut self.settings {
+                    s.background_opacity = Some(value.min(100));
+                }
+            }
+            Do::IconSpacing(value) => {
+                let min = self.min_icon_spacing();
+                if let Some(s) = &mut self.settings {
+                    s.icon_spacing = Some(value.clamp(min, crate::config::MAX_ICON_SPACING));
+                }
+            }
             Do::FinishSize => {
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.border_width.take()) {
                     self.config.tiling.border_width = value.into();
@@ -1049,8 +1438,20 @@ impl App {
                 if let Some(value) = self.settings.as_mut().and_then(|s| s.bar_radius.take()) {
                     put(fx, "bar", "radius", Value::Int(value.into()));
                 }
+                if let Some((dim, value)) = self.settings.as_mut().and_then(|s| s.switch_slider.take()) {
+                    put(fx, "start", if dim { "alt_tab_dim" } else { "alt_tab_size" }, Value::Int(value.into()));
+                }
+                if let Some(value) = self.settings.as_mut().and_then(|s| s.icon_spacing.take()) {
+                    put(fx, "bar", "icon_spacing", Value::Int(value.into()));
+                }
+                if let Some(value) = self.settings.as_mut().and_then(|s| s.background_opacity.take()) {
+                    put(fx, "bar", "background_opacity", Value::Int(value.into()));
+                }
                 if let Some((gap, value)) = self.settings.as_mut().and_then(|s| s.bar_style.take()) {
                     put(fx, "bar", if gap { "gap" } else { "shadow" }, Value::Int(value.into()));
+                }
+                if let Some(width) = self.settings.as_mut().and_then(|s| s.side_width.take()) {
+                    put(fx, "bar", "width", Value::Int(width.into()));
                 }
                 if let Some((height, size)) = self.settings.as_mut().and_then(|s| s.bar_size.take()) {
                     put(fx, "bar", if height { "height" } else { "icon_size" }, Value::Int(size.into()));
@@ -1069,6 +1470,9 @@ impl App {
                 }
             }
             Do::Jump { tab, row } => {
+                if matches!(tab, Tab::Sort | Tab::Chat) {
+                    self.settings_do(mon, Do::Open(tab), fx);
+                }
                 if let Some(s) = &mut self.settings {
                     s.back = tab < s.tab;
                     if tab != s.tab {
@@ -1077,8 +1481,15 @@ impl App {
                     s.catalog_open = false;
                     s.reset = None;
                     s.tab = tab;
-                    s.advanced = true;
-                    s.arrange = false;
+                    s.advanced = rows::ROWS.iter().any(|entry| entry.tab == tab && (entry.title)() == row && entry.advanced);
+                    if tab == Tab::Walls && row == (rows::row(72).title)() { s.wall = WallTab::Mine; }
+                    s.picked = if tab == Tab::Widgets && row == (rows::row(25).title)() {
+                        Some("machine")
+                    } else if tab == Tab::Widgets && row == (rows::row(26).title)() {
+                        Some("quota")
+                    } else { None };
+                    s.mail = Default::default();
+                    s.arrange = matches!(tab, Tab::Tiles | Tab::Widgets);
                     s.pill_reveal = None;
                     s.find.clear();
                     s.plugin = None;
@@ -1086,6 +1497,7 @@ impl App {
                     s.text.clear();
                     s.editing = None;
                     s.material_menu = false;
+                    s.language_menu = false;
                     s.blank_menu = None;
                     s.spacing = row == spacing_name();
                     s.highlight = Some(row);
@@ -1119,10 +1531,10 @@ impl App {
                 }
             }
             Do::Reset(choice) => {
-                if let Some(s)=&mut self.settings && s.tab==Tab::Privacy {s.reset=choice;}
+                if let Some(s)=&mut self.settings && s.tab==Tab::Backup {s.reset=choice;}
             }
             Do::ConfirmReset => {
-                if let Some(s)=&mut self.settings && s.tab==Tab::Privacy && let Some(keys)=s.reset.take(){
+                if let Some(s)=&mut self.settings && s.tab==Tab::Backup && let Some(keys)=s.reset.take(){
                     fx.push(Effect::Settings(Ask::Reset(keys)));
                 }
             }
@@ -1139,6 +1551,16 @@ impl App {
                 if let Some(s) = &mut self.settings {
                     s.material_menu = !s.material_menu;
                     if s.material_menu {
+                        s.language_menu = false;
+                        s.blank_menu = None;
+                    }
+                }
+            }
+            Do::ToggleLanguageMenu => {
+                if let Some(s) = &mut self.settings {
+                    s.language_menu = !s.language_menu;
+                    if s.language_menu {
+                        s.material_menu = false;
                         s.blank_menu = None;
                     }
                 }
@@ -1148,6 +1570,7 @@ impl App {
                     s.blank_menu = if s.blank_menu == Some(middle) { None } else { Some(middle) };
                     if s.blank_menu.is_some() {
                         s.material_menu = false;
+                        s.language_menu = false;
                     }
                 }
             }
@@ -1162,6 +1585,11 @@ impl App {
                     self.config.bar.double_click = action;
                     put(fx, "bar", "double_click", Value::Text(action.key().into()));
                 }
+            }
+            Do::SetBrightness(mode) => {
+                self.config.appearance.brightness = mode;
+                put(fx, "appearance", "brightness", Value::Text(mode.key().into()));
+                self.tint();
             }
             Do::SetMaterial(mat) => {
                 if let Some(s) = &mut self.settings {
@@ -1453,7 +1881,7 @@ impl App {
 
     pub(crate) fn trigger_motion_preview(&mut self, now: Ms) {
         if let Some(s) = &mut self.settings
-            && s.tab == Tab::Look
+            && matches!(s.tab, Tab::Text | Tab::Look)
         {
             let hold = (360.0 * self.config.appearance.motion_speed.factor()).round() as u64;
             s.motion_pulse_until = Some(now.saturating_add(hold));
@@ -1490,6 +1918,19 @@ impl App {
                     ("tiling", "border_other") => c.tiling.border_other.clone(),
                     ("wallpaper", "folder") => c.wallpaper.folder.clone(),
                     ("chat", "shortcut") => c.chat.shortcut.clone(),
+                    ("chat", "codex_model") => c.chat.codex_model.clone(),
+                    ("chat", "folder") => c.chat.folder.clone(),
+                    ("chat", "mcp_profile") => c.chat.mcp_profile.clone(),
+                    ("mcp", "name") => self.settings.as_ref().map(|s| s.mcp_draft.name.clone()).unwrap_or_default(),
+                    ("mcp", "endpoint") => self.settings.as_ref().map(|s| s.mcp_draft.endpoint.clone()).unwrap_or_default(),
+                    ("mcp", "profile_new") => String::new(),
+                    ("mcp", "profile_rename") => c.chat.mcp_profile.clone(),
+                    ("mcp", key) if key.starts_with("kn:") => key[3..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| self.settings.as_ref()?.mcp_draft.secret_names.get(i).cloned())
+                        .unwrap_or_default(),
+
                     ("chat", "model") => c.chat.model.clone(),
                     ("chat", "address") => c.chat.address.clone(),
                     ("screenshot", "shortcut") => c.screenshot.shortcut.clone(),
@@ -1639,6 +2080,40 @@ impl App {
                     s.stage_field(&key, text);
                 }
             }
+            Slot::Text(section, key) if section == "mcp" => {
+                let Some(s) = &mut self.settings else { return };
+                if !mcp_store_ok(s) {
+                    return;
+                }
+                match key.as_str() {
+                    "name" => s.mcp_draft.name = text.into(),
+                    "endpoint" => s.mcp_draft.endpoint = text.into(),
+                    key if key.starts_with("kn:") => {
+                        if let Ok(i) = key[3..].parse::<usize>()
+                            && let Some(slot) = s.mcp_draft.secret_names.get_mut(i)
+                        {
+                            *slot = text.into();
+                        }
+                    }
+                    "profile_new" => {
+                        let name = text.trim();
+
+                        if mcp_push(fx, crate::mcp::McpChange::NewProfile(name.into()), vec![], s) {
+                            s.mcp_pending_profile = Some(name.into());
+                        }
+                    }
+                    "profile_rename" => {
+                        let new = text.trim();
+                        let old = self.config.chat.mcp_profile.trim().to_owned();
+
+                        if mcp_push(fx, crate::mcp::McpChange::Rename { old, new: new.into() }, vec![], s) {
+                            s.mcp_pending_profile = Some(new.into());
+                        }
+                    }
+                    _ => {}
+                }
+                s.editing = None;
+            }
             Slot::Text(section, key) => {
                 self.settings_do(0, Do::Put(section, key, Value::Text(text.into())), fx);
             }
@@ -1734,6 +2209,16 @@ impl App {
                     fx.push(Effect::Settings(Ask::Secret("chat".into(), key, text.into())));
                 }
             }
+            Slot::Secret("mcp", key) => {
+                if let Some(s) = &mut self.settings {
+                    if !text.is_empty() {
+                        s.mcp_draft.secrets.insert(key, crate::data::Secret(text.into()));
+                    } else {
+                        s.mcp_draft.secrets.remove(&key);
+                    }
+                    s.text.clear();
+                }
+            }
             Slot::Secret(id, key) => {
                 if let Some(s) = &mut self.settings && s.plugin == Some(id) {
                     if !text.is_empty() {
@@ -1803,8 +2288,13 @@ impl App {
         let (all, chosen, usual): (Vec<Part>, &[String], usize) = match id {
             "machine" => {
                 let gpu = self.sample.gpu.is_some();
-                let all = [Tab::Cpu, Tab::Gpu, Tab::Ram].into_iter().filter(|t| *t != Tab::Gpu || gpu);
-                (all.map(Part::Machine).collect(), &self.config.machine.show, 1)
+                let mut all: Vec<Part> = [Tab::Cpu, Tab::Gpu, Tab::Ram]
+                    .into_iter()
+                    .filter(|t| *t != Tab::Gpu || gpu)
+                    .map(Part::Machine)
+                    .collect();
+                all.push(Part::Disk);
+                (all, &self.config.machine.show, 1)
             }
             "quota" => {
                 let ready = self.quotas.iter().filter(|q| q.state != QuotaState::NotSignedIn && !q.windows.is_empty());
@@ -1899,9 +2389,68 @@ mod tests {
     }
 
     #[test]
+    fn mcp_failed_save_keeps_selection() {
+        let mut app = app();
+        let fx = run(&mut app, Do::Open(Tab::Chat));
+        let id = app.settings.as_ref().unwrap().mcp_request.unwrap();
+        assert!(fx.contains(&Effect::Settings(Ask::Mcp(id, McpJob::Load))));
+        let mut fx = vec![];
+        mcp_result(&mut app, id, McpData::Mcp(Err("bad")), &mut fx);
+        assert!(run(&mut app, Do::McpAddSave).iter().all(|e| !matches!(e, Effect::Settings(Ask::Mcp(..)))));
+        run(&mut app, Do::McpRetry);
+        let retry = app.settings.as_ref().unwrap().mcp_request.unwrap();
+        mcp_result(&mut app, id, McpData::Mcp(Ok(Default::default())), &mut fx);
+        assert_eq!(app.settings.as_ref().unwrap().mcp_request, Some(retry));
+        mcp_result(&mut app, retry, McpData::Mcp(Ok(Default::default())), &mut fx);
+        run(&mut app, Do::McpProfileNew);
+        let pending = run(&mut app, Do::Typed("Work".into()));
+        assert!(pending.iter().any(|e| matches!(e, Effect::Settings(Ask::Mcp(_, McpJob::Change { .. })))));
+        assert!(!pending.iter().any(|e| matches!(e, Effect::EditConfig(_))));
+        let change = app.settings.as_ref().unwrap().mcp_request.unwrap();
+        mcp_result(&mut app, change, McpData::Mcp(Err("failed")), &mut fx);
+        assert!(fx.is_empty());
+        assert!(app.config.chat.mcp_profile.is_empty());
+    }
+
+    #[test]
+    fn ask_ai_invalid_model_stays_in_the_editor() {
+        let mut app = app();
+        run(&mut app, Do::Open(Tab::Chat));
+        run(&mut app, Do::Edit(Some(Slot::Text("chat".into(), "codex_model".into()))));
+        let fx = run(&mut app, Do::Typed("bad&dir".into()));
+        assert!(app.settings.as_ref().unwrap().editing.is_some());
+        assert!(!fx.iter().any(|e| matches!(e, Effect::EditConfig(_))));
+    }
+
+    #[test]
+    fn recent_controls_survive_navigation_and_undo_only_the_selected_row() {
+        let mut app = app();
+        run(&mut app, Do::Open(Tab::Clock));
+        let mut src = String::new();
+        for (section, key) in [
+            ("clock", "seconds"), ("clock", "weekday"), ("clock", "two_lines"),
+            ("clock", "twelve_hour"), ("calendar", "lunar"), ("calendar", "chime"),
+        ] {
+            let fx = run(&mut app, Do::Put(section.into(), key.into(), Value::Bool(true)));
+            let [Effect::EditConfig(edit)] = fx.as_slice() else { panic!("{fx:?}") };
+            src = crate::config::edit(&src, edit).unwrap();
+        }
+        run(&mut app, Do::Close);
+        run(&mut app, Do::Open(Tab::Hello));
+        assert_eq!(app.recent_settings.len(), 5);
+        let recent = app.recent_settings[1].clone();
+        assert_eq!(recent.field, ("calendar", "lunar"));
+        let fx = run(&mut app, Do::UndoChange(recent.clone()));
+        let [Effect::EditConfig(edit)] = fx.as_slice() else { panic!("{fx:?}") };
+        let restored = crate::config::edit(&src, edit).unwrap();
+        assert!(restored.contains("chime = true") && !restored.contains("lunar"));
+        assert!(run(&mut app, Do::UndoChange(recent)).is_empty());
+    }
+
+    #[test]
     fn reset_requires_separate_confirmation(){
         let mut a=app();
-        run(&mut a,Do::Open(Tab::Privacy));
+        run(&mut a,Do::Open(Tab::Backup));
         assert!(run(&mut a,Do::ConfirmReset).is_empty());
         for keys in [false,true]{
             run(&mut a,Do::Reset(Some(keys)));
@@ -2013,21 +2562,30 @@ mod tests {
     fn parts_of_a_cluster_are_chosen_one_by_one_and_never_all_hidden() {
         use crate::msg::Tab as Card;
         let mut app = app();
-        let (cpu, gpu, ram) = (Part::Machine(Card::Cpu), Part::Machine(Card::Gpu), Part::Machine(Card::Ram));
+        let (cpu, gpu, ram, disk) = (
+            Part::Machine(Card::Cpu),
+            Part::Machine(Card::Gpu),
+            Part::Machine(Card::Ram),
+            Part::Disk,
+        );
         app.sample.gpu = Some(5);
-        assert_eq!(app.bar_parts("machine"), [(cpu, true), (gpu, false), (ram, false)]);
+        assert_eq!(app.bar_parts("machine"), [(cpu, true), (gpu, false), (ram, false), (disk, false)]);
         let id = intern("machine");
         let fx = run(&mut app, Do::Part(id, ram));
         let list = |v: &[&str]| Value::List(v.iter().map(|s| s.to_string()).collect());
         assert_eq!(fx, [Effect::EditConfig(Edit::Put("machine".into(), "show".into(), list(&["cpu", "ram"])))]);
         run(&mut app, Do::Part(id, cpu));
-        assert_eq!(app.bar_parts("machine"), [(cpu, false), (gpu, false), (ram, true)]);
+        assert_eq!(app.bar_parts("machine"), [(cpu, false), (gpu, false), (ram, true), (disk, false)]);
         assert_eq!(run(&mut app, Do::Part(id, ram)), [], "phần cuối cùng thì giữ lại");
+
+        let fx = run(&mut app, Do::Part(id, disk));
+        assert_eq!(fx, [Effect::EditConfig(Edit::Put("machine".into(), "show".into(), list(&["ram", "disk"])))]);
+        assert!(app.bar_parts("machine").into_iter().any(|(p, on)| p == Part::Disk && on));
 
         // Máy không có GPU rời mà cấu hình chỉ chọn GPU: vẫn có gì đó để hiện.
         app.config.machine.show = vec!["gpu".into()];
         app.sample.gpu = None;
-        assert_eq!(app.bar_parts("machine"), [(cpu, true), (ram, false)]);
+        assert_eq!(app.bar_parts("machine"), [(cpu, true), (ram, false), (disk, false)]);
     }
 
     #[test]
@@ -2190,10 +2748,51 @@ mod tests {
     }
 
     #[test]
+    fn switch_sliders_commit_only_on_release() {
+        let mut app = app();
+        let mut fx = vec![];
+        app.settings_do(0, Do::Open(Tab::Start), &mut fx);
+        for (dim, key, value) in [(false, "alt_tab_size", 125), (true, "alt_tab_dim", 30)] {
+            fx.clear();
+            app.settings_do(0, Do::SwitchSlider(dim, value), &mut fx);
+            assert_eq!(app.settings.as_ref().unwrap().switch_slider, Some((dim, value)));
+            assert!(!fx.iter().any(|f| matches!(f, Effect::EditConfig(_))));
+            app.settings_do(0, Do::FinishSize, &mut fx);
+            assert!(fx.contains(&Effect::EditConfig(Edit::Put("start".into(), key.into(), Value::Int(value.into())))));
+            assert!(app.settings.as_ref().unwrap().switch_slider.is_none());
+        }
+    }
+
+    #[test]
+    fn icon_spacing_tracks_the_visible_gap_without_overwriting_preferences() {
+        let mut app = app();
+        app.config.bar.icon_spacing = 6;
+        let mut fx = vec![];
+        app.settings_do(0, Do::Open(Tab::Bar), &mut fx);
+        for (size, gap) in [(22, 6), (16, 12), (19, 9), (22, 6)] {
+            app.settings_do(0, Do::BarSize(false, size), &mut fx);
+            assert_eq!(app.icon_spacing(), gap);
+            assert_eq!(app.config.bar.icon_spacing, 6);
+        }
+        app.settings_do(0, Do::BarSize(false, 16), &mut fx);
+        app.settings_do(0, Do::IconSpacing(6), &mut fx);
+        assert_eq!(app.icon_spacing(), 12);
+        assert!(!fx.iter().any(|f| matches!(f, Effect::EditConfig(_))));
+        app.settings_do(0, Do::FinishSize, &mut fx);
+        assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "icon_spacing".into(), Value::Int(12)))));
+    }
+
+    #[test]
     fn bar_size_commits_only_on_release() {
         let mut app = app();
         let mut fx = vec![];
         app.settings_do(0, Do::Open(Tab::Bar), &mut fx);
+        app.settings_do(0, Do::SideWidth(63), &mut fx);
+        assert_eq!(app.side_width(), 63);
+        assert_eq!(app.bar_height(), 34.);
+        app.settings_do(0, Do::FinishSize, &mut fx);
+        assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "width".into(), Value::Int(63)))));
+        fx.clear();
         app.settings_do(0, Do::BarSize(true, 50), &mut fx);
         assert_eq!(app.bar_height(), 50.);
         assert_eq!(app.config.bar.height, 34);
@@ -2202,6 +2801,16 @@ mod tests {
         assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "height".into(), Value::Int(50)))));
         app.settings_do(0, Do::BarSize(false, 16), &mut fx);
         assert_eq!(app.bar_icon(), 16.);
+        app.settings_do(0, Do::IconSpacing(18), &mut fx);
+        assert_eq!(app.icon_spacing(), 18);
+        assert_eq!(app.config.bar.icon_spacing, 9);
+        app.settings_do(0, Do::FinishSize, &mut fx);
+        assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "icon_spacing".into(), Value::Int(18)))));
+        app.settings_do(0, Do::BackgroundOpacity(0), &mut fx);
+        assert_eq!(app.background_opacity(), 0);
+        assert_eq!(app.config.bar.background_opacity, 100);
+        app.settings_do(0, Do::FinishSize, &mut fx);
+        assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "background_opacity".into(), Value::Int(0)))));
     }
 
     #[test]
@@ -2221,7 +2830,7 @@ mod tests {
 
         run(&mut app, Do::Widgets);
         let s = app.settings.as_ref().unwrap();
-        assert!(s.tab == Tab::Bar && s.arrange);
+        assert!(s.tab == Tab::Widgets && s.arrange);
     }
 
     #[test]
@@ -2417,7 +3026,7 @@ mod tests {
         // Do::Tiles mở "Sắp xếp ô", chọn ô và đánh dấu cuộn tới nó.
         run(&mut app, Do::Tiles(Some("todos")));
         let s = app.settings.as_ref().unwrap();
-        assert_eq!(s.tab, Tab::Pill);
+        assert_eq!(s.tab, Tab::Tiles);
         assert!(s.arrange);
         assert_eq!(s.picked, Some("todos"));
         assert_eq!(s.pill_reveal.map(|(id, _)| id), Some("todos"));
@@ -2530,5 +3139,25 @@ mod tests {
             "double_click".into(),
             Value::Text("desktop".into()),
         ))));
+    }
+
+    #[test]
+    fn language_dropdown_toggles_selects_and_escapes() {
+        use crate::config::Language;
+        let mut app = app();
+        app.on(0, Msg::Do(0, Action::Settings(Do::Open(Tab::Language))));
+        assert!(!app.settings.as_ref().unwrap().language_menu);
+
+        app.on(10, Msg::Do(0, Action::Settings(Do::ToggleLanguageMenu)));
+        assert!(app.settings.as_ref().unwrap().language_menu);
+        app.on(20, Msg::Do(0, Action::Settings(Do::Escape)));
+        assert!(!app.settings.as_ref().unwrap().language_menu);
+        assert!(app.settings.is_some());
+
+        app.on(30, Msg::Do(0, Action::Settings(Do::ToggleLanguageMenu)));
+        let fx = app.on(40, Msg::Do(0, Action::Settings(Do::Put("appearance".into(), "language".into(), Value::Text("tr".into())))));
+        assert!(!app.settings.as_ref().unwrap().language_menu);
+        assert_eq!(app.config.appearance.language, Language::Other(2));
+        assert!(fx.iter().any(|e| matches!(e, Effect::EditConfig(_))));
     }
 }

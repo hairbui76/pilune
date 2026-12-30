@@ -6,6 +6,7 @@
 pub mod agents;
 pub mod artwork;
 pub mod ask;
+pub mod mcp;
 pub mod math;
 pub mod app;
 pub mod binds;

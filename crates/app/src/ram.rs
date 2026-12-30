@@ -100,6 +100,7 @@ pub(crate) fn images(app: &App) -> [usize; 7] {
             .iter()
             .filter_map(|a| a.icon.as_ref())
             .chain(app.custom_icons.values())
+            .chain(app.large_icons.values())
             .map(&mut bytes)
             .sum(),
         app.start.icons.values().map(&mut bytes).sum(),

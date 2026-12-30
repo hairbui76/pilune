@@ -182,7 +182,8 @@ fn normalize_windows_name(product: &str, build: &str) -> String {
 }
 
 pub fn windows_build() -> Option<u32> {
-    read_windows_version().1.parse().ok()
+    static BUILD: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| read_windows_version().1.trim().parse().ok())
 }
 
 fn read_windows_version() -> (String, String) {

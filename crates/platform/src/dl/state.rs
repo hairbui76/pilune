@@ -107,7 +107,8 @@ pub fn open_part_no_follow(path: &Path, create_new: bool) -> io::Result<(File, F
         .share_mode(FILE_SHARE_READ.0)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
     if create_new {
-        opts.create_new(true);
+        // Rust 1.96 refuses `create_new` without `write`. The rights still come from `access_mode`.
+        opts.write(true).create_new(true);
     }
     let file = opts.open(path)?;
     let meta = file.metadata()?;

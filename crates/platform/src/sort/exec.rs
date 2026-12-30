@@ -568,6 +568,7 @@ fn move_cross_drive(
         let tmp_name = format!("{TEMP_PREFIX}{}-{seq}.tmp", std::process::id());
         let candidate = Path::new(&actual_dest_dir).join(&tmp_name);
         match OpenOptions::new()
+            .write(true)
             .create_new(true)
             .access_mode(
                 GENERIC_READ.0 | GENERIC_WRITE.0 | DELETE.0 | FILE_WRITE_ATTRIBUTES.0 | SYNCHRONIZE.0,

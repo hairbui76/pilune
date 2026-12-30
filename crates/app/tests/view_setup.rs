@@ -149,15 +149,14 @@ fn hello_settings_tab_renders_with_all_first_run_items() {
     for must in [
         "Tổng quan",
         "Vị trí thanh",
-        "Dáng của pill",
+        "Ngôn ngữ",
+        "Dáng Pill / Notch",
+        "Tự ẩn thanh",
+        "Chủ đề",
+        "Cỡ chữ và giao diện",
         "Chạy cùng Windows",
-        "Nơi xem thời tiết",
+        "Thành phố xem thời tiết",
         "Hà Nội",
-        "Đã thấy Claude Code, Codex, Antigravity",
-        "Trỏ vào pill",
-        "Phím Win",
-        "Alt+Tab",
-        "Bấm phải vào pill",
         "Xong",
     ] {
         assert!(texts.iter().any(|t| t == must), "thiếu `{must}` trong trang Bắt đầu: {texts:?}");
@@ -172,14 +171,19 @@ fn hello_settings_tab_renders_with_all_first_run_items() {
     assert_eq!((laid2.rect.w, laid2.rect.h), view::settings::SIZE);
 
     // Ảnh tham khảo trang Thanh (không có trang Bắt đầu) để đặt cạnh soi bằng mắt.
-    let ref_s = Settings { tab: Tab::Bar, arrange: true, hello: false, ..Settings::default() };
+    let ref_s = Settings { tab: Tab::Widgets, arrange: true, hello: false, ..Settings::default() };
     let ref_f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &ref_s);
     let ref_node = ref_f.content.fill(ref_f.fill);
     let ref_laid = look("settings-reference-bar", &ink, &ref_node, false);
     assert_eq!((ref_laid.rect.w, ref_laid.rect.h), view::settings::SIZE);
 
     // Trang Start và phím có đủ 3 công tắc mới của bảng [phim].
-    let start_s = Settings { tab: Tab::Start, advanced: true, hello: false, ..Settings::default() };
+    let startup = Settings { tab: Tab::Startup, advanced: true, ..Settings::default() };
+    let startup_node = pilune::frames::settings(&Cx::new(&app, 0, &ink), &startup).content;
+    let mut startup_texts = vec![];
+    collect_texts(&startup_node, &layout(&ink, &startup_node, 900., 640.), &mut startup_texts);
+    assert!(startup_texts.iter().any(|t| t == "Quyền quản trị"));
+    let start_s = Settings { tab: Tab::Keys, advanced: true, hello: false, ..Settings::default() };
     let start_f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &start_s);
     let start_node = start_f.content.fill(start_f.fill);
     let start_laid = look("settings-start-keys", &ink, &start_node, false);
@@ -187,12 +191,11 @@ fn hello_settings_tab_renders_with_all_first_run_items() {
     let mut start_texts = vec![];
     collect_texts(&start_node, &start_laid, &mut start_texts);
     for must in [
-        "Kho tạm",
+        "Lịch sử chép",
         "Thông báo",
-        "Menu nhanh",
-        "Control Center",
+        "Menu công cụ hệ thống",
+        "Bảng điều khiển nhanh",
         "Khay hệ thống",
-        "Quyền quản trị",
         "Tắt phím Win khi chơi game",
         "Phím âm lượng hiện trên pill",
     ] {

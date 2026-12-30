@@ -4,8 +4,9 @@
 
 use pilune::view::{self, Cluster, Cx};
 use pilune_core::app::App;
-use pilune_core::data::{Clock, Notice};
-use pilune_core::msg::{Action, Card, Event, Msg};
+use pilune_core::data::{AppEntry, AppWindow, Clock, Notice};
+use pilune_core::app::Open;
+use pilune_core::msg::{Action, Card, Event, Msg, Place};
 use pilune_core::sample;
 use pilune_core::settings::{Do as SettingsDo, Settings, Tab};
 use pilune_core::widget::mail::{self, BoxReport, BoxStatus, MailItem, MailReport};
@@ -50,6 +51,7 @@ fn look(name: &str, ink: &Ink, n: &Node<Action>) -> Laid {
     }
     walk(n, &laid, &mut |n, l| {
         assert!(l.rect.x + l.rect.w <= laid.rect.w + 0.5, "{name}: {:?} thò ra ngoài {:?}", n.label, l.rect);
+        if n.press < 1. { assert!(n.hover.is_some(), "{name}: {:?}", n.label); }
         if !n.on.is_empty() && n.label.is_some() {
             assert!(l.rect.w >= 28.0 && l.rect.h >= 28.0, "{name}: vùng bấm {:?} nhỏ {:?}", n.label, l.rect);
         }
@@ -68,7 +70,7 @@ fn invalid_legacy_mailbox_never_promises_retry_or_locks_a_bad_address() {
             key: mail::entry_key(entry), email: entry.into(), provider: String::new(), webmail: None,
             unread: 0, total: 0, messages: vec![], status: BoxStatus::Error("test".into()), read_at: 0,
         }] });
-        let s = Settings { tab: Tab::Clock, ..Default::default() };
+        let s = Settings { tab: Tab::Mail, ..Default::default() };
         let frame = pilune::frames::settings(&Cx::new(&app, 0, &ink), &s);
         let n = frame.content;
         let l = layout(&ink, &n, 1200., 3000.);
@@ -196,7 +198,7 @@ fn mail_widget_states_and_settings_draw_cleanly() {
 
     // 4. Nhóm Thư trong Cài đặt (trang Lịch và thời tiết) + bước thêm + lỗi Outlook + trang Riêng tư.
     app_unread.config.bar.right.push("mail".into());
-    let s_clock = Settings { tab: Tab::Clock, ..Settings::default() };
+    let s_clock = Settings { tab: Tab::Mail, ..Settings::default() };
     let f = pilune::frames::settings(&Cx::new(&app_unread, 0, &ink), &s_clock);
     let laid = look("settings-mail", &ink, &f.content.fill(f.fill));
     assert_eq!((laid.rect.w, laid.rect.h), view::settings::SIZE);
@@ -249,7 +251,7 @@ fn mail_steps(ink: &Ink, app: &mut App) {
                 mail.error = Some(pilune_core::t!("Sai địa chỉ hoặc mật khẩu. Hãy dùng mật khẩu ứng dụng.", "Check your email and use an app password, not the usual password."));
             }
         }
-        let s = Settings { tab: Tab::Clock, mail, ..Settings::default() };
+        let s = Settings { tab: Tab::Mail, mail, ..Settings::default() };
         let frame = pilune::frames::settings(&Cx::new(app, 0, ink), &s);
         let mut node = frame.content.fill(frame.fill);
         if step == Step::List {
@@ -361,6 +363,131 @@ fn chat_widget_draws_empty_and_grouped_messages() {
     assert_eq!(laid.rect.w, 380.0);
     let chip = look("chip-chat", &ink, &view::cluster(&cx, Cluster::Widget(intern("messages"))));
     assert!(chip.rect.w > 40.0, "cụm tin_nhan quá hẹp: {}", chip.rect.w);
+
+    // The same apps on the bar: marked, alone, in a group, and not while one is in front.
+    let entry = |id: &str, name: &str, icon: &str, active| AppEntry {
+        id: id.into(),
+        name: name.into(),
+        icon: Some(sample_pic(&ink, icon)),
+        windows: vec![AppWindow { id: 900, title: name.into(), monitor: 0, minimized: false, active, attention: false, used: 1 }],
+    };
+    let apps = |zalo| vec![
+        entry("com.squirrel.Discord.Discord", "Discord", "i-app-discord", false),
+        entry("VNG.Zalo", "Zalo", "i-app-spotify", zalo),
+        entry("code", "Code", "i-app-vscode", true),
+    ];
+    app.apps = apps(false);
+    let marks = |app: &App| {
+        let mut n = 0;
+        walk_nodes(&view::cluster(&Cx::new(app, 0, &ink), Cluster::Apps), &mut |x| {
+            n += usize::from(x.fill == Some(pilune_ui::node::Fill::Color(pilune_core::color::Color::rgb(0xe5322d))));
+        });
+        n
+    };
+    assert_eq!(marks(&app), 2);
+    look("bar-apps-new-messages", &ink, &view::cluster(&Cx::new(&app, 0, &ink), Cluster::Apps));
+    look("chip-chat-apps", &ink, &view::cluster(&Cx::new(&app, 0, &ink), Cluster::Widget(intern("messages"))));
+    let marked_label = |app: &App, cap, name: &str| {
+        let cx = Cx { apps_cap: Some(cap), ..Cx::new(app, 0, &ink) };
+        let node = view::cluster(&cx, Cluster::Apps);
+        let mut labels = vec![];
+        walk_nodes(&node, &mut |n| {
+            if let Some(label) = &n.label { labels.push(label.clone()); }
+        });
+        assert!(labels.contains(&format!("{name}, có tin mới")), "{labels:?}");
+        node
+    };
+    marked_label(&app, 10, "Discord");
+    app.config.apps.groups.push(pilune_core::config::AppGroup {
+        name: "Chat".into(),
+        apps: vec!["com.squirrel.Discord.Discord".into(), "VNG.Zalo".into()],
+    });
+    assert_eq!(marks(&app), 1);
+    look("bar-chat-group", &ink, &marked_label(&app, 10, "Chat"));
+    look("bar-chat-overflow", &ink, &marked_label(&app, 0, "Ứng dụng khác"));
+    app.config.apps.groups.clear();
+    app.apps = apps(true);
+    assert_eq!(marks(&app), 1);
+    app.notices.clear();
+    assert_eq!(marks(&app), 0);
+}
+
+fn collect_actions(n: &Node<Action>) -> Vec<Action> {
+    let mut out = Vec::new();
+    walk_nodes(n, &mut |x| out.extend(x.on.iter().map(|(_, a)| a.clone())));
+    out
+}
+
+fn walk_nodes(n: &Node<Action>, f: &mut impl FnMut(&Node<Action>)) {
+    f(n);
+    if let Kind::Row(k) | Kind::Col(k) | Kind::Stack(k) = &n.kind {
+        k.iter().for_each(|c| walk_nodes(c, f));
+    }
+}
+
+#[test]
+fn messages_card_select_mode_actions_wiggle_and_no_overflow() {
+    let ink = Ink::new().unwrap();
+    let mut app = base_app(&ink);
+    app.notices = vec![
+        Notice {
+            toast: Default::default(),
+            id: 10,
+            app_id: "VNG.Zalo".into(),
+            app: "Zalo".into(),
+            icon: None,
+            title: "Lan Anh".into(),
+            body: "Chiều nay gặp nhé".into(),
+            at: NOW - 30 * 60,
+        },
+        Notice {
+            toast: Default::default(),
+            id: 11,
+            app_id: "com.squirrel.Discord.Discord".into(),
+            app: "Discord".into(),
+            icon: None,
+            title: "Dev".into(),
+            body: "Ping".into(),
+            at: NOW - 45 * 60,
+        },
+    ];
+    app.open = Some(Open {
+        monitor: 0,
+        place: Place::Card(Card::Widget(intern("messages"))),
+        held: true,
+    });
+    let card = Card::Widget(intern("messages"));
+    let cx = Cx::new(&app, 0, &ink);
+    let normal = view::card(&cx, &card);
+    let acts = collect_actions(&normal);
+    assert!(acts.contains(&Action::NoticePickStart));
+    assert!(acts.contains(&Action::NoticesRead));
+    assert!(acts.iter().any(|a| matches!(a, Action::NoticeClick(10))));
+    app.notices_picked = Some([10].into_iter().collect());
+    let pick_cx = Cx::new(&app, 0, &ink);
+    let pick_node = view::card(&pick_cx, &card);
+    look("card-chat-pick", &ink, &pick_node);
+    let pick_acts = collect_actions(&pick_node);
+    assert!(pick_acts.contains(&Action::NoticePick(10)));
+    assert!(pick_acts.contains(&Action::NoticePickAll));
+    assert!(pick_acts.contains(&Action::NoticePickEnd));
+    assert!(!pick_acts.iter().any(|a| matches!(a, Action::NoticeClick(_))));
+    let mut wiggles = 0;
+    walk_nodes(&pick_node, &mut |n| {
+        if n.wiggle.is_some() {
+            wiggles += 1;
+        }
+    });
+    assert_eq!(wiggles, 2);
+    app.reduced_motion = true;
+    let still_node = view::card(&Cx::new(&app, 0, &ink), &card);
+    let mut still_w = 0;
+    walk_nodes(&still_node, &mut |n| {
+        if n.wiggle.is_some() {
+            still_w += 1;
+        }
+    });
+    assert_eq!(still_w, 0);
 }
 
 #[test]

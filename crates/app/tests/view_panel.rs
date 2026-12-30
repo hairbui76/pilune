@@ -105,6 +105,7 @@ fn assert_all_hit_targets_at_least_28(ink: &Ink, n: &Node<Action>, ctx: &str) {
     let mut count = 0usize;
     walk_laid(n, &laid, &mut |node, l| {
         let interactive = !node.on.is_empty()
+            || node.hold.is_some()
             || node.wheel.is_some()
             || node.drag.is_some()
             || matches!(node.kind, Kind::Input { .. });
@@ -576,7 +577,42 @@ fn actions_keys_motions_notch_long_text_and_hit_targets() {
 
     // Mỗi tin có nút đóng riêng, đầu trang có nút đọc hết và cuối trang có nút xoá hết.
     let acts = collect_actions(&notices_node);
-    assert!([Action::NoticeClose(1), Action::NoticesRead, Action::NoticesClear].iter().all(|a| acts.contains(a)));
+    assert!([Action::NoticeClose(1), Action::NoticesRead, Action::NoticesClear, Action::NoticePickStart]
+        .iter()
+        .all(|a| acts.contains(a)));
+    let mut app_pick = sample_app(&ink);
+    app_pick.notices_picked = Some([1, 2].into_iter().collect());
+    let pick_node = panel(&Cx::new(&app_pick, 0, &ink), Page::Notices);
+    let pick_acts = collect_actions(&pick_node);
+    assert!(pick_acts.contains(&Action::NoticePick(1)));
+    assert!(pick_acts.contains(&Action::NoticePickAll));
+    assert!(pick_acts.contains(&Action::NoticePickEnd));
+    assert!(!pick_acts.iter().any(|a| matches!(a, Action::NoticeClick(_))));
+    assert!(collect_text(&pick_node).contains("Đã chọn 2"));
+    let mut wiggle_rows = 0;
+    walk_nodes(&pick_node, &mut |n| {
+        if n.wiggle.is_some() {
+            wiggle_rows += 1;
+        }
+    });
+    assert_eq!(wiggle_rows, app_pick.notices.len(), "chế độ chọn phải lắc từng dòng");
+    let mut normal_wiggles = 0;
+    walk_nodes(&panel(&Cx::new(&sample_app(&ink), 0, &ink), Page::Notices), &mut |n| {
+        if n.wiggle.is_some() {
+            normal_wiggles += 1;
+        }
+    });
+    assert_eq!(normal_wiggles, 0, "bình thường không được lắc");
+    let mut app_still = sample_app(&ink);
+    app_still.reduced_motion = true;
+    app_still.notices_picked = Some([1].into_iter().collect());
+    let mut still_wiggles = 0;
+    walk_nodes(&panel(&Cx::new(&app_still, 0, &ink), Page::Notices), &mut |n| {
+        if n.wiggle.is_some() {
+            still_wiggles += 1;
+        }
+    });
+    assert_eq!(still_wiggles, 0, "reduced motion không gắn wiggle trên cây");
     let mut app_read = sample_app(&ink);
     app_read.saved.notices_read = i64::MAX;
     let read_node = panel(&Cx::new(&app_read, 0, &ink), Page::Notices);

@@ -590,6 +590,35 @@ fn remove_running(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn can_remove_helper(sid: &str, names: Option<&[String]>) -> bool {
+    let own = format!("Pilune Helper {sid}");
+    names.is_some_and(|names| names.iter().all(|name| {
+        !name.starts_with("Pilune Helper ") || *name == own
+    }))
+}
+
+fn task_names(folder: &ITaskFolder) -> Result<Vec<String>> {
+    // SAFETY: Đọc cả tác vụ ẩn trong cùng apartment. Thiếu bất kỳ tên nào thì giữ file.
+    unsafe {
+        let tasks = folder.GetTasks(TASK_ENUM_HIDDEN.0)?;
+        (1..=tasks.Count()?)
+            .map(|i| {
+                let name = tasks.get_Item(&VARIANT::from(i))?.Name()?;
+                String::from_utf16(&name).map_err(|_| Error::from(E_INVALIDARG))
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn regression_shared_helper() {
+    let own = "S-1-5-21-1";
+    assert!(can_remove_helper(own, Some(&[])));
+    assert!(can_remove_helper(own, Some(&["Pilune Helper S-1-5-21-1".into(), "Other".into()])));
+    assert!(!can_remove_helper(own, Some(&["Pilune Helper S-1-5-21-10".into()])));
+    assert!(!can_remove_helper(own, None));
+}
+
 pub fn setup_helper(enable: bool, caller: &str) -> io::Result<()> {
     use std::os::windows::fs::MetadataExt;
     // Quản trị viên khác duyệt hộ thì tác vụ sẽ mang quyền sai người, nên không cài. Gỡ thì ai có quyền cũng gỡ được.
@@ -601,13 +630,19 @@ pub fn setup_helper(enable: bool, caller: &str) -> io::Result<()> {
     // Giữ file của chính mình ngay từ đầu, trước mọi việc có thể kéo dài.
     let src = if enable { Some(own_image()?) } else { None };
     // Bật lại hay cập nhật cũng gỡ bản cũ trước, để tác vụ và file luôn do lần này tạo ra.
-    com(|| {
+    let remove = com(|| {
+        let (_, folder) = scheduler()?;
         // SAFETY: Chỉ xoá tác vụ do Pilune đăng ký. Chưa có thì thôi.
-        match unsafe { scheduler()?.1.DeleteTask(&task_name(&sid), 0) } {
-            Err(e) if e.code() != ERROR_FILE_NOT_FOUND.to_hresult() => Err(e),
-            _ => Ok(()),
+        if let Err(e) = unsafe { folder.DeleteTask(&task_name(&sid), 0) }
+            && e.code() != ERROR_FILE_NOT_FOUND.to_hresult()
+        {
+            return Err(e);
         }
+        Ok(enable || can_remove_helper(&sid, task_names(&folder).ok().as_deref()))
     })?;
+    if !remove {
+        return Ok(());
+    }
     let path = installed_path()?;
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     protected_path(&program_files()?)?;

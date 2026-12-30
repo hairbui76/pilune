@@ -1,6 +1,6 @@
 use pilune_core::t;
 use pilune_core::{
-    color::{BLACK, MUTED, Theme, WARN, WHITE},
+    color::{BLACK, Color, MUTED, Theme, WARN, WHITE},
     term::{Cmd, Question, State, Tabs},
 };
 use pilune_platform::term::{
@@ -337,7 +337,9 @@ pub fn frame(
         .button(t!("Ghim terminal", "Pin terminal"), Cmd::Pin),
     );
     let head = row(buttons).size(r.w - 24., 32.).align(Align::Center);
-    let body = col([head, grid::grid(rows, r.w - 24., h)])
+    let grid = grid::grid(rows, r.w - 24., h);
+    let grid = if theme.surface.light { grid.bg(Color::rgb(0x151619)) } else { grid };
+    let body = col([head, grid])
         .gap(8.)
         .pad(12., 8., 12., 8.)
         .size(r.w, r.h)
@@ -370,12 +372,17 @@ pub fn frame(
     } else {
         body
     };
+    let mut content = content;
+    if theme.surface.light {
+        crate::frames::light_content(&mut content);
+    }
     Frame {
         id: Key::of("terminal"),
         rect: r,
         radius: rad,
         fill: Fill::Color(theme.deep),
         shadow: Shadow::Large,
+        background_opacity: 1.,
         opacity: 1.,
         from: Some(from),
         into: Some(from),

@@ -938,6 +938,9 @@ mod tests {
                 if items.iter().any(|i| i.origin == Origin::HyperDownload && i.name == "via-hd.zip"))
         });
         assert!(seen.is_some(), "bật use_hyperdownload phải giao liên kết thường cho hyperdownload");
+        // The snapshot goes out just before the poll starts.
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while !mgr.is_polling_hyper() && std::time::Instant::now() < end { thread::sleep(Duration::from_millis(5)); }
         assert!(mgr.is_polling_hyper(), "đang có lượt tải hyperdownload phải duy trì nhịp hỏi dù thẻ đóng");
 
         drop(mgr);

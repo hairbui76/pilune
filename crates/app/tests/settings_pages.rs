@@ -7,23 +7,33 @@ fn common_queries_land_on_the_right_control() {
     let ink = Ink::new().unwrap();
     let app = pilune_core::sample::app(&|name| sample_pic(&ink, name));
     let cx = Cx::new(&app, 0, &ink);
+    for (query, name) in [
+        ("alt tab", "Dùng bảng chuyển cửa sổ Alt+Tab của Pilune"),
+        ("xem trước", "Kiểu Alt+Tab"),
+        ("preview", "Kiểu Alt+Tab"),
+        ("cỡ", "Cỡ Alt+Tab"),
+        ("size", "Cỡ Alt+Tab"),
+    ] {
+        assert!(search_index_hits(&cx, query).contains(&(Tab::Switch, name.to_owned())), "{query}");
+    }
     for (query, tab, name) in [
-        ("lich google", Tab::Clock, "Nối thêm lịch"),
-        ("chan app", Tab::Alerts, "Chặn ứng dụng"),
-        ("dat lai tu dau", Tab::Privacy, "Đặt lại từ đầu"),
-        ("to chu", Tab::Look, "Cỡ giao diện"),
+        ("ngon ngu", Tab::Language, "Ngôn ngữ"),
+        ("language", Tab::Language, "Ngôn ngữ"),
+        ("hide bar", Tab::Bar, "Tự ẩn thanh"),
+        ("mute app", Tab::Alerts, "Ứng dụng không hiện thông báo"),
+        ("bigger text", Tab::Text, "Cỡ chữ và giao diện"),
+        ("lich google", Tab::Calendar, "Nối lịch Google, Outlook hoặc iCal"),
+        ("chan app", Tab::Alerts, "Ứng dụng không hiện thông báo"),
+        ("dat lai tu dau", Tab::Backup, "Đặt lại từ đầu"),
+        ("to chu", Tab::Text, "Cỡ chữ và giao diện"),
         ("ẩn thanh", Tab::Bar, "Tự ẩn thanh"),
-        ("notch", Tab::Pill, "Dáng của pill"),
-        ("chỉnh notch", Tab::Pill, "Dáng của pill"),
-        ("tai thỏ", Tab::Pill, "Dáng của pill"),
-        ("tat nhac", Tab::Music, "Lời bài hát"),
+        ("notch", Tab::Pill, "Dáng Pill / Notch"),
+        ("chỉnh notch", Tab::Pill, "Dáng Pill / Notch"),
+        ("tai thỏ", Tab::Pill, "Dáng Pill / Notch"),
+        ("tat nhac", Tab::Music, "Hiện lời bài hát chạy theo nhạc"),
         ("thong bao", Tab::Alerts, "Chỉ hiện thông báo trên pill"),
     ] {
-        assert_eq!(
-            search_index_hits(&cx, query).first(),
-            Some(&(tab, name.to_owned())),
-            "{query}"
-        );
+        assert_eq!(search_index_hits(&cx, query).first(), Some(&(tab, name.to_owned())), "{query}");
     }
 }
 
@@ -52,19 +62,19 @@ fn original_literal_config_keys_remain_in_the_settings_view() {
         keys volume ctrl_shift_esc block_win_in_games win_a win_b win_n win_s win_v win_x
         pill hide_banners notice_icon notice_pop hide_after ignored_apps reserve_space shape notice_seconds stay_for_music edge open_by download_notices
         permissions admin
-        start alt_tab_this_screen alt_tab_this_workspace alt_tab alt_tab_delay pinned_only search_engines project_folders win_key terminal web_search
+        start alt_tab_this_screen alt_tab_this_workspace alt_tab alt_tab_delay alt_tab_style alt_tab_titles alt_tab_hints pinned_only search_engines project_folders win_key terminal web_search
         t3code enabled
         task_manager history
         downloads use_hyperdownload folder
         terminal enabled height font font_size shortcut admin shell
-        bar hidden_screens apps_per_screen desktop_corner wheel other_screens notices_on fullscreen reveal_delay slide auto_hide position
+        bar hidden_screens apps_per_screen desktop_corner locked wheel other_screens notices_on fullscreen reveal_delay slide auto_hide position
         coding_time apps enabled
         screen_time enabled
         weather place
         news sources
         chat api enabled provider
     ";
-    let source: String = include_str!("../src/view/settings.rs")
+    let source: String = concat!(include_str!("../src/view/settings.rs"), include_str!("../src/view/settings/overview.rs"))
         .replace(".into()", "")
         .split_whitespace()
         .collect();
@@ -72,10 +82,7 @@ fn original_literal_config_keys_remain_in_the_settings_view() {
         let mut words = line.split_whitespace();
         let section = words.next().unwrap();
         for key in words {
-            assert!(
-                source.contains(&format!(r#""{section}","{key}""#)),
-                "{section}.{key}"
-            );
+            assert!(source.contains(&format!(r#""{section}","{key}""#)), "{section}.{key}");
         }
     }
 }
@@ -91,12 +98,9 @@ fn page_reset_and_undo_are_reachable_from_rendered_buttons() {
     use pilune_ui::node::{Kind, Node};
 
     fn has(n: &Node<Action>, action: &Do) -> bool {
-        n.on.iter()
-            .any(|(_, a)| matches!(a, Action::Settings(d) if d == action))
+        n.on.iter().any(|(_, a)| matches!(a, Action::Settings(d) if d == action))
             || match &n.kind {
-                Kind::Row(v) | Kind::Col(v) | Kind::Stack(v) => {
-                    v.iter().any(|node| has(node, action))
-                }
+                Kind::Row(v) | Kind::Col(v) | Kind::Stack(v) => v.iter().any(|node| has(node, action)),
                 _ => false,
             }
     }

@@ -86,6 +86,42 @@ pub(super) fn start(ctx: &Ctx) -> Box<dyn Source> {
     Box::new(DisksSource { opened, _poll: poll })
 }
 
+struct DisksBusySource {
+    _poll: PollHandle,
+}
+
+impl Source for DisksBusySource {}
+
+/// Poll busiest fixed-disk utilization for the bar (`disk_busy` source).
+pub(super) fn start_busy(ctx: &Ctx) -> Box<dyn Source> {
+    let emit = ctx.emit.clone();
+    let mut prev_perf: Option<(Instant, Vec<(u32, PerfRow)>)> = None;
+    let mut last: Option<u8> = None;
+    let poll = ctx.worker.on_bar(1, move || {
+        // SAFETY: Returns a bitmask of logical drive letters.
+        let mask = unsafe { GetLogicalDrives() };
+        let letters: Vec<String> = (0..26u8)
+            .filter(|i| (mask & (1 << i)) != 0)
+            .map(|i| format!("{}:", (b'A' + i) as char))
+            .collect();
+        let letter_refs: Vec<&str> = letters.iter().map(String::as_str).collect();
+        let curr = read_disk_perf(&letter_refs);
+        let now = Instant::now();
+        let busy = if let Some((t, prev)) = prev_perf.replace((now, curr.clone())) {
+            let secs = now.duration_since(t).as_secs_f64();
+            disk_activity_delta(&prev, &curr, secs).map(|a| a.busy.round() as u8)
+        } else {
+            None
+        };
+        let busy = busy.unwrap_or(0);
+        if last != Some(busy) {
+            last = Some(busy);
+            emit(Event::Widget(WidgetData::Machine(Data::DiskBusy(busy))));
+        }
+    });
+    Box::new(DisksBusySource { _poll: poll })
+}
+
 pub(crate) fn system_drive() -> String {
     let mut buf = [0u16; 260];
     // SAFETY: Bộ đệm UTF-16 đủ lớn cho đường dẫn Windows.

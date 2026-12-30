@@ -46,6 +46,7 @@ pub fn start_width(cx: &Cx) -> f32 {
 pub fn start(cx: &Cx) -> Node<Action> {
     let s = &cx.app.start;
     let w = start_width(cx);
+    if let Some(view) = super::panel::file_preview(cx, w, LIST_H) { return view; }
     let motion = if s.view == View::All { Motion::PageForward } else { Motion::PageBack };
     let (name, body, foot) = if !s.found.is_empty() {
         ("start/found", found(cx), 14.0)
@@ -62,7 +63,8 @@ pub fn start(cx: &Cx) -> Node<Action> {
     } else {
         kids.push(footer(cx));
     }
-    let page = col(kids).w(Len::Px(w));
+    let mut page = col(kids).w(Len::Px(w));
+    super::button_feedback(&mut page, None);
     // Menu của một app nằm ở cửa sổ khác, nên bấm vào chỗ trống của Start phải tự đóng nó.
     if s.menu.is_none() {
         return page;
@@ -111,6 +113,9 @@ fn kbd_enter(prefix: Option<&str>) -> Node<Action> {
 }
 
 fn app_icon(cx: &Cx, id: &str, size: f32) -> Node<Action> {
+    if let Some((_, icon)) = cx.app.browser_profiles.get(id) {
+        return picture(Some(cx.app.custom_icons.get(id).unwrap_or(icon)), size);
+    }
     let running = || cx.app.apps.iter().find(|a| a.id == id).and_then(|a| a.icon.as_ref());
     picture(cx.app.start.icons.get(id).or_else(running), size)
 }
@@ -120,6 +125,7 @@ fn picture(p: Option<&Pic>, size: f32) -> Node<Action> {
 }
 
 fn app_name<'a>(cx: &Cx<'a>, id: &'a str) -> &'a str {
+    if let Some((name, _)) = cx.app.browser_profiles.get(id) { return name }
     cx.app.start.apps.iter().find(|a| a.id == id).map_or(id, |a| &a.name)
 }
 
@@ -273,7 +279,7 @@ fn file_state(cx: &Cx, f: &FileHit) -> String {
 }
 
 fn file(cx: &Cx, f: &FileHit, hot: bool) -> Node<Action> {
-    row([icon(file_icon(f.kind), 20.0).color(MUTED), two_lines(&f.name, &file_state(cx, f))])
+    let row = row([icon(file_icon(f.kind), 20.0).color(MUTED), two_lines(&f.name, &file_state(cx, f))])
         .size(COLUMN, 46.0)
         .gap(12.0)
         .pad(12.0, 0.0, 12.0, 0.0)
@@ -281,6 +287,8 @@ fn file(cx: &Cx, f: &FileHit, hot: bool) -> Node<Action> {
         .bg(if hot { HOT } else { WHITE.alpha(0.0) })
         .hover(HOT)
         .button(&f.name, Action::FileOpen(f.path.clone()))
+        .on(Gesture::Preview, Action::PreviewFile(f.path.clone()));
+    if hot { row.on(Gesture::DefaultPreview, Action::PreviewFile(f.path.clone())) } else { row }
 }
 
 // ---- Tất cả ứng dụng ----
@@ -346,7 +354,8 @@ fn every_app(cx: &Cx) -> Node<Action> {
 
 fn listed(cx: &Cx, i: usize, app: &Installed) -> Node<Action> {
     let hot = cx.app.start.picked == Some(i);
-    let name = ellipsis(&app.name, 14.0, 600);
+    let label = cx.app.browser_profiles.get(&app.id).map_or(&app.name, |p| &p.0);
+    let name = ellipsis(label, 14.0, 600);
     let mut kids = vec![app_icon(cx, &app.id, 22.0)];
     if is_new(app, cx.app.unix()) {
         kids.extend([name, blank(6.0, 6.0).bg(cx.theme().accent).radius(3.0)]);
@@ -360,7 +369,7 @@ fn listed(cx: &Cx, i: usize, app: &Installed) -> Node<Action> {
         .pad(9.0, 0.0, 9.0, 0.0)
         .radius(12.0)
         .hover(HOT)
-        .button(&app.name, Action::AppOpen(app.id.clone()))
+        .button(label, Action::AppOpen(app.id.clone()))
         .on(Gesture::Right, Action::StartMenu(Some(app.id.clone())));
     // Chỉ dòng đang chọn hoặc đang mở menu mới cần khoá: hàng trăm lớp riêng thì tốn bộ nhớ vô ích.
     let menu = cx.app.start.menu.as_ref() == Some(&app.id);
@@ -492,6 +501,8 @@ fn result(cx: &Cx, i: usize, f: &Found, w: f32) -> Node<Action> {
         .button(l.name, Action::StartRun(i))
         .on(Gesture::Enter, Action::StartPick(Some(i)));
     match f {
+        Found::File(file) if i == cx.app.start.picked.unwrap_or(0) && file.kind != FileKind::Folder =>
+            n.on(Gesture::DefaultPreview, Action::PreviewFile(file.path.clone())),
         Found::App(id) => n
             .key(Key::at("start-app", id), Motion::Slide)
             .on(Gesture::Right, Action::StartMenu(Some(id.clone()))),
@@ -634,6 +645,14 @@ fn detail_pane(cx: &Cx, picked: usize, f: &Found) -> Node<Action> {
                 key: Some(None),
                 action: Action::FileOpen(f.path.clone()),
             });
+            if f.kind != FileKind::Folder {
+                actions.push(DetailAction {
+                    icon: "f-document",
+                    label: t!("Xem nhanh (F3)", "Preview (F3)"),
+                    key: None,
+                    action: Action::PreviewFile(f.path.clone()),
+                });
+            }
             actions.push(DetailAction {
                 icon: "f-folder-open",
                 label: t!("Mở thư mục chứa", "Open folder"),

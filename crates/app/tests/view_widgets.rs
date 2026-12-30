@@ -263,6 +263,12 @@ fn a_carried_cluster_keeps_its_frame_and_leaves_a_gap() {
     let mut app = app(&ink);
     app.config.bar.left = vec!["machine".into()];
     app.config.bar.right = vec!["apps".into(), "disks".into()];
+    let draggable = |app: &App| pilune::frames::bar(&Cx::new(app, 0, &ink), 1920.0).0.iter()
+        .filter(|f| f.content.sort.is_some()).count();
+    assert!(draggable(&app) >= 3);
+    app.config.bar.locked = true;
+    assert_eq!(draggable(&app), 0);
+    app.config.bar.locked = false;
     let bar = |app: &App| pilune::frames::bar(&Cx::new(app, 0, &ink), 1920.0).0;
     let find = |frames: &[pilune_ui::Frame<Action>], id: &str| {
         frames.iter().find(|f| f.content.sort.as_ref().is_some_and(|s| s.id == code(id))).map(|f| (f.rect, f.opacity))
@@ -295,6 +301,32 @@ fn a_carried_cluster_keeps_its_frame_and_leaves_a_gap() {
 }
 
 #[test]
+fn a_cluster_returns_to_the_empty_right_side_next_to_the_pill() {
+    use pilune_core::msg::{Msg, Sorted};
+    use pilune_core::settings::{Do, RIGHT_END, code};
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.bar.left = vec!["machine".into()];
+    app.config.bar.right = vec!["disks".into()];
+    let step = |app: &mut App, step| {
+        app.on(app.now + 1, Msg::Do(0, Action::Settings(Do::Sort { id: code("disks"), step, bar: true })));
+    };
+    let home = |app: &App, id: u64| {
+        let frames = pilune::frames::bar(&Cx::new(app, 0, &ink), 1920.0).0;
+        frames.iter().find(|f| f.content.sort.as_ref().is_some_and(|s| s.id == id)).map(|f| f.rect.x)
+    };
+    let before = home(&app, code("disks")).unwrap();
+    step(&mut app, Sorted::Start);
+    assert_eq!(home(&app, RIGHT_END), None);
+    step(&mut app, Sorted::Near(code("machine"), true));
+    // Only Status is left, resting in its corner. The way back starts where the cluster was.
+    assert!((home(&app, RIGHT_END).unwrap() - before).abs() < 1.0);
+    step(&mut app, Sorted::Near(RIGHT_END, false));
+    step(&mut app, Sorted::Drop);
+    assert_eq!((home(&app, code("disks")), app.config.bar.right.len()), (Some(before), 1));
+}
+
+#[test]
 fn every_settings_page_fits_its_window() {
     use pilune_core::settings::{Settings, Tab};
     let ink = Ink::new().unwrap();
@@ -323,13 +355,13 @@ fn long_settings_pages_split_offscreen_groups() {
     use pilune_core::settings::{Settings, Tab};
     let ink = Ink::new().unwrap();
     let app = app(&ink);
-    for tab in [Tab::Bar, Tab::Look] {
+    for tab in Tab::ALL_WITH_HELLO {
         let s = Settings { tab, advanced: true, ..Settings::default() };
         let n = view::settings::settings(&Cx::new(&app, 0, &ink), &s);
         let laid = layout(&ink, &n, 1200., 3000.);
         let mut far = 0;
         walk(&n, &laid, &mut |node, l| {
-            if node.scroll && let Kind::Col(rows) = &node.kind {
+            if node.scroll && l.rect.w > 600. && let Kind::Col(rows) = &node.kind {
                 for (row, pos) in rows.iter().zip(&l.kids) {
                     if pos.rect.y >= l.rect.y + 2. * l.rect.h {
                         assert!(row.key.is_some(), "{tab:?}");
@@ -338,6 +370,8 @@ fn long_settings_pages_split_offscreen_groups() {
                 }
             }
         });
-        assert!(far > 0, "{tab:?}");
+        if matches!(tab, Tab::Look | Tab::Widgets) {
+            assert!(far > 0, "{tab:?}");
+        }
     }
 }

@@ -17,6 +17,7 @@ use crate::color::Color;
 use crate::data::{Ms, Pic, TimerKind, Unix};
 use crate::fmt;
 use crate::msg::{Action, Card, Effect, Page, Place};
+use crate::settings::Part;
 
 pub mod chat;
 pub mod billing;
@@ -67,6 +68,8 @@ pub enum Tone {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Bit {
     Glyph(Glyph),
+    /// An icon with the red mark of something new.
+    New(Glyph),
     Text(String, Tone),
     /// Số hay đổi: chỉ chữ số nào đổi mới trượt.
     Number(String),
@@ -722,6 +725,12 @@ impl App {
     pub(crate) fn widgets_after(&mut self, fx: &mut Vec<Effect>) {
         machine::after(self, fx);
         let mut on: Vec<WidgetId> = if self.away { vec![] } else { self.on_bar().collect() };
+        if !self.away
+            && self.side_of("machine").is_some()
+            && self.bar_parts("machine").iter().any(|(p, shown)| *shown && *p == Part::Disk)
+        {
+            on.push(intern("disk_busy"));
+        }
         if self.tile_visible("file_sort") {
             on.push("file_sort");
         }
@@ -819,5 +828,49 @@ mod tests {
         assert!(fx.iter().any(|e| matches!(e, Effect::Widgets(_, Some("weather")))));
         let fx = app.on(40, Msg::Do(0, Action::Dismiss));
         assert!(fx.iter().any(|e| matches!(e, Effect::Widgets(_, None))));
+    }
+
+    #[test]
+    fn disk_busy_source_only_when_disk_part_is_on_the_bar() {
+        use crate::config::Config;
+        use crate::data::Saved;
+        use crate::msg::Msg;
+        use crate::settings::Part;
+
+        let mut app = App::new(Config::default(), Saved::default());
+        app.config.bar.left = vec!["machine".into()];
+        let id = intern("machine");
+        let mut fx = Vec::new();
+        app.widgets_after(&mut fx);
+        assert!(!app.widgets.wanted.0.contains(&"disk_busy"));
+
+        app.on(1, Msg::Do(0, crate::msg::Action::Settings(crate::settings::Do::Part(id, Part::Disk))));
+        assert!(app.widgets.wanted.0.contains(&"disk_busy"));
+
+        app.on(2, Msg::Do(0, crate::msg::Action::Settings(crate::settings::Do::Part(id, Part::Disk))));
+        assert!(!app.widgets.wanted.0.contains(&"disk_busy"));
+    }
+
+    #[test]
+    fn disk_busy_clears_when_hidden_from_the_bar() {
+        use crate::config::Config;
+        use crate::data::Saved;
+        use crate::msg::{Event, Msg};
+        use crate::settings::Part;
+        use machine::Data;
+
+        let mut app = App::new(Config::default(), Saved::default());
+        app.config.bar.left = vec!["machine".into()];
+        app.config.machine.show = vec!["cpu".into(), "disk".into()];
+        let id = intern("machine");
+        let mut fx = Vec::new();
+        app.widgets_after(&mut fx);
+        app.on(10, Msg::Event(Event::Widget(crate::widget::Data::Machine(Data::DiskBusy(42)))));
+        assert_eq!(app.widgets.machine.disk_busy, Some(42));
+
+        app.on(20, Msg::Do(0, crate::msg::Action::Settings(crate::settings::Do::Part(id, Part::Disk))));
+        fx.clear();
+        app.widgets_after(&mut fx);
+        assert_eq!(app.widgets.machine.disk_busy, None);
     }
 }

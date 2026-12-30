@@ -53,6 +53,10 @@ pub fn parse_shortcut(text: &str) -> Option<Shortcut> {
         }
     }
     let (code, standalone_ok) = vk?;
+    // Leave layout and IME shortcuts to Windows.
+    if code == 0x20 && (win || (ctrl && !alt)) {
+        return None;
+    }
     if !standalone_ok && !(ctrl || alt || win) {
         return None;
     }
@@ -1316,6 +1320,10 @@ mod tests {
             parse_shortcut("PrintScreen"),
             Some(Shortcut { ctrl: false, alt: false, shift: false, win: false, vk: 0x2C })
         );
+        for reserved in ["Win+Space", "Win+Shift+Space", "Ctrl+Space", "Ctrl+Shift+Space"] {
+            assert_eq!(parse_shortcut(reserved), None);
+        }
+        assert!(parse_shortcut("Ctrl+Alt+Space").is_some());
         assert_eq!(parse_shortcut("S"), None);
         assert_eq!(parse_shortcut("Alt+Left").map(|s| s.vk), Some(0x25));
         assert_eq!(parse_shortcut("Alt+,").map(|s| s.vk), Some(0xBC));

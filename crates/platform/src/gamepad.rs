@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use pilune_core::data::DeviceKind;
 use pilune_core::t;
 use pilune_core::widget::machine::{BatteryLevel, DeviceBattery};
+use windows::Foundation::Collections::IVectorView;
 use windows::Gaming::Input::RawGameController as Pad;
 use windows::System::Power::BatteryStatus;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -63,6 +64,7 @@ const PID_JOYCON_GRIP: u16 = 0x200E;
 
 const PS_INPUT_CRC32_SEED: u8 = 0xA1;
 
+const MAX_CONTROLLERS: u32 = 64;
 const XUSER_MAX_COUNT: u8 = 4;
 const BATTERY_DEVTYPE_GAMEPAD: u8 = 0x00;
 const BATTERY_TYPE_DISCONNECTED: u8 = 0x00;
@@ -183,6 +185,13 @@ struct CachedHid {
     silent_until: Option<Instant>,
 }
 
+/// Reads a WinRT list by index. The iterator of the windows crate calls `GetMany` until it returns nothing, but the
+/// controller list of Windows keeps returning the same controllers, so iterating it never ends and fills the memory.
+fn items<T: windows::core::RuntimeType + 'static>(list: &IVectorView<T>) -> Vec<T> {
+    let count = list.Size().unwrap_or(0).min(MAX_CONTROLLERS);
+    (0..count).filter_map(|i| list.GetAt(i).ok()).collect()
+}
+
 /// Stateful gamepad battery reader shared across refreshes on the battery watcher thread.
 #[derive(Default)]
 pub(crate) struct Reader {
@@ -219,7 +228,7 @@ impl Reader {
     }
 
     fn detect(&mut self, now: Instant) -> Vec<DetectedPad> {
-        let raw_pads: Vec<Pad> = Pad::RawGameControllers().map(|v| v.into_iter().collect()).unwrap_or_default();
+        let raw_pads = Pad::RawGameControllers().map(|v| items(&v)).unwrap_or_default();
         let raw_ids: Vec<(u16, u16)> = raw_pads
             .iter()
             .filter_map(|p| Some((p.HardwareVendorId().ok()?, p.HardwareProductId().ok()?)))
@@ -1098,6 +1107,40 @@ fn merge_controllers(bt_list: &mut Vec<DeviceBattery>, pads: Vec<DetectedPad>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_collections::{IIterable, IIterable_Impl, IIterator, IIterator_Impl, IVectorView_Impl};
+    use windows::core::{Ref, Result, implement};
+
+    /// Like the controller list of Windows: `GetMany` never moves forward.
+    #[implement(IVectorView<i32>, IIterable<i32>)]
+    struct Stuck;
+    #[implement(IIterator<i32>)]
+    struct StuckIter;
+
+    impl IIterable_Impl<i32> for Stuck_Impl {
+        fn First(&self) -> Result<IIterator<i32>> { Ok(StuckIter.into()) }
+    }
+    impl IVectorView_Impl<i32> for Stuck_Impl {
+        fn GetAt(&self, i: u32) -> Result<i32> { Ok(i as i32 + 7) }
+        fn Size(&self) -> Result<u32> { Ok(2) }
+        fn IndexOf(&self, _: Ref<i32>, _: &mut u32) -> Result<bool> { Ok(false) }
+        fn GetMany(&self, _: u32, _: &mut [i32]) -> Result<u32> { Ok(0) }
+    }
+    impl IIterator_Impl<i32> for StuckIter_Impl {
+        fn Current(&self) -> Result<i32> { Ok(7) }
+        fn HasCurrent(&self) -> Result<bool> { Ok(true) }
+        fn MoveNext(&self) -> Result<bool> { Ok(true) }
+        fn GetMany(&self, out: &mut [i32]) -> Result<u32> {
+            out[..2].copy_from_slice(&[7, 8]);
+            Ok(2)
+        }
+    }
+
+    #[test]
+    fn a_list_that_never_ends_is_read_once() {
+        let list: IVectorView<i32> = Stuck.into();
+        assert_eq!(list.clone().into_iter().take(1000).count(), 1000, "the list must reproduce the endless iterator");
+        assert_eq!(items(&list), [7, 8]);
+    }
 
     fn stamp_ps_crc(frame: &mut [u8]) {
         let split = frame.len() - 4;

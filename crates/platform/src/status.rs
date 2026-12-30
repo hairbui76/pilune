@@ -8,9 +8,10 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Condvar, Mutex, Once};
 
+use std::path::Path;
 use std::time::Duration;
 
 use pilune_core::data::{Battery, Clock, Net, Privacy, Volume};
@@ -55,7 +56,9 @@ use windows::Win32::NetworkManagement::WiFi::{
 };
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
+    FindFirstChangeNotificationW, FindNextChangeNotification, GetFileVersionInfoSizeW,
+    GetFileVersionInfoW, VerQueryValueW,
 };
 use windows::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
 use windows::Win32::System::Com::{
@@ -85,7 +88,7 @@ use windows::Win32::System::SystemServices::{
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentThreadId, INFINITE, OpenProcess, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
-    RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEDEFAULT, WT_EXECUTEONLYONCE,
+    RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEDEFAULT, WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE,
 };
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -106,7 +109,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
-use windows::core::{BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, GUID, HSTRING, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR, w};
 
 use crate::worker::Worker;
 
@@ -314,18 +317,18 @@ fn maybe_destroy_host() {
     }
 }
 
-fn sync_fg_hook_on_ui_thread() {
-    let need_hook = HOST.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .is_some_and(|inner| !inner.status_slots.is_empty())
-    }) && keyboard_layout_count() >= 2;
-
+/// Return the host that can receive delayed keyboard updates.
+fn sync_fg_hook_on_ui_thread(multiple: bool) -> Option<HWND> {
     HOST.with(|cell| {
         let mut borrow = cell.borrow_mut();
-        let Some(inner) = borrow.as_mut() else {
-            return;
-        };
+        let inner = borrow.as_mut()?;
+        let need_hook = multiple && !inner.status_slots.is_empty();
+        if !need_hook && KEYBOARD_READS.replace(0) != 0 {
+            // SAFETY: Timer belongs to the hidden window on this thread.
+            unsafe {
+                let _ = KillTimer(Some(inner.hwnd), TIMER_KEYBOARD);
+            }
+        }
         match (need_hook, inner.fg_hook) {
             (true, None) => {
                 // SAFETY: Hook out-of-context chỉ chạy trong vòng lặp tin luồng giao diện khi có >= 2 bàn phím.
@@ -353,7 +356,8 @@ fn sync_fg_hook_on_ui_thread() {
             }
             _ => {}
         }
-    });
+        need_hook.then_some(inner.hwnd)
+    })
 }
 
 unsafe extern "system" fn fg_win_event_proc(
@@ -362,24 +366,11 @@ unsafe extern "system" fn fg_win_event_proc(
     _hwnd: HWND,
     _id_object: i32,
     _id_child: i32,
-    event_thread: u32,
+    _event_thread: u32,
     _event_time: u32,
 ) {
-    let slots = HOST.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|h| h.status_slots.clone())
-            .unwrap_or_default()
-    });
-    for slot in slots {
-        let to_emit = {
-            let mut st = slot.borrow_mut();
-            st.poll_keyboard(Some(event_thread))
-        };
-        if let Some((emit, kbd)) = to_emit {
-            emit(Event::Keyboard(kbd));
-        }
-    }
+    // An asynchronous foreground event may refer to an old window or a UWP frame.
+    reread_keyboard(keyboard_layout_count() >= 2);
 }
 
 fn is_wallpaper_setting_change(wparam: usize, lparam: isize) -> bool {
@@ -416,6 +407,8 @@ fn wallpaper_touched(hwnd: HWND) {
 pub(crate) struct WallpaperHook {
     /// Đổi riêng hình nền một màn hình thì Windows không gửi tin nào, chỉ ghi vào khoá này.
     _watch: Option<RegWatch>,
+    _we_reg: Option<RegWatch>,
+    _we_dir: Option<DirWatch>,
     token: u64,
     ui_tid: u32,
     hwnd: isize,
@@ -433,13 +426,24 @@ pub(crate) fn register_wallpaper_hook(on_change: impl Fn() + 'static) -> Option<
     // SAFETY: Đọc mã luồng hiện tại.
     let ui_tid = unsafe { GetCurrentThreadId() };
     let host = hwnd.0 as isize;
-    let watch = RegWatch::start(HKEY_CURRENT_USER, r"Control Panel\Desktop", false, Arc::new(AtomicBool::new(false)), move || {
+    let post: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         // SAFETY: Chỉ gửi một tin số nguyên. Cửa sổ đã huỷ thì Windows trả lỗi, không sao cả.
         unsafe {
             let _ = PostMessageW(Some(HWND(host as *mut c_void)), WM_APP_WALLPAPER, WPARAM(0), LPARAM(0));
         }
     });
-    Some(WallpaperHook { _watch: watch, token, ui_tid, hwnd: host })
+    let watch = RegWatch::start(HKEY_CURRENT_USER, r"Control Panel\Desktop", false, Arc::new(AtomicBool::new(false)), {
+        let post = post.clone();
+        move || post()
+    });
+    let (we_reg, we_dir) = crate::wallpaper_engine::install_dir().map_or((None, None), |dir| {
+        let (on_reg, on_file) = (post.clone(), post.clone());
+        let dead = Arc::new(AtomicBool::new(false));
+        // Wallpaper Engine writes to its key as it starts, and to config.json when the wallpaper changes.
+        let reg = RegWatch::start(HKEY_CURRENT_USER, r"Software\WallpaperEngine", false, dead, move || on_reg());
+        (reg, DirWatch::start(&dir, move || on_file()))
+    });
+    Some(WallpaperHook { _watch: watch, _we_reg: we_reg, _we_dir: we_dir, token, ui_tid, hwnd: host })
 }
 
 fn remove_wallpaper_slot(token: u64) {
@@ -548,7 +552,7 @@ fn remove_status_slot(token: u64) {
     if let Some(slot) = removed {
         slot.borrow_mut().teardown();
     }
-    sync_fg_hook_on_ui_thread();
+    sync_fg_hook_on_ui_thread(keyboard_layout_count() >= 2);
     maybe_destroy_host();
 }
 
@@ -576,7 +580,9 @@ unsafe extern "system" fn host_wnd_proc(
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_KEYBOARD {
-                let left = KEYBOARD_READS.get().saturating_sub(1);
+                let Some(left) = KEYBOARD_READS.get().checked_sub(1) else {
+                    return LRESULT(0); // Already queued when the timer was cancelled.
+                };
                 KEYBOARD_READS.set(left);
                 if left == 0 {
                     // SAFETY: Gỡ hẹn giờ của chính cửa sổ này.
@@ -584,7 +590,7 @@ unsafe extern "system" fn host_wnd_proc(
                         let _ = KillTimer(Some(hwnd), TIMER_KEYBOARD);
                     }
                 }
-                reread_keyboard();
+                reread_keyboard(keyboard_layout_count() >= 2);
                 return LRESULT(0);
             }
             if wparam.0 == TIMER_WALLPAPER {
@@ -730,7 +736,9 @@ unsafe extern "system" fn host_wnd_proc(
             if is_wallpaper_setting_change(wparam.0, lparam.0) {
                 wallpaper_touched(hwnd);
             }
-            sync_fg_hook_on_ui_thread();
+            let multiple = keyboard_layout_count() >= 2;
+            sync_fg_hook_on_ui_thread(multiple);
+            let keyboard = read_keyboard(multiple);
             let slots = HOST.with(|c| {
                 c.borrow()
                     .as_ref()
@@ -740,7 +748,7 @@ unsafe extern "system" fn host_wnd_proc(
             for slot in slots {
                 let (rm_ev, kb_ev) = {
                     let mut st = slot.borrow_mut();
-                    (st.poll_reduced_motion(), st.poll_keyboard(None))
+                    (st.poll_reduced_motion(), st.poll_keyboard(&keyboard))
                 };
                 if let Some((emit, rm)) = rm_ev {
                     emit(Event::ReducedMotion(rm));
@@ -753,7 +761,6 @@ unsafe extern "system" fn host_wnd_proc(
         }
         WM_INPUTLANGCHANGE => {
             keyboard_changed();
-            return LRESULT(0);
         }
         WM_APP_AUDIO_REBIND => {
             release_peak();
@@ -942,16 +949,15 @@ impl StatusUi {
         Some((self.emit.clone(), reduced))
     }
 
-    fn poll_keyboard(&mut self, tid_hint: Option<u32>) -> Option<(Emit, Option<String>)> {
+    fn poll_keyboard(&mut self, kbd: &Option<String>) -> Option<(Emit, Option<String>)> {
         if self.dead.load(Ordering::Acquire) {
             return None;
         }
-        let kbd = read_keyboard(tid_hint);
-        if self.last_keyboard.as_ref() == Some(&kbd) {
+        if self.last_keyboard.as_ref() == Some(kbd) {
             return None;
         }
         self.last_keyboard = Some(kbd.clone());
-        Some((self.emit.clone(), kbd))
+        Some((self.emit.clone(), kbd.clone()))
     }
 
     fn rebind_audio(&mut self) -> Option<(Emit, Volume)> {
@@ -1837,6 +1843,68 @@ impl Drop for RegWatch {
             unsafe {
                 let _ = CloseHandle(self.ctx.event.as_handle());
             }
+        }
+    }
+}
+
+// ================================================================================================
+// Folder watch: FindFirstChangeNotificationW + RegisterWaitForSingleObject, no thread of its own
+// ================================================================================================
+
+struct DirWatchCtx {
+    handle: RawHandle,
+    /// Thread pool wait, 0 once somebody has taken the job of unregistering it.
+    wait: AtomicIsize,
+    on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Calls back, on a thread pool wait thread, when a file directly inside the folder changes.
+struct DirWatch(Arc<DirWatchCtx>);
+
+impl DirWatch {
+    fn start(dir: &Path, on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let filter = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
+        // SAFETY: The path is NUL-terminated UTF-16 that outlives the call.
+        let handle = unsafe { FindFirstChangeNotificationW(&HSTRING::from(dir.as_os_str()), false, filter) }.ok()?;
+        // From here on Drop closes the handle.
+        let watch = Self(Arc::new(DirWatchCtx {
+            handle: RawHandle::from_handle(handle),
+            wait: AtomicIsize::new(0),
+            on_change: Box::new(on_change),
+        }));
+        let mut wait = HANDLE::default();
+        let ctx = Arc::as_ptr(&watch.0) as *const c_void;
+        // The change handle stays signaled until it is armed again, so the callback runs on the wait thread itself.
+        // SAFETY: Drop unregisters the wait and waits for running callbacks before it frees `ctx`.
+        unsafe { RegisterWaitForSingleObject(&mut wait, handle, Some(dir_wait_cb), Some(ctx), INFINITE, WT_EXECUTEINWAITTHREAD) }.ok()?;
+        watch.0.wait.store(wait.0 as isize, Ordering::Release);
+        Some(watch)
+    }
+}
+
+unsafe extern "system" fn dir_wait_cb(param: *mut c_void, _timed_out: u8) {
+    // SAFETY: `param` is the DirWatchCtx, alive until Drop has unregistered this wait.
+    let ctx = unsafe { &*(param as *const DirWatchCtx) };
+    // SAFETY: The handle stays open until Drop closes it.
+    let armed = unsafe { FindNextChangeNotification(ctx.handle.as_handle()) }.is_ok();
+    (ctx.on_change)();
+    if !armed {
+        // The folder is gone and the handle stays signaled: stop, or this would run forever.
+        let wait = ctx.wait.swap(0, Ordering::AcqRel);
+        if wait != 0 {
+            // SAFETY: The swap makes this the only unregister. `None` does not wait for this very callback.
+            unsafe { let _ = UnregisterWaitEx(HANDLE(wait as *mut c_void), None); }
+        }
+    }
+}
+
+impl Drop for DirWatch {
+    fn drop(&mut self) {
+        let wait = self.0.wait.swap(0, Ordering::AcqRel);
+        // SAFETY: The swap makes this the only unregister, and it waits for running callbacks before the handle closes.
+        unsafe {
+            if wait != 0 { let _ = UnregisterWaitEx(HANDLE(wait as *mut c_void), Some(INVALID_HANDLE_VALUE)); }
+            let _ = FindCloseChangeNotification(self.0.handle.as_handle());
         }
     }
 }
@@ -2789,11 +2857,11 @@ fn keyboard_layout_count() -> i32 {
     unsafe { GetKeyboardLayoutList(None) }
 }
 
-fn read_keyboard(tid_hint: Option<u32>) -> Option<String> {
-    if keyboard_layout_count() <= 1 {
+fn read_keyboard(multiple: bool) -> Option<String> {
+    if !multiple {
         return None;
     }
-    let tid = tid_hint.unwrap_or_else(|| {
+    let tid = {
         // SAFETY: Lấy luồng của cửa sổ đang ở trên cùng để biết đúng ngôn ngữ đang gõ.
         unsafe {
             // App UWP gõ chữ ở cửa sổ con thuộc luồng khác với cửa sổ khung.
@@ -2806,7 +2874,7 @@ fn read_keyboard(tid_hint: Option<u32>) -> Option<String> {
                 GetWindowThreadProcessId(fg, None)
             }
         }
-    });
+    };
     // SAFETY: Đọc HKL của cửa sổ đang gõ (dự phòng luồng hiện tại nếu trả 0).
     let mut hkl = unsafe { GetKeyboardLayout(tid) };
     if hkl.0.is_null() && tid != 0 {
@@ -2852,7 +2920,8 @@ impl Status {
         let (clock, sec, ms) = read_clock();
         let battery = read_battery();
         let reduced = read_reduced_motion();
-        let keyboard = read_keyboard(None);
+        let multiple = keyboard_layout_count() >= 2;
+        let keyboard = read_keyboard(multiple);
 
         let mut initial_vol = None;
         if let Some(h) = hwnd {
@@ -2904,7 +2973,7 @@ impl Status {
                     inner.status_slots.push(ui);
                 }
             });
-            sync_fg_hook_on_ui_thread();
+            sync_fg_hook_on_ui_thread(multiple);
         }
 
         // Gửi giá trị ban đầu ngay khi khởi động.
@@ -3133,26 +3202,31 @@ fn key_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 
 /// Windows báo vừa đổi ngôn ngữ trước khi app đang gõ đổi xong, nên đọc lại thêm vài lần sau đó.
 pub(crate) fn keyboard_changed() {
-    sync_fg_hook_on_ui_thread();
-    reread_keyboard();
-    if let Some(hwnd) = HOST.with(|c| c.borrow().as_ref().map(|h| h.hwnd)) {
-        KEYBOARD_READS.set(KEYBOARD_REREADS);
-        // SAFETY: `hwnd` là cửa sổ của chính luồng này, hẹn giờ trùng mã thì đặt lại từ đầu.
-        unsafe {
-            let _ = SetTimer(Some(hwnd), TIMER_KEYBOARD, KEYBOARD_REREAD_MS, None);
-        }
-    }
+    refresh_keyboard(keyboard_layout_count() >= 2);
 }
 
-fn reread_keyboard() {
+fn refresh_keyboard(multiple: bool) {
+    if let Some(hwnd) = sync_fg_hook_on_ui_thread(multiple) {
+        // SAFETY: Reset the timer on this thread's hidden window.
+        let id = unsafe { SetTimer(Some(hwnd), TIMER_KEYBOARD, KEYBOARD_REREAD_MS, None) };
+        KEYBOARD_READS.set(if id == 0 { 0 } else { KEYBOARD_REREADS });
+    }
+    reread_keyboard(multiple);
+}
+
+fn reread_keyboard(multiple: bool) {
     let slots = HOST.with(|c| {
         c.borrow()
             .as_ref()
             .map(|h| h.status_slots.clone())
             .unwrap_or_default()
     });
+    if slots.is_empty() {
+        return;
+    }
+    let keyboard = read_keyboard(multiple);
     for slot in slots {
-        let ev = slot.borrow_mut().poll_keyboard(None);
+        let ev = slot.borrow_mut().poll_keyboard(&keyboard);
         if let Some((emit, kb)) = ev {
             emit(Event::Keyboard(kb));
         }
@@ -3161,16 +3235,32 @@ fn reread_keyboard() {
 
 /// Đổi sang bàn phím kế tiếp bằng `Win+Space`, để Windows tự đổi cho mọi app kể cả bộ gõ tiếng Nhật.
 pub fn next_keyboard() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_RWIN, VK_SHIFT};
+    // Do not combine the Windows shortcut with a held key, or release a user's Win key.
+    if keyboard_layout_count() < 2 || [VK_LWIN, VK_RWIN, VK_CONTROL, VK_MENU, VK_SHIFT, VK_SPACE]
+        .into_iter().any(|key| {
+            // SAFETY: only query physical key state.
+            unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+        }) {
+        return;
+    }
     let batch = [
         key_input(VK_LWIN, KEYEVENTF_EXTENDEDKEY),
         key_input(VK_SPACE, KEYBD_EVENT_FLAGS(0)),
         key_input(VK_SPACE, KEYEVENTF_KEYUP),
         key_input(VK_LWIN, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
     ];
-    // SAFETY: Mảng 4 phần tử INPUT hợp lệ suốt lời gọi đồng bộ SendInput.
+    // SAFETY: all slices contain only initialized INPUT values. If the batch is
+    // interrupted, release just the keys whose down events Windows accepted.
     unsafe {
-        let _ = SendInput(&batch, size_of::<INPUT>() as i32);
+        let size = size_of::<INPUT>() as i32;
+        match SendInput(&batch, size) {
+            1 | 3 => { let _ = SendInput(&batch[3..], size); }
+            2 => { let _ = SendInput(&batch[2..], size); }
+            _ => {}
+        }
     }
+    keyboard_changed();
 }
 
 /// Mở Start gốc của Windows bằng phím `Win` (chạy được cả khi taskbar bị ẩn).
@@ -3525,6 +3615,50 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_native_notifications_only_retry_for_multiple_layouts() {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        let worker = Worker::start();
+        let status = Status::start(&worker, Arc::new(|_| {}));
+        assert_ne!(status.hwnd, 0);
+        let hwnd = HWND(status.hwnd as *mut c_void);
+        let tick = || {
+            // SAFETY: Only dispatch to the test's own hidden host.
+            unsafe {
+                let _ = SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_KEYBOARD)), None);
+            }
+        };
+        let count = keyboard_layout_count();
+        keyboard_changed();
+        eprintln!("Windows layouts={count}, retries={}", KEYBOARD_READS.get());
+        assert_eq!(KEYBOARD_READS.get(), if count >= 2 { KEYBOARD_REREADS } else { 0 });
+        // Simulate layout availability without installing layouts or injecting keys.
+        refresh_keyboard(true);
+        assert_eq!(KEYBOARD_READS.get(), KEYBOARD_REREADS);
+        for left in (0..KEYBOARD_REREADS).rev() {
+            tick();
+            assert_eq!(KEYBOARD_READS.get(), left);
+        }
+        refresh_keyboard(true);
+        refresh_keyboard(false);
+        assert_eq!(KEYBOARD_READS.get(), 0);
+        HOST.with(|c| {
+            let host = c.borrow();
+            let host = host.as_ref().unwrap();
+            assert!(host.fg_hook.is_none());
+            let mut slot = host.status_slots[0].borrow_mut();
+            assert_eq!(slot.last_keyboard, Some(None));
+            slot.last_keyboard = None; // A queued tick must not repopulate this cache.
+        });
+        tick();
+        HOST.with(|c| {
+            assert!(c.borrow().as_ref().unwrap().status_slots[0].borrow().last_keyboard.is_none());
+        });
+        refresh_keyboard(true);
+        drop(status);
+        assert_eq!(KEYBOARD_READS.get(), 0);
+    }
+
+    #[test]
     fn keyboard_locale_to_short_code() {
         assert_eq!(lang_code_from_locale("en-US").as_deref(), Some("EN"));
         assert_eq!(lang_code_from_locale("vi-VN").as_deref(), Some("VI"));
@@ -3625,5 +3759,34 @@ mod tests {
         drop(status);
         // SAFETY: Cả hai đã bỏ đi nên cửa sổ ẩn phải bị huỷ sạch.
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    }
+
+    #[test]
+    fn dir_watch_fires_on_write_and_stops_after_drop() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let dir = std::env::temp_dir().join(format!("pilune-we-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let watch = DirWatch::start(&dir, move || {
+            h.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("dir watch");
+        std::fs::write(dir.join("touch.txt"), b"a").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while hits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(hits.load(Ordering::SeqCst) > 0);
+        drop(watch);
+        std::thread::sleep(Duration::from_millis(300));
+        let before = hits.load(Ordering::SeqCst);
+        std::fs::write(dir.join("touch2.txt"), b"b").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(hits.load(Ordering::SeqCst), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -205,6 +205,8 @@ pub struct State {
 
     pub drives: Vec<Drive>,
     pub disk_activity: Option<DiskActivity>,
+    /// Busiest fixed disk on the bar (`Part::Disk`), 0..=100.
+    pub disk_busy: Option<u8>,
 
     pub bin: Option<BinInfo>,
     pub bin_confirm_until: Option<Ms>,
@@ -253,6 +255,7 @@ pub enum Data {
     Ping(Option<u32>),
     Drives(Vec<Drive>),
     DiskActivity(Option<DiskActivity>),
+    DiskBusy(u8),
     Bin(BinInfo),
     Battery(BatteryDetail),
     BtBatteries(Vec<DeviceBattery>),
@@ -345,6 +348,9 @@ pub(crate) fn event(app: &mut App, _now: Ms, data: Data, fx: &mut Vec<Effect>) {
             if is_open(app, "disks") {
                 app.widgets.machine.disk_activity = act;
             }
+        }
+        Data::DiskBusy(v) => {
+            st.disk_busy = Some(v);
         }
         Data::Bin(info) => {
             if st.bin.as_ref() != Some(&info) {
@@ -490,6 +496,11 @@ pub(crate) fn after(app: &mut App, fx: &mut Vec<Effect>) {
     }
     if !is_open(app, "disks") {
         app.widgets.machine.disk_activity = None;
+    }
+    let disk_on_bar = app.side_of("machine").is_some()
+        && app.bar_parts("machine").iter().any(|(p, on)| *on && *p == settings::Part::Disk);
+    if !disk_on_bar {
+        app.widgets.machine.disk_busy = None;
     }
     if !is_open(app, "screen_time") {
         app.widgets.machine.usage_picked = None;

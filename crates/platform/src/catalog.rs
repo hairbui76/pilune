@@ -311,6 +311,9 @@ pub fn verb(id: &str, verb: Verb) -> Result<()> {
 /// Mở trang cài đặt hoặc công cụ Windows từ bảng hằng [`pilune_core::windows_pages::PAGES`].
 pub fn open_windows_page(idx: usize) -> Result<()> {
     let page = pilune_core::windows_pages::get(idx).ok_or(E_INVALIDARG)?;
+    if !page.available_on(crate::widgets::windows_build()) {
+        return Err(E_INVALIDARG.into());
+    }
     let _com = ComGuard::init();
     shell_exec_file(w!("open"), page.target, None, page.args)
 }

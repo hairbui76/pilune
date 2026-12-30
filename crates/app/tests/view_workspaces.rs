@@ -616,3 +616,34 @@ fn a_widget_on_the_bar_opens_its_own_settings() {
     app.on(3, Msg::Do(0, gallery.clone()));
     assert!(!found(&page(&app)).contains(&seconds));
 }
+
+#[test]
+fn a_side_bar_stacks_the_workspaces() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.workspaces.iter_mut().flatten().for_each(|w| w.axis = Some(pilune_core::tiling::Axis::Row));
+    for own in [false, true] {
+        if own {
+            // Next to the app icons, as a widget of its own.
+            app.config.bar.left = vec!["workspaces".into()];
+            app.config.bar.right = vec!["apps".into()];
+        }
+        let c = if own { Cluster::Workspaces } else { Cluster::Apps };
+        for (edge, height) in [(Edge::Left, 1080), (Edge::Right, 1080), (Edge::Left, 600)] {
+            app.config.bar.position = edge;
+            app.monitors[0].rect.h = height;
+            let cx = Cx::new(&app, 0, &ink);
+            let (frames, places) = pilune::frames::bar(&cx, cx.screen_w());
+            let rect = places.iter().find(|p| p.0 == c).expect("on the bar").1;
+            assert!(rect.w <= cx.thickness() && rect.y >= 0.0 && rect.y + rect.h <= cx.screen_h(), "{rect:?}");
+            assert!(places.windows(2).all(|p| p[0].1.y + p[0].1.h <= p[1].1.y), "{places:?}");
+            let frame = frames.iter().find(|f| f.rect == rect && !found(&f.content).is_empty()).unwrap();
+            let on = found(&frame.content);
+            let shown = on.iter().filter(|a| matches!(a, Action::Workspace(_))).count();
+            assert!(shown == 6 || height == 600 && shown >= 1, "{shown} workspaces");
+            assert_eq!(on.contains(&Action::StartButton), !own);
+            let laid = layout(&ink, &frame.content, rect.w, rect.h);
+            assert!(laid.rect.w <= rect.w + 0.01 && laid.rect.h <= rect.h + 0.01, "{:?} in {rect:?}", laid.rect);
+        }
+    }
+}

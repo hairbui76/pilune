@@ -381,6 +381,73 @@ fn quota_t3_many_accounts_without_email_and_split_claude_gpt() {
     assert_eq!(quota::t3(&big, NOW), Err(QuotaState::Unreadable));
 }
 
+// ---- Cursor và Command Code ----
+
+#[test]
+fn quota_cursor_weekly_monthly_and_hides() {
+    let usage_week = r#"{"billingCycleStart":"1798178824840","billingCycleEnd":"1798783624840","planUsage":{"totalPercentUsed":9.55,"limit":2000,"totalSpend":190},"enabled":true}"#;
+    let plan_pro = r#"{"planInfo":{"planName":"Pro"}}"#;
+    let rows = quota::cursor(usage_week, plan_pro, NOW).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tool, Tool::Cursor);
+    assert_eq!(rows[0].windows[0].kind, QuotaKind::Week);
+    assert_eq!(rows[0].windows[0].used, 10);
+
+    let usage_month = r#"{"billingCycleStart":"1767225600000","billingCycleEnd":"1769904000000","planUsage":{"totalPercentUsed":12.0},"enabled":true}"#;
+    let kind = &quota::cursor(usage_month, plan_pro, NOW).unwrap()[0].windows[0].kind;
+    assert!(matches!(kind, QuotaKind::Other(_)));
+
+    let spend_only = r#"{"billingCycleStart":"1798178824840","billingCycleEnd":"1798783624840","planUsage":{"totalSpend":50,"limit":200},"enabled":true}"#;
+    assert_eq!(quota::cursor(spend_only, plan_pro, NOW).unwrap()[0].windows[0].used, 25);
+
+    assert!(quota::cursor(usage_week, r#"{"planInfo":{"planName":"Free"}}"#, NOW).unwrap().is_empty());
+    assert!(quota::cursor(usage_week, r#"{"planInfo":{"planName":"Hobby"}}"#, NOW).unwrap().is_empty());
+    assert!(quota::cursor(r#"{"enabled":false}"#, plan_pro, NOW).unwrap().is_empty());
+    assert!(quota::cursor(r#"{"enabled":true}"#, plan_pro, NOW).unwrap().is_empty());
+    assert_eq!(quota::cursor("{bad", plan_pro, NOW), Err(QuotaState::Unreadable));
+
+    let hot = r#"{"billingCycleStart":"1798178824840","billingCycleEnd":"1798783624840","planUsage":{"totalPercentUsed":150.0},"enabled":true}"#;
+    assert_eq!(quota::cursor(hot, plan_pro, NOW).unwrap()[0].windows[0].used, 100);
+}
+
+#[test]
+fn quota_command_code_windows() {
+    let full = r#"{"windowLimits":{"fiveHour":{"used":7,"cap":14,"resetAt":1798095600},"weekly":{"used":10,"cap":35,"resetAt":1798699200000}}}"#;
+    let rows = quota::command_code(full, NOW).unwrap();
+    assert_eq!(rows[0].tool, Tool::CommandCode);
+    assert_eq!(rows[0].windows.len(), 2);
+    assert_eq!(rows[0].windows[0].used, 50);
+    assert_eq!(rows[0].windows[1].resets_at, Some(1_798_699_200));
+
+    let no_cap = r#"{"windowLimits":{"fiveHour":{"used":0,"cap":0,"resetAt":0}}}"#;
+    assert!(quota::command_code(no_cap, NOW).unwrap().is_empty());
+
+    let reset_zero = r#"{"windowLimits":{"weekly":{"used":1,"cap":10,"resetAt":0}}}"#;
+    assert!(quota::command_code(reset_zero, NOW).unwrap()[0].windows[0].resets_at.is_none());
+
+    assert_eq!(quota::command_code("{", NOW), Err(QuotaState::Unreadable));
+}
+
+#[test]
+fn saved_state_keeps_old_tools_and_accepts_new() {
+    use pilune_core::data::{Quota, QuotaSource, QuotaState, Saved};
+    let old = r#"{"quotas":[{"tool":"Claude","account":"","plan":"Pro","windows":[],"source":"Tool","state":"NotSignedIn","read_at":1}]}"#;
+    let saved: Saved = serde_json::from_str(old).unwrap();
+    assert_eq!(saved.quotas[0].tool, Tool::Claude);
+
+    let neu = format!(r#"{{"quotas":[{}]}}"#, serde_json::to_string(&Quota {
+        tool: Tool::CommandCode,
+        account: String::new(),
+        plan: None,
+        windows: vec![],
+        source: QuotaSource::Tool,
+        state: QuotaState::Ok,
+        read_at: 2,
+    }).unwrap());
+    let saved: Saved = serde_json::from_str(&neu).unwrap();
+    assert_eq!(saved.quotas[0].tool, Tool::CommandCode);
+}
+
 // ---- Tên hiển thị agent ----
 
 #[test]
@@ -397,6 +464,8 @@ fn agents_display_tools_and_models() {
     assert_eq!(agents::display("codex", "gpt-5.4"), (Tool::Codex, "GPT-5.4".into()));
     assert_eq!(agents::display("codex", ""), (Tool::Codex, "Codex".into()));
     assert_eq!(agents::display("opencode_1", "claude-sonnet-4"), (Tool::OpenCode, "Sonnet".into()));
+    assert_eq!(agents::display("cursor_1", "composer"), (Tool::Cursor, "Composer".into()));
+    assert_eq!(agents::display("commandcode", "cc"), (Tool::CommandCode, "Cc".into()));
     assert_eq!(agents::display("other", ""), (Tool::Other, "Other".into()));
 }
 

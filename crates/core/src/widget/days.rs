@@ -314,7 +314,7 @@ fn calendar(app: &App) -> Face {
     if app.config.calendar.sources.is_empty() {
         card.push(Block::Buttons(vec![Button::new(
             crate::t!("Nối lịch trong Cài đặt", "Link calendars in Settings"),
-            Action::Settings(settings::Do::Open(settings::Tab::Clock)),
+            Action::Settings(settings::Do::Open(settings::Tab::Calendar)),
         )]));
     }
 
@@ -469,7 +469,7 @@ mod tests {
         assert!(all_notes.contains("Bính Ngọ"), "phải có can chi năm: {all_notes}");
         let has_settings_btn = f.card.iter().any(|b| match b {
             Block::Buttons(btns) => btns.iter().any(|btn| {
-                matches!(btn.action, Action::Settings(crate::settings::Do::Open(crate::settings::Tab::Clock)))
+                matches!(btn.action, Action::Settings(crate::settings::Do::Open(crate::settings::Tab::Calendar)))
             }),
             _ => false,
         });

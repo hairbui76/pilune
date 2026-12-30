@@ -82,19 +82,43 @@ fn payloads() {
 
 #[test]
 fn two_clients() {
+    const LIMIT: Duration = Duration::from_secs(2);
     let name = pipe::test_name("pair");
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = mpsc::channel();
+    let (busy, retry) = mpsc::channel();
+    let mut first = true;
     let _server = pipe::listen(&name, move |bytes| {
+        // Giữ kết nối đầu đến khi bên kia thực sự phải thử mở lại pipe.
+        if first {
+            first = false;
+            retry.recv_timeout(LIMIT).expect("client did not retry a busy pipe");
+        }
         tx.send(agent(bytes, 1).unwrap().id).unwrap()
     })
     .unwrap();
     thread::scope(|s| {
-        for id in ["a", "b"] {
+        let (a, wait_a) = mpsc::channel();
+        let (b, wait_b) = mpsc::channel();
+        for (id, ready, peer) in [("a", a, wait_b), ("b", b, wait_a)] {
             let name = &name;
-            s.spawn(move || pipe::send(name, "codex", sample(id, "Stop").as_slice()));
+            let mut notify = Some(busy.clone());
+            s.spawn(move || {
+                let mut ready = Some(ready);
+                let start = std::time::Instant::now();
+                pipe::send_while(name, "codex", sample(id, "Stop").as_slice(), || {
+                    // Cả hai đã qua WaitNamedPipe trước khi một bên mở kết nối.
+                    if let Some(tx) = ready.take() {
+                        tx.send(()).unwrap();
+                        peer.recv_timeout(LIMIT).expect("peer did not reach open");
+                    } else if let Some(tx) = notify.take() {
+                        tx.send(()).unwrap();
+                    }
+                    start.elapsed() < LIMIT
+                });
+            });
         }
     });
-    let mut ids = [0, 1].map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    let mut ids = [0, 1].map(|_| rx.recv_timeout(LIMIT).unwrap());
     ids.sort();
     assert_eq!(ids, ["codex:a", "codex:b"]);
 }

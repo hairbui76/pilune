@@ -43,6 +43,10 @@ fn render_pill(ink: &Ink, app: &App) -> (Laid, Bitmap) {
 }
 
 fn render_bar(ink: &Ink, app: &App, screen_w: f32) -> Bitmap {
+    render_bar_scaled(ink, app, screen_w, 1.)
+}
+
+fn render_bar_scaled(ink: &Ink, app: &App, screen_w: f32, scale: f32) -> Bitmap {
     let cx = Cx::new(app, 0, ink);
     let pill_node = view::pill(&cx);
     let pill_laid = layout(ink, &pill_node, 440.0, 100.0);
@@ -64,7 +68,7 @@ fn render_bar(ink: &Ink, app: &App, screen_w: f32) -> Bitmap {
     let h = pill_laid.rect.h.max(app.bar_height());
     let scene = stack(layers).size(screen_w, h);
     let laid = layout(ink, &scene, screen_w, h);
-    paint(ink, &scene, &laid, 1.0)
+    paint(ink, &scene, &laid, scale)
 }
 
 fn check_bar(ink: &Ink, app: &App, name: &str) -> Diff {
@@ -172,7 +176,7 @@ fn wheel_on_bar() {
         }
     }
     if let Some(dir) = folder {
-        let s = Settings { tab: Tab::Bar, arrange: true, ..Settings::default() };
+        let s = Settings { tab: Tab::Widgets, arrange: true, ..Settings::default() };
         let f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &s);
         let node = f.content.fill(f.fill);
         let laid = layout(&ink, &node, 1200., 900.);
@@ -188,7 +192,7 @@ fn smart_bar_settings() {
     let mut app = sample_app(&ink);
 
     // Trang Thanh và tiện ích trở lại như trước: không còn phần chỉnh thanh chen vào Kho tiện ích.
-    let bar_page = pilune::frames::settings(&Cx::new(&app, 0, &ink), &Settings { tab: Tab::Bar, arrange: true, ..Settings::default() });
+    let bar_page = pilune::frames::settings(&Cx::new(&app, 0, &ink), &Settings { tab: Tab::Widgets, arrange: true, ..Settings::default() });
     let bar_text = collect_text(&bar_page.content);
     for moved in [
         "Thao tác trên thanh",
@@ -212,12 +216,12 @@ fn smart_bar_settings() {
         "Chờ trước khi hiện",
         "Lăn chuột chỉnh âm lượng",
         "Bấm đôi vào chỗ trống",
-        "Bấm giữa vào chỗ trống",
+        "Bấm chuột giữa vào chỗ trống",
         "Bộ gõ",
     ] {
         let hits = view::settings::search_index_hits(&cx, query);
         assert!(
-            hits.contains(&(Tab::Bar, query.into())),
+            hits.contains(&(match query { "Cỡ biểu tượng ứng dụng" => Tab::Apps, "Bộ gõ" => Tab::Status, _ => Tab::Bar }, query.into())),
             "tìm `{query}` phải dẫn sang Tab::Bar, nhận: {hits:?}"
         );
     }
@@ -230,11 +234,11 @@ fn smart_bar_settings() {
         app.config.bar.auto_hide = mode;
         app.config.bar.slide = speed;
         app.config.bar.reveal_delay = delay;
-        let s = Settings { tab: Tab::Bar, ..Settings::default() };
+        let s = Settings { tab: Tab::Bar, advanced: true, ..Settings::default() };
         let f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &s);
         let node = f.content.fill(f.fill);
         let txt = collect_text(&node);
-        let pos_bar = txt.find("Khi app toàn màn hình").expect("phải có nhóm Tự ẩn");
+        let pos_bar = txt.find("Khi có ứng dụng toàn màn hình").expect("phải có nhóm Tự ẩn");
         let pos_size = txt.find("Vị trí và kích cỡ").expect("phải có nhóm Vị trí và kích cỡ");
         let pos_mouse = txt.find("Chuột trên thanh").expect("phải có nhóm Chuột trên thanh");
         let pos_motion = txt.find("Bóng và tốc độ").expect("phải có nhóm Bóng và tốc độ");
@@ -381,7 +385,7 @@ fn bar_middle_settings() {
         let s = Settings { tab: Tab::Apps, ..Settings::default() };
         let f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &s);
         let node = f.content.fill(f.fill);
-        assert!(collect_text(&node).contains("Bấm giữa trên icon"));
+        assert!(collect_text(&node).contains("Bấm chuột giữa vào biểu tượng"));
         if let Some(dir) = std::env::var_os("PILUNE_BAR_IMAGES") {
             let laid = layout(&ink, &node, 1200., 900.);
             save_png(&paint(&ink, &node, &laid, 1.), &std::path::PathBuf::from(dir).join(format!("06-{name}.png"))).unwrap();
@@ -577,7 +581,13 @@ fn bar_blank_samples() {
         let f = pilune::frames::settings(&Cx::new(&app, 0, &ink), &s);
         let node = f.content.fill(f.fill);
         let txt = collect_text(&node);
-        assert!(!txt.contains('‹') && !txt.contains('›'), "không còn nút ‹ › ở chọn việc chỗ trống");
+        let mut has_stepper = false;
+        walk_nodes(&node, &mut |x| {
+            if matches!(&x.kind, Kind::Text(s, _) if matches!(s.trim(), "‹" | "›")) {
+                has_stepper = true;
+            }
+        });
+        assert!(!has_stepper, "không còn nút ‹ › ở chọn việc chỗ trống");
         if name == "desktop" {
             for label in [
                 "Không làm gì", "Hiện desktop", "Trình quản lý tác vụ",
@@ -758,7 +768,8 @@ fn mockup_bars_match() {
     app_clock.config.bar.hidden_status = vec!["date".into()];
     let d1 = check_bar(&ink, &app_clock, "bar-clock");
 
-    let app_music = sample_app(&ink);
+    let mut app_music = sample_app(&ink);
+    app_music.config.music.album_background = pilune_core::config::AlbumBackground::Off;
     let d2 = check_bar(&ink, &app_music, "bar-music");
 
     let mut app_clock_notch = sample_app(&ink);
@@ -772,6 +783,7 @@ fn mockup_bars_match() {
 
     let mut app_music_notch = sample_app(&ink);
     app_music_notch.config.pill.shape = Shape::Notch;
+    app_music_notch.config.music.album_background = pilune_core::config::AlbumBackground::Off;
     app_music_notch.themes[0].strip = None;
     let d4 = check_bar(&ink, &app_music_notch, "bar-music-notch");
 
@@ -837,6 +849,82 @@ fn missing_cover_uses_music_note() {
 }
 
 #[test]
+fn music_tint_contrasts_with_white_lyrics_even_over_a_white_desktop() {
+    use pilune_core::color::WHITE;
+    use pilune_core::look::{Material, blend_over, contrast_ratio};
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    let mut worst = 21.0f32;
+    for pixel in [[255; 4], [240, 248, 255, 255], [0, 255, 255, 255], [0, 255, 0, 255]] {
+        let mut minimum = 21.0f32;
+        let m = app.media.as_mut().unwrap();
+        m.cover = Some(Pic(Arc::new(Bitmap { w: 16, h: 16, px: pixel.repeat(256) })));
+        app.pill = Pill::Media(m.clone());
+        for shape in [Shape::Floating, Shape::Notch] {
+            app.config.pill.shape = shape;
+            for material in [Material::Wallpaper, Material::FrostedGlass, Material::LiquidGlass] {
+                app.config.appearance.material = material;
+                for (opacity, tint) in [(0, 0), (0, 100), (65, 50), (100, 100)] {
+                    app.themes[0].surface.glass.opacity = opacity;
+                    app.themes[0].surface.glass.tint = tint;
+                    let frames = pilune::frames::pill(&Cx::new(&app, 0, &ink), 1920.);
+                    let fill = &frames[0].fill;
+                    let tint = if let Fill::Glass(inner) = fill { inner.as_ref() } else { fill };
+                    let mut measure = |c| minimum = minimum.min(contrast_ratio(WHITE, blend_over(c, WHITE)));
+                    match tint {
+                        Fill::Color(c) => measure(*c),
+                        Fill::Down(stops) => stops.iter().for_each(|(_, c)| measure(*c)),
+                        _ => panic!("unexpected music background"),
+                    }
+                }
+            }
+        }
+        println!("Cover {pixel:?}: {minimum:.2}:1");
+        worst = worst.min(minimum);
+    }
+    println!("Minimum music contrast {worst:.2}:1");
+    assert!(worst >= 4.5);
+}
+
+#[test]
+fn music_tint_follows_cover_and_resets_for_other_content() {
+    use pilune_core::config::AlbumBackground;
+    let ink = Ink::new().unwrap();
+    let fill = |app: &App| pilune::frames::pill(&Cx::new(app, 0, &ink), 1920.)[0].fill.clone();
+    for shape in [Shape::Floating, Shape::Notch] {
+        let mut app = sample_app(&ink);
+        app.config.pill.shape = shape;
+        app.config.music.album_background = AlbumBackground::Off;
+        let normal = fill(&app);
+        app.config.music.album_background = AlbumBackground::WholePanel;
+        let mut colors = vec![];
+        for (name, pixel) in [("warm", [20, 88, 240, 255]), ("cool", [210, 160, 12, 255])] {
+            let m = app.media.as_mut().unwrap();
+            m.cover = Some(Pic(Arc::new(Bitmap { w: 16, h: 16, px: pixel.repeat(256) })));
+            app.pill = Pill::Media(m.clone());
+            let tinted = fill(&app);
+            assert_ne!(tinted, normal);
+            colors.push(tinted);
+            if let Some(dir) = std::env::var_os("PILUNE_OUT") {
+                let path = std::path::PathBuf::from(dir).join(format!("music-{shape:?}-{name}.png"));
+                save_png(&render_pill(&ink, &app).1, &path).unwrap();
+            }
+        }
+        assert_ne!(colors[0], colors[1]);
+        for (playing, video) in [(false, false), (true, true)] {
+            let m = app.media.as_mut().unwrap();
+            m.playing = playing;
+            m.video = video;
+            app.pill = Pill::Media(m.clone());
+            assert_eq!(fill(&app), normal);
+        }
+        app.media.as_mut().unwrap().video = false;
+        app.pill = Pill::Date;
+        assert_eq!(fill(&app), normal);
+    }
+}
+
+#[test]
 fn mockup_pills_match() {
     let ink = Ink::new().unwrap();
     let base = sample_app(&ink);
@@ -849,6 +937,9 @@ fn mockup_pills_match() {
         eprintln!("STRICT {name:13}: mean={:.2}, edge={:.2}", d.mean, d.edge);
     };
 
+    // The original reference shows the theme without album colors.
+    let mut base = base;
+    base.config.music.album_background = pilune_core::config::AlbumBackground::Off;
     strict(&base, "pill-music");
 
     let mut a_vol = sample_app(&ink);
@@ -1379,12 +1470,17 @@ fn typing_app_keeps_its_own_icon_and_tip() {
         assert_eq!((icon, badge, label, clicks), (true, false, true, true), "{tip}");
     }
     // Máy có nhiều bàn phím của Windows: bấm mã ngôn ngữ là đổi.
-    app.keyboard = Some("VI".into());
-    let mut switches = false;
-    walk_nodes(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Status), &mut |n| {
-        switches |= n.on.iter().any(|(_, a)| *a == Action::NextKeyboard);
-    });
-    assert!(switches);
+    for layout in ["VI", "EN", "JA", "ZH", "KO"] {
+        app.keyboard = Some(layout.into());
+        let mut switches = 0;
+        walk_nodes(&view::cluster(&Cx::new(&app, 0, &ink), Cluster::Status), &mut |n| {
+            if n.on.iter().any(|(_, a)| *a == Action::NextKeyboard) {
+                switches += 1;
+                assert!(n.label.as_deref().is_some_and(|s| s.contains("Win + Space")));
+            }
+        });
+        assert_eq!(switches, 1, "{layout}");
+    }
 }
 
 #[test]
@@ -1692,6 +1788,209 @@ fn disabled_menu_items_show_dimmed_icon_and_text() {
                 let laid = layout(&ink, node, 440.0, 1000.0);
                 save_png(&paint(&ink, node, &laid, scale), &out_dir.join(format!("{name}.png"))).unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn dock_custom_background_all_materials_keep_hits() {
+    use pilune_core::look::{Look, Material};
+    use pilune::frames;
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    app.pill = Pill::Date;
+    for shape in [Shape::Floating, Shape::Notch] {
+        app.config.pill.shape = shape;
+        for material in Material::VISIBLE.into_iter().chain([Material::LiquidGlass]) {
+            app.config.appearance.material = material;
+            app.themes[0] = app.themes[0].with(&Look::resolve(&app.config, &[]));
+            for opacity in [100, 50, 0] {
+                app.config.bar.background_opacity = opacity;
+                let cx = Cx::new(&app, 0, &ink);
+                let (bar, places) = frames::bar(&cx, 1920.);
+                let key = if shape == Shape::Notch { Key::of("notch-band") } else { Key::at("cluster", "apps") };
+                let bg = bar.iter().find(|f| f.id == key).unwrap();
+                if shape == Shape::Floating && opacity == 100 && material == Material::Wallpaper {
+                    // README scenes paint the empty background node at its intrinsic size.
+                    let film = bg.content.clone().fill(bg.fill.clone()).radius(bg.radius[0]);
+                    let size = layout(&ink, &film, bg.rect.w, bg.rect.h).rect;
+                    assert_eq!(size.w, 0.);
+                    assert!(bg.rect.w > 0.);
+                }
+                if opacity == 0 {
+                    assert!(frames::is_clear(&bg.fill));
+                    assert_eq!(bg.shadow, pilune_ui::Shadow::None);
+                } else {
+                    assert_eq!(bg.background_opacity, f32::from(opacity) / 100.);
+                }
+                let (key, clip) = frames::dock_clip(&places).unwrap();
+                let dock = bar.iter().find(|f| f.id == key).unwrap();
+                let laid = layout(&ink, &dock.content, dock.rect.w, dock.rect.h);
+                let tree = pilune_ui::hit::build(&dock.content, &laid, (dock.rect.x, dock.rect.y), &Default::default());
+                assert!(tree.targets.iter().any(|t| t.sort.as_ref().is_some_and(|s| s.group == pilune_core::msg::APP_SORT_GROUP)
+                    && pilune_ui::hit::rect_contains(clip, t.rect.x + t.rect.w * 0.5, clip.y + clip.h * 0.5)));
+            }
+        }
+    }
+}
+
+#[test]
+fn dock_icon_spacing_changes_live_across_the_whole_slider() {
+    use pilune_core::settings::Settings;
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    app.config.bar.icon_size = 16;
+    app.config.bar.icon_spacing = 6;
+    app.settings = Some(Settings::default());
+    let cx = Cx::new(&app, 0, &ink);
+    let hits = view::settings::search_index_hits(&cx, "Khoảng cách biểu tượng");
+    let tab = hits.first().expect("icon spacing search result").0;
+    let node = view::settings::settings(&cx, &Settings { tab, ..Default::default() });
+    let mut drag = None;
+    walk_nodes(&node, &mut |n| {
+        if n.key == Some(Key::of("icon_spacing")) { drag = n.drag.clone(); }
+    });
+    let drag = drag.expect("icon spacing slider");
+    let mut widths = vec![];
+    for (fraction, gap) in [(0., 12), (0.5, 15), (1., 18)] {
+        app.on(0, Msg::Do(0, (drag.make)(drag.slot, fraction)));
+        assert_eq!(app.icon_spacing(), gap);
+        assert_eq!(app.bar_icon(), 16.);
+        assert_eq!(app.config.bar.icon_spacing, 6);
+        let (bar, _) = pilune::frames::bar(&Cx::new(&app, 0, &ink), 2560.);
+        widths.push(bar.iter().find(|f| f.id == Key::at("cluster", "apps")).unwrap().rect.w);
+    }
+    assert!(widths[0] < widths[1] && widths[1] < widths[2]);
+}
+
+#[test]
+fn dock_custom_controls_and_overflow() {
+    use pilune_core::settings::{Settings, Tab};
+    use pilune::frames;
+    let ink = Ink::new().unwrap();
+    let mut app = sample_app(&ink);
+    app.config = pilune_core::config::parse("[bar]\nbackground_opacity = 0\nicon_spacing = 18").unwrap();
+    app.config.pill.shape = Shape::Floating;
+    app.pill = Pill::Date;
+    let cx = Cx::new(&app, 0, &ink);
+    let (bar, _) = frames::bar(&cx, 1920.);
+    let apps = bar.iter().find(|f| f.id == Key::at("cluster", "apps")).unwrap();
+    let more = view::card(&Cx { apps_cap: Some(2), ..cx }, &Card::Windows(String::new()));
+    if let Some(dir) = std::env::var_os("PILUNE_DOCK_IMAGES") {
+        let dir = std::path::Path::new(&dir);
+        let save = |name: &str, node: Node<Action>, w, h| {
+            let laid = layout(&ink, &node, w, h);
+            save_png(&paint(&ink, &node, &laid, 1.), &dir.join(format!("{name}.png"))).unwrap();
+        };
+        let settings = view::settings::settings(&cx, &Settings { tab: Tab::Bar, ..Default::default() });
+        let (w, h) = view::settings::window_size(&cx);
+        save("settings", settings.bg(cx.theme().deep), w, h);
+        save("more", more.clone().bg(cx.theme().deep), 460., 800.);
+        let mut demo = sample_app(&ink);
+        demo.config = app.config.clone();
+        demo.pill = Pill::Date;
+        for (name, opacity, spacing, color) in [
+            ("default", 100, 9, 0x69758b), ("half", 50, 9, 0x69758b),
+            ("light", 0, 9, 0xf5f5f5), ("dark", 0, 9, 0x202020),
+            ("wide", 100, 18, 0x69758b), ("drag", 100, 9, 0x69758b),
+        ] {
+            demo.config.bar.background_opacity = opacity;
+            demo.config.bar.icon_spacing = spacing;
+            if name == "drag" {
+                let samples = demo.apps.clone();
+                for i in 0..30 {
+                    let mut extra = samples[i % samples.len()].clone();
+                    extra.id = format!("demo-{i}");
+                    demo.apps.push(extra);
+                }
+            }
+            let cx = Cx::new(&demo, 0, &ink);
+            let (mut bar, places) = frames::bar(&cx, 1920.);
+            bar.extend(frames::pill(&cx, 1920.));
+            if name == "drag" {
+                let anchor = places.iter().find(|p| p.0 == Cluster::Apps).unwrap().1;
+                bar.extend(frames::pop(&cx, &Place::Card(Card::Windows(String::new())), 1920., anchor));
+            }
+            let mut layers = bar.iter().map(|fr| {
+                let mut node = fr.content.clone();
+                if !frames::is_clear(&fr.fill) {
+                    let bg = row([]).size(fr.rect.w, fr.rect.h).fill(fr.fill.clone()).radius(fr.radius[0]).opacity(fr.background_opacity);
+                    node = stack([bg, node]).size(fr.rect.w, fr.rect.h);
+                }
+                row([node]).pad(fr.rect.x, fr.rect.y, 0., 0.)
+            }).collect::<Vec<_>>();
+            let h = if name == "drag" {
+                let card = bar.last().unwrap();
+                let mut ghost = None;
+                walk_nodes(&card.content, &mut |n| {
+                    if ghost.is_none() && n.sort.is_some() { ghost = Some(n.clone()); }
+                });
+                let ghost = ghost.unwrap().w(pilune_ui::node::Len::Px(282.)).bg(cx.theme().deep).radius(12.);
+                layers.push(row([ghost]).pad(card.rect.x + 160., 32., 0., 0.));
+                card.rect.y + card.rect.h + 16.
+            } else { 76. };
+            save(name, stack(layers).size(1920., h).bg(pilune_core::color::Color::rgb(color)), 1920., h);
+        }
+    }
+    let mut sortable = false;
+    walk_nodes(&more, &mut |n| sortable |= n.sort.is_some());
+    assert!(sortable);
+    assert!(frames::is_clear(&apps.fill));
+    assert_eq!(apps.shadow, pilune_ui::Shadow::None);
+    assert!(apps.rect.w >= 40. * (app.slots_on(0).len() + 1) as f32);
+}
+
+#[test]
+fn browser_profiles_at_smallest_size() {
+    let ink = Ink::new().unwrap();
+    let mut app = sample::switch(&|name| sample_pic(&ink, name));
+    let base = sample_pic(&ink, "i-app-edge");
+    let mut entries = Vec::new();
+    let mut profiles = std::collections::HashMap::new();
+    for (id, label, color) in [(31, "Work", [40, 155, 255, 255]), (32, "Home", [210, 65, 203, 255])] {
+        let mut entry = app.apps.iter().find(|a| a.id == "edge").unwrap().clone();
+        entry.id = format!("Edge.{label}");
+        entry.windows[0].id = id;
+        entry.windows[0].minimized = true;
+        entry.windows[0].title = if id == 31 { "Calendar" } else { "Weekend plans" }.into();
+        let mut px = color.repeat(64 * 64);
+        for y in 0..64i32 {
+            for x in 0..64i32 {
+                if (x-32).pow(2) + (y-22).pow(2) < 121 || (x-32).pow(2) + (y-60).pow(2) < 484 {
+                    let i = (y*64+x) as usize * 4;
+                    px[i..i+4].fill(255);
+                }
+            }
+        }
+        let portrait = Pic(Arc::new(Bitmap { w: 64, h: 64, px }));
+        let icon = pilune_platform::icons::profile_badge(&base, &portrait);
+        profiles.insert(entry.id.clone(), (format!("Microsoft Edge ({label})"), icon));
+        entries.push(entry);
+    }
+    app.config.apps.pinned = Some(entries.iter().map(|a| a.id.clone()).collect());
+    app.config.bar.icon_size = 16;
+    app.config.start.alt_tab_style = pilune_core::config::AltTabStyle::List;
+    let mut state = app.switch.take().unwrap();
+    state.windows = vec![31, 32];
+    app.on(1, Msg::Event(Event::Apps(entries)));
+    app.on(2, Msg::Event(Event::BrowserProfiles(profiles)));
+    app.switch = Some(state);
+    assert_ne!(app.apps[0].icon.as_ref().unwrap().0.px, app.apps[1].icon.as_ref().unwrap().0.px);
+    let Some(dir) = std::env::var_os("PILUNE_PROFILE_IMAGES") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for pct in [100, 125] {
+        let scale = pct as f32 / 100.;
+        let cx = Cx::new(&app, 0, &ink);
+        let previews = row(app.apps.iter().map(|a| view::card(&cx, &Card::Windows(a.id.clone()))).collect::<Vec<_>>()).gap(10.);
+        let f = pilune::frames::switch(&cx, 1280.);
+        for (name, node) in [("previews", previews), ("alt-tab", f.content.fill(f.fill))] {
+            let laid = layout(&ink, &node, 1280., 800.);
+            save_png(&paint(&ink, &node, &laid, scale), &dir.join(format!("{name}-{pct}.png"))).unwrap();
+        }
+        for size in [16, 22, 32] {
+            app.config.bar.icon_size = size;
+            save_png(&render_bar_scaled(&ink, &app, 1280., scale), &dir.join(format!("bar-{size}-{pct}.png"))).unwrap();
         }
     }
 }

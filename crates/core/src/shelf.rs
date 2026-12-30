@@ -75,7 +75,95 @@ pub fn drop_feedback(count: usize) -> String {
     crate::tf!("Đã cất {count} file", "Stored {count} files")
 }
 
+#[derive(Clone, Debug)]
+pub enum Preview {
+    Loading,
+    Text(String),
+    Image(crate::data::Pic),
+    Video(Option<crate::data::Pic>),
+    Unavailable,
+}
+
+#[derive(Default)]
+pub struct ShelfUi {
+    pub selected: HashSet<String>,
+    pub(crate) anchor: Option<String>,
+    pub turn: u64,
+    pub paused: bool,
+    pub preview: Option<(String, Preview)>,
+}
+
+/// Each row shares the selection. Build the ordered Windows payload only when dragging.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DragFiles {
+    pub path: String,
+    pub group: Option<std::sync::Arc<[String]>>,
+}
+
+impl DragFiles {
+    pub fn paths(&self) -> Vec<String> {
+        let mut paths = vec![self.path.clone()];
+        if let Some(group) = &self.group {
+            paths.extend(group.iter().filter(|p| *p != &self.path).cloned());
+        }
+        paths
+    }
+}
+
+impl ShelfUi {
+    fn load(&mut self, path: String, fx: &mut Vec<Effect>) {
+        self.turn = self.turn.wrapping_add(1);
+        self.paused = false;
+        self.preview = Some((path.clone(), Preview::Loading));
+        fx.push(Effect::PreviewFile(self.turn, path));
+    }
+}
+
 impl App {
+    pub(crate) fn update_shelf(
+        &mut self, items: Vec<crate::data::ShelfItem>, changes: Vec<(String, String)>, fx: &mut Vec<Effect>,
+    ) {
+        // Resolve a batch once against the previous names, including swaps.
+        let changed = |path: &str| changes.iter().find(|(old, _)| old == path).map(|(_, new)| new.clone());
+        let ui = &mut self.shelf_ui;
+        if !changes.is_empty() {
+            ui.selected = ui.selected.drain().map(|p| changed(&p).unwrap_or(p)).collect();
+            for path in [&mut ui.anchor, &mut self.shelf_menu].into_iter().flatten() {
+                if let Some(new) = changed(path) { *path = new; }
+            }
+        }
+        if matches!(self.open.as_ref().map(|o| &o.place), Some(crate::msg::Place::Panel(crate::msg::Page::Shelf)))
+            && let Some((path, _)) = &ui.preview
+        {
+            let next = changed(path);
+            let target = next.as_ref().unwrap_or(path);
+            if !items.iter().any(|item| item.exists && &item.path == target) {
+                ui.preview = None;
+            } else if let Some(new) = next {
+                ui.load(new, fx);
+            }
+        }
+        self.shelf = items;
+        self.prune_selection();
+    }
+
+    fn prune_selection(&mut self) {
+        let valid = |p: &String| self.shelf.iter().any(|f| f.exists && &f.path == p);
+        self.shelf_ui.selected.retain(valid);
+        if self.shelf_ui.anchor.as_ref().is_some_and(|p| !valid(p)) {
+            self.shelf_ui.anchor = None;
+        }
+        if self.shelf_menu.as_ref().is_some_and(|p| !valid(p)) {
+            self.shelf_menu = None;
+        }
+    }
+
+    pub fn shelf_drag_group(&self) -> std::sync::Arc<[String]> {
+        self.shelf.iter()
+            .filter(|f| f.exists && self.shelf_ui.selected.contains(&f.path))
+            .map(|f| f.path.clone()).collect()
+    }
+
     pub(crate) fn shelf_action(&mut self, now: u64, action: Action, fx: &mut Vec<Effect>) {
         match action {
             Action::ShelfDrag(on) => {
@@ -92,6 +180,30 @@ impl App {
                 fx.push(Effect::ShelfAdd(clean));
                 self.state.pill.show_said(now, drop_feedback(count), FEEDBACK_MS);
             }
+            Action::PreviewFile(path) => {
+                self.shelf_menu = None;
+                self.shelf_ui.load(path, fx);
+            }
+            Action::ShelfSelectAll => {
+                self.shelf_ui.selected = self.shelf.iter().filter(|f| f.exists).map(|f| f.path.clone()).collect();
+                self.shelf_ui.anchor = self.shelf.iter().find(|f| f.exists).map(|f| f.path.clone());
+            }
+            Action::ClosePreview => self.shelf_ui.preview = None,
+            Action::TogglePreview => self.shelf_ui.paused = !self.shelf_ui.paused,
+            Action::ShelfSelect { path, ctrl, shift } => {
+                self.shelf_menu = None;
+                let index = |p: &String| self.shelf.iter().position(|f| f.exists && &f.path == p);
+                let Some(to) = index(&path) else { return };
+                let ui = &mut self.shelf_ui;
+                if !ctrl { ui.selected.clear(); }
+                if shift && let Some(from) = ui.anchor.as_ref().and_then(index) {
+                    ui.selected.extend(self.shelf[from.min(to)..=from.max(to)].iter()
+                        .filter(|f| f.exists).map(|f| f.path.clone()));
+                } else {
+                    if !ui.selected.insert(path.clone()) { ui.selected.remove(&path); }
+                    ui.anchor = Some(path);
+                }
+            }
             Action::ShelfOpen(path) => {
                 self.shelf_menu = None;
                 self.set_open(None, fx);
@@ -106,11 +218,13 @@ impl App {
                 self.shelf_menu = None;
                 let key = path.to_lowercase();
                 self.shelf.retain(|item| item.path.to_lowercase() != key);
+                self.prune_selection();
                 fx.push(Effect::ShelfRemove(path));
             }
             Action::ShelfClear => {
                 self.shelf_menu = None;
                 self.shelf.clear();
+                self.prune_selection();
                 fx.push(Effect::ShelfClear);
             }
             Action::ShelfMenu(path) => {
@@ -169,6 +283,50 @@ mod tests {
     }
 
     #[test]
+    fn shelf_range_toggle_and_drag_preserve_order_and_skip_missing() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.shelf = ["a", "b", "c", "d", "e"].into_iter().map(|s| ShelfItem {
+            path: s.into(), name: s.into(), folder: String::new(), exists: s != "b", size: None, icon: None,
+        }).collect();
+        let select = |path: &str, ctrl, shift| Msg::Do(0, Action::ShelfSelect { path: path.into(), ctrl, shift });
+        let drag = |app: &App, path: &str| DragFiles {
+            path: path.into(), group: app.shelf_ui.selected.contains(path).then(|| app.shelf_drag_group()),
+        }.paths();
+        app.on(1, select("d", true, false));
+        app.on(2, select("a", false, true));
+        assert_eq!(drag(&app, "c"), ["c", "a", "d"]);
+        assert_eq!(drag(&app, "e"), ["e"]);
+        app.on(3, select("a", true, false));
+        assert_eq!(drag(&app, "d"), ["d", "c"]);
+        app.on(4, Msg::Do(0, Action::ShelfRemove("c".into())));
+        assert_eq!(drag(&app, "d"), ["d"]);
+        app.on(5, Msg::Do(0, Action::ShelfSelectAll));
+        assert_eq!(drag(&app, "d"), ["d", "a", "e"]);
+        app.on(6, Msg::Do(0, Action::Back));
+        assert!(app.shelf_ui.selected.is_empty());
+        app.on(7, select("a", true, false));
+        app.on(8, Msg::Do(0, Action::ShelfClear));
+        assert!(app.shelf_ui.selected.is_empty());
+    }
+
+    #[test]
+    fn shelf_preview_ignores_late_results_and_escape_keeps_shelf_open() {
+        let mut app = App::new(Config::default(), Saved::default());
+        app.on(1, Msg::Do(0, Action::Open(Place::Panel(Page::Shelf))));
+        let open = app.open.clone();
+        for i in 1..=2 {
+            let fx = app.on(i + 1, Msg::Do(0, Action::PreviewFile("file.rs".into())));
+            assert!(fx.contains(&Effect::PreviewFile(i, "file.rs".into())));
+        }
+        app.on(4, Msg::Event(Event::FilePreview(1, Preview::Unavailable)));
+        assert!(matches!(app.shelf_ui.preview, Some((_, Preview::Loading))));
+        app.on(5, Msg::Do(0, Action::Back));
+        app.on(6, Msg::Event(Event::FilePreview(2, Preview::Text("late".into()))));
+        assert!(app.shelf_ui.preview.is_none());
+        assert_eq!(app.open, open);
+    }
+
+    #[test]
     fn shelf_drag_drop_actions_and_widget_face() {
         let mut app = App::new(Config::default(), Saved::default());
         // Chưa có file: tiện ích `shelf` hiện số 0.
@@ -205,7 +363,7 @@ mod tests {
                     exists: false,
                     icon: None,
                 },
-            ])),
+            ], vec![])),
         );
         assert_eq!(app.face("shelf").unwrap().chip, vec![crate::widget::Bit::Number("2".into())]);
 

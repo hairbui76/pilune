@@ -2,7 +2,7 @@
 use super::panel::{HOME_HEADER_H, home_media};
 use super::{Cx, ellipsis, icon_button, small_button};
 use pilune_core::color::{MUTED, WHITE};
-use pilune_core::lyrics::{LEAD, LyricDo as Do, Lyrics, guess_words, media_position, track_key};
+use pilune_core::lyrics::{LyricDo as Do, Lyrics, guess_words, media_position, track_key};
 use pilune_core::msg::Action;
 use pilune_core::t;
 use pilune_ui::layout;
@@ -112,8 +112,7 @@ fn verses(cx: &Cx, lyr: &Lyrics, pos: u64, id: u64, w: f32, h: f32) -> Node<Acti
     let m = app.media.as_ref().unwrap();
     let animated = app.config.bar.slide != 0 && !app.reduced_motion;
     let moving = m.playing && animating(cx);
-    let time = pos.saturating_add(if moving { LEAD } else { 0 });
-    let active = lyr.lines.partition_point(|l| l.at <= time).checked_sub(1);
+    let active = lyr.lines.partition_point(|l| l.at <= pos).checked_sub(1);
     let focus = app.lyrics.preview.unwrap_or(if lyr.plain { 0 } else { active.unwrap_or(0) }).min(lyr.lines.len() - 1);
     let intro = !lyr.plain && active.is_none() && app.lyrics.preview.is_none();
     let style = TextStyle { lines: 12, line: 1.26, ..TextStyle::new(24., 700) };
@@ -131,7 +130,7 @@ fn verses(cx: &Cx, lyr: &Lyrics, pos: u64, id: u64, w: f32, h: f32) -> Node<Acti
             } else { 0. };
             let delay = a.saturating_sub(pos) as u32;
             let duration = if current && moving { b.saturating_sub(pos.max(a)) as u32 } else { 0 };
-            space().size(8., 8.).radius(4.).bg(WHITE).opacity(0.28 + 0.72 * progress)
+            space().size(8., 8.).radius(4.).bg(WHITE).color(WHITE).opacity(0.28 + 0.72 * progress)
                 .key(Key::at("lyric-dot", key.0.wrapping_add(i)), Motion::Interlude { delay, duration })
         }).collect::<Vec<_>>()).h(Len::Px(46.)).gap(7.).pad(20., 0., 0., 0.)
     };
