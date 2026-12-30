@@ -2,7 +2,7 @@
 
 use pilune::view::{self, Cluster, Cx};
 use pilune_core::app::App;
-use pilune_core::config::{Edge, Edit, Value};
+use pilune_core::config::{Edge, Value};
 use pilune_core::data::{WindowApp, Workspace};
 use pilune_core::msg::{Action, Card, Effect, Menu, Msg, Place, Sys};
 use pilune_core::settings::{Do, Tab};
@@ -97,7 +97,7 @@ fn one_radius_shapes_every_cluster_and_the_pill() {
     app.on(2, Msg::Do(0, Action::Settings(Do::BarRadius(5))));
     assert!(radii(&app).iter().all(|r| (r - 5.0).abs() < 0.01), "{:?}", radii(&app));
     let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
-    assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "radius".into(), Value::Int(5)))));
+    assert_eq!(saved(&fx).bar.radius, 5);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn one_side_gap_moves_both_ends() {
     app.on(2, Msg::Do(0, Action::Settings(Do::BarSide(9))));
     assert_eq!(app.bar_side_gap(), 9.0, "dragging shows it at once");
     let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
-    assert!(fx.contains(&Effect::EditConfig(Edit::Put("bar".into(), "side_gap".into(), Value::Int(9)))));
+    assert_eq!(saved(&fx).bar.side_gap, 9);
 }
 
 fn kids(n: &Node<Action>) -> &[Node<Action>] {
@@ -183,10 +183,19 @@ fn has(n: &Node<Action>, key: Key) -> bool {
     n.key == Some(key) || kids(n).iter().any(|c| has(c, key))
 }
 
+/// The settings file after these effects, starting from an empty one.
+fn saved(fx: &[Effect]) -> pilune_core::config::Config {
+    let text = fx.iter().fold(String::new(), |text, e| match e {
+        Effect::EditConfig(e) => pilune_core::config::edit(&text, e).unwrap(),
+        _ => text,
+    });
+    pilune_core::config::parse(&text).unwrap()
+}
+
 /// The smallest part of the open settings page that holds both keys. The page itself scrolls.
 fn page_group(ink: &Ink, app: &App, a: &str, b: &str) -> Node<Action> {
     let page = view::settings::settings(&Cx::new(app, 0, ink), app.settings.as_ref().unwrap());
-    let both = |n: &Node<Action>| has(n, Key::of(a)) && has(n, Key::at(b, true));
+    let both = |n: &Node<Action>| has(n, Key::of(a)) && has(n, Key::at(b, 1));
     let mut group = &page;
     while let Some(c) = kids(group).iter().find(|c| both(c)) {
         group = c;
@@ -213,7 +222,7 @@ fn the_gaps_sit_behind_one_row_that_a_search_opens() {
     }
     let group = page_group(&ink, &app, "bar-side", "bar-size");
     let l = layout(&ink, &group, 700.0, 900.0);
-    let ends = [Key::of("bar-side"), Key::at("bar-style", true), Key::at("bar-size", true)].map(|k| right(&group, &l, k).unwrap());
+    let ends = [Key::of("bar-side"), Key::at("bar-style", true), Key::at("bar-size", 1)].map(|k| right(&group, &l, k).unwrap());
     assert!(ends.iter().all(|e| (e - ends[2]).abs() < 0.01), "{ends:?}");
     app.on(3, Msg::Do(0, Action::Settings(Do::ToggleSpacing)));
     assert_eq!(sliders(&app), [false; 2]);
@@ -580,8 +589,8 @@ fn the_frame_has_colors_to_pick_and_a_width() {
     app.config.tiling.border_other = "#a1a1a1".into();
     assert!(found(&page(&app)).contains(&Action::Settings(Do::FinishSize)));
     assert!(app.on(2, Msg::Do(0, Action::Settings(Do::BorderWidth(7)))).iter().all(|e| !matches!(e, Effect::EditConfig(_))));
-    let saved = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
-    assert!(saved.contains(&Effect::EditConfig(Edit::Put("tiling".into(), "border_width".into(), Value::Int(7)))));
+    let fx = app.on(3, Msg::Do(0, Action::Settings(Do::FinishSize)));
+    assert_eq!(saved(&fx).tiling.border_width, 7);
     let Some(dir) = std::env::var_os("PILUNE_OUT") else { return };
     let n = page(&app);
     let l = layout(&ink, &n, view::settings::SIZE.0, view::settings::SIZE.1);
