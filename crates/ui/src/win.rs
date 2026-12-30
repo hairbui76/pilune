@@ -7490,6 +7490,22 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_area_shows_more_when_the_window_grows() {
+        let ui = Ui::new().unwrap();
+        let win: Win<()> = Win::new(&ui, false, |_| {}).unwrap();
+        win.origin(0, 0, 1.);
+        let (id, page) = (Key::of("window"), Key::of("page"));
+        let shown = |w: f32, h: f32| {
+            let list = col([Node::new(Kind::Space).size(50., 2000.).bg(OK)]).size(w, h).scroll().key(page, Motion::Slide);
+            win.set(vec![Frame { id, ..at_origin(row([list]), w, h) }]);
+            win.inner.state.borrow().frames[0].view.holder_size(page)
+        };
+        assert_eq!(shown(300., 200.), Some((300., 200.)));
+        assert_eq!(shown(500., 400.), Some((500., 400.)), "wider and higher");
+        assert_eq!(shown(260., 150.), Some((260., 150.)), "and back");
+    }
+
+    #[test]
     fn reduced_motion_settles_immediately() {
         let ui = Ui::new().unwrap();
         ui.reduced_motion(true);

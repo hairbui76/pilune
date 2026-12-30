@@ -1722,6 +1722,12 @@ impl LayerSet {
                         live.opacity_until = Some(now + Duration::from_millis(160));
                     }
                 }
+                // A scroll area that draws nothing itself is never painted again, but the holder's size is what clips it.
+                let size = ((spec.rect.w * scale).ceil().max(1.0), (spec.rect.h * scale).ceil().max(1.0));
+                if spec.scroll && live.size_px != size {
+                    live.size_px = size;
+                    live.holder.SetSize(Vector2 { x: size.0, y: size.1 })?;
+                }
                 let py = -(scrolls.get(&spec.key).copied().unwrap_or(0.0) * scale).round();
                 if spec.scroll && let Some(n) = node_refs.get(&spec.key) {
                     let max = crate::hit::scroll_limit(n.node, n.laid);
@@ -1864,6 +1870,12 @@ impl LayerSet {
             }
         }
         Ok(dropped)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holder_size(&self, key: Key) -> Option<(f32, f32)> {
+        let size = self.layers.get(&key)?.holder.Size().ok()?;
+        Some((size.x, size.y))
     }
 
     pub(crate) fn light_grip(&self, key: Key, lit: bool) {
