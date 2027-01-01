@@ -26,7 +26,7 @@ use windows::{
             HWND, LPARAM, LRESULT, LocalFree, POINT, WPARAM,
         },
         Graphics::{
-            Gdi::{BI_BITFIELDS, BITMAPFILEHEADER},
+            Gdi::{BI_BITFIELDS, BI_RGB, BITMAPFILEHEADER, BITMAPV5HEADER, LCS_GM_IMAGES},
             Imaging::*,
         },
         Security::{
@@ -64,6 +64,8 @@ const MAX_PINNED: usize = 50;
 const MAX_ITEM_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 20 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Largest picture, in pixels, that is also offered uncompressed. Three 4K screens side by side fit.
+const MAX_DIB_PIXELS: u64 = 32 * 1024 * 1024;
 const PREVIEW_MAX_BYTES: usize = 200 * 1024;
 const PREVIEW_IMAGE_SIDE: u32 = 1200;
 const THUMB_SIDE: u32 = 64;
@@ -1419,6 +1421,48 @@ fn image_at(fmt: ImageFmt, raw: &[u8], side: u32) -> Option<(u32, u32, Pic)> {
     }
 }
 
+/// The same picture as a `CF_DIBV5`. Browsers, Electron apps and many others look for a bitmap before they paste a picture,
+/// and Windows does not make one from the registered "PNG" format.
+fn png_to_dib(png: &[u8]) -> Option<Vec<u8>> {
+    let (factory, frame, w, h) = image_frame(ImageFmt::Png, png)?;
+    if u64::from(w) * u64::from(h) > MAX_DIB_PIXELS {
+        return None;
+    }
+    let (stride, head) = (w as usize * 4, size_of::<BITMAPV5HEADER>());
+    let header = BITMAPV5HEADER {
+        bV5Size: head as u32,
+        bV5Width: w as i32,
+        bV5Height: h as i32,
+        bV5Planes: 1,
+        bV5BitCount: 32,
+        bV5Compression: BI_RGB,
+        bV5SizeImage: (stride * h as usize) as u32,
+        bV5RedMask: 0x00ff_0000,
+        bV5GreenMask: 0x0000_ff00,
+        bV5BlueMask: 0x0000_00ff,
+        bV5AlphaMask: 0xff00_0000,
+        // `LCS_WINDOWS_COLOR_SPACE`.
+        bV5CSType: u32::from_be_bytes(*b"Win "),
+        bV5Intent: LCS_GM_IMAGES as u32,
+        ..Default::default()
+    };
+    let mut dib = vec![0u8; head + stride * h as usize];
+    // SAFETY: `BITMAPV5HEADER` is plain data without padding, and `dib` starts with room for it.
+    dib[..head].copy_from_slice(unsafe { std::slice::from_raw_parts((&raw const header).cast::<u8>(), head) });
+    // SAFETY: The caller initialized COM; the slice holds exactly `h` rows of `stride` bytes.
+    unsafe {
+        // A DIB keeps its rows from the bottom up.
+        let flip = factory.CreateBitmapFlipRotator().ok()?;
+        let conv = factory.CreateFormatConverter().ok()?;
+        conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom)
+            .ok()?;
+        let whole = factory.CreateBitmapFromSource(&conv, WICBitmapCacheOnLoad).ok()?;
+        flip.Initialize(&whole, WICBitmapTransformFlipVertical).ok()?;
+        flip.CopyPixels(std::ptr::null(), stride as u32, &mut dib[head..]).ok()?;
+    }
+    Some(dib)
+}
+
 fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     if dib.len() < 40 {
         return None;
@@ -1605,6 +1649,10 @@ where
 {
     // Chuẩn bị xong toàn bộ dữ liệu và khối nhớ trước khi đụng vào clipboard hiện tại.
     let (format, mut block) = prepare_clipboard_payload(fmts, payload)?;
+    let bitmap = match payload {
+        Payload::Image { fmt: ImageFmt::Png, raw, .. } => png_to_dib(raw).and_then(|dib| alloc_global(&dib)),
+        _ => None,
+    };
     let guard = open_clipboard(hwnd)?;
     let backup = snapshot_safe_clipboard_formats();
     // SAFETY: Clipboard đang mở trên luồng này.
@@ -1612,6 +1660,13 @@ where
     let raw = block.0?;
     let written = if set_data(format, raw) {
         block.0 = None;
+        if let Some(mut bitmap) = bitmap
+            && let Some(raw) = bitmap.0
+            // SAFETY: The clipboard is open and ours. It takes the block only when this succeeds.
+            && unsafe { SetClipboardData(u32::from(CF_DIBV5.0), Some(HANDLE(raw.0))) }.is_ok()
+        {
+            bitmap.0 = None;
+        }
         true
     } else {
         drop(block);
@@ -1642,6 +1697,7 @@ fn now_unix() -> Unix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Ole::CF_BITMAP;
     use std::sync::atomic::{AtomicU64, Ordering};
     use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, CreateWindowStationW, SetProcessWindowStation, SetThreadDesktop};
 
@@ -2144,6 +2200,22 @@ mod tests {
         assert!(write_clipboard(hwnd, &fmts, &picture).is_some());
         assert!(write_clipboard(hwnd, &fmts, &Payload::Text("item 2".into())).is_some(), "a large picture does not block the next item");
         assert_eq!(read_clipboard(hwnd, &fmts).map(|(p, _)| p), Some(Payload::Text("item 2".into())));
+
+        // Browsers and Electron apps look for `CF_DIB` before they paste a picture, so a PNG goes there with a bitmap.
+        let _com = ComGuard::init();
+        let px = [[1, 2, 3, 255], [4, 5, 6, 255]].concat();
+        let raw = crate::icons::encode_png_wic(&Bitmap { w: 1, h: 2, px }).unwrap();
+        let png = Payload::Image { fmt: ImageFmt::Png, w: 1, h: 2, raw };
+        assert!(write_clipboard(hwnd, &fmts, &png).is_some());
+        let _guard = open_clipboard(hwnd).unwrap();
+        for format in [fmts.png, u32::from(CF_DIBV5.0), u32::from(CF_DIB.0), u32::from(CF_BITMAP.0)] {
+            // SAFETY: Only asks whether the private clipboard has the format.
+            assert!(unsafe { IsClipboardFormatAvailable(format) }.is_ok(), "format {format}");
+        }
+        let dib = read_global(u32::from(CF_DIBV5.0), MAX_IMAGE_BYTES).unwrap();
+        assert_eq!(&dib[size_of::<BITMAPV5HEADER>()..][..8], [4, 5, 6, 255, 1, 2, 3, 255], "rows go from the bottom up");
+        drop(_guard);
+        assert_eq!(read_clipboard(hwnd, &fmts).map(|(p, _)| p), Some(png));
     }
 
     #[test]
