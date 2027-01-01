@@ -1099,6 +1099,8 @@ struct LiveLayer {
     /// Chưa vẽ vì còn cách khung nhìn xa, chờ cuộn tới gần.
     unpainted: bool,
     pos_track: TrackedSpring2,
+    /// A spring moved this layer and [`Self::land`] has not put it exactly in place yet.
+    gliding: bool,
     /// Cỡ đang hiện của cả lớp: `zoom` nhân `press`.
     press_track: TrackedSpring,
     zoom: f32,
@@ -1211,6 +1213,17 @@ impl LiveLayer {
         Ok(())
     }
 
+    /// Put the layer exactly where its last move ends. The compositor can drop a spring, as it does while the session is
+    /// locked, and nothing else writes the final offset: digits and the bell then stay at their old place.
+    fn land(&mut self, comp: &Compositor) {
+        let at = self.pos_track.target;
+        self.pos_track.snap(at);
+        self.gliding = false;
+        let _ = jump_to(comp, &self.holder, h!("Offset.X"), at.x);
+        let _ = jump_to(comp, &self.holder, h!("Offset.Y"), at.y);
+        let _ = self.holder.SetOffset(Vector3 { x: at.x, y: at.y, z: 0.0 });
+    }
+
     fn scroll_to(&mut self, y: f32) {
         self.move_grip(y);
         if let Some(inner) = &self.scroll_inner
@@ -1272,7 +1285,7 @@ impl LiveLayer {
     }
 
     fn is_settled(&self, now: Instant) -> bool {
-        if !self.pos_track.is_settled(now) {
+        if self.gliding || !self.pos_track.is_settled(now) {
             return false;
         }
         if !self.press_track.is_settled(now, 0.002, 0.02) {
@@ -1298,7 +1311,7 @@ impl LiveLayer {
                 best = Some(best.map_or(t, |b| b.min(t)));
             }
         };
-        if !self.pos_track.is_settled(now) {
+        if self.gliding || !self.pos_track.is_settled(now) {
             consider(self.pos_track.settle_deadline());
         }
         if !self.press_track.is_settled(now, 0.002, 0.02) {
@@ -2042,6 +2055,7 @@ impl LayerSet {
             Kick::Hop { down } => {
                 let speed = 260.0 * scale * if down { 1.0 } else { -1.0 };
                 let v = live.pos_track.kick_y(Spring::Open, speed, now);
+                live.gliding = true;
                 if let Ok(anim) = Spring::Open.scalar(comp, live.pos_track.target.y, Some(v)) {
                     let _ = live.holder.StartAnimation(h!("Offset.Y"), &anim);
                 }
@@ -2068,6 +2082,12 @@ impl LayerSet {
 
         let scale = self.scale;
         for live in self.layers.values_mut() {
+            if live.gliding
+                && live.pos_track.is_settled(now)
+                && let Ok(comp) = live.holder.Compositor()
+            {
+                live.land(&comp);
+            }
             if live.opacity_until.is_some_and(|t| now >= t) {
                 live.opacity_until = None;
             }
@@ -2115,6 +2135,21 @@ impl LayerSet {
             }
         }
         discarded
+    }
+
+    /// Finish every move at once. Stretched pills keep their place in `props`, and lyrics and the Alt+Tab ring follow
+    /// keyframes of their own, so only layers moved by a spring or a jump are written again.
+    pub(crate) fn land(&mut self, comp: &Compositor) {
+        for spec in &self.tree.layers {
+            if matches!(spec.motion, Motion::Lyric(_) | Motion::Selection) {
+                continue;
+            }
+            if let Some(live) = self.layers.get_mut(&spec.key)
+                && !matches!(live.body, LayerBody::Stretch(_))
+            {
+                live.land(comp);
+            }
+        }
     }
 
     pub(crate) fn is_settled(&self, now: Instant) -> bool {
@@ -2329,6 +2364,7 @@ impl LayerSet {
             glided: false,
             grip: None,
             unpainted: !paint,
+            gliding: opacity_until.is_some() && !pos_track.is_settled(now),
             pos_track,
             press_track: TrackedSpring::settled(spec.zoom),
             zoom: spec.zoom,
@@ -2752,12 +2788,14 @@ impl LayerSet {
             let elapsed = now.saturating_duration_since(live.pos_track.started);
             live.pos_track.started = now;
             live.pos_track.snap(target);
+            live.gliding = false;
             let end = Vector3 { x: target.x, y: target.y, z: 0. };
             let anim = selection_animation(comp, end, elapsed, reduced_motion)?;
             return live.holder.StartAnimation(h!("Offset"), &anim);
         }
         if reduced_motion || motion == Motion::Jump {
             live.pos_track.snap(target);
+            live.gliding = false;
             jump_to(comp, &live.holder, h!("Offset.X"), target.x)?;
             jump_to(comp, &live.holder, h!("Offset.Y"), target.y)?;
             return Ok(());
@@ -2772,12 +2810,14 @@ impl LayerSet {
             anim.SetDelayTime(ticks_ms((f32::from(delay) * speed) as u64))?;
             anim.InsertKeyFrameWithEasingFunction(1., target.y, &curve)?;
             live.pos_track.snap(target);
+            live.gliding = false;
             if (from.x - to.x).abs() > 0.01 { jump_to(comp, &live.holder, h!("Offset.X"), target.x)?; }
             live.holder.StartAnimation(h!("Offset.Y"), &anim)?;
             return Ok(());
         }
 
         let vel = live.pos_track.retarget(Spring::Slide, target, now);
+        live.gliding = true;
         let anim_x = Spring::Slide.scalar(comp, target.x, Some(vel.x))?;
         let anim_y = Spring::Slide.scalar(comp, target.y, Some(vel.y))?;
         live.holder.StartAnimation(h!("Offset.X"), &anim_x)?;
@@ -3330,6 +3370,43 @@ mod tests {
             assert!(live.holder.TryGetAnimationController(h!("Offset")).is_ok());
         }
         assert_eq!(PAINTS.get(), 0);
+        layers.close(&comp.CreateContainerVisual().unwrap());
+    }
+
+    /// Nothing here waits for the compositor, so the offset can only come from the layer itself.
+    #[test]
+    fn a_slide_ends_exactly_in_place_even_if_its_animation_never_runs() {
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+        // SAFETY: Only this test thread attaches to the new desktop.
+        unsafe {
+            let desk = CreateDesktopW(windows::core::w!("PiluneLand"), None, None, Default::default(), 0x1ff, None).unwrap();
+            SetThreadDesktop(desk).unwrap();
+        }
+        let ui = crate::win::Ui::new().unwrap();
+        let (comp, painter, ink) = (ui.compositor(), ui.painter(), ui.ink());
+        let scrolls = HashMap::new();
+        let bell = |x| row([space::<()>().bg(WHITE).size(20., 20.).key(Key(7), Motion::Slide)])
+            .pad(x, 0., 0., 0.).size(160., 40.);
+        let n = bell(0.);
+        let mut layers = LayerSet::new(comp, painter, ink, Key(1), &n, &layout(ink, &n, 160., 40.), 1., &scrolls).unwrap();
+        let slide = |layers: &mut LayerSet, x| {
+            let n = bell(x);
+            layers.sync(comp, painter, ink, &n, &layout(ink, &n, 160., 40.), 1., &scrolls, false, false).unwrap();
+        };
+        slide(&mut layers, 60.);
+        let now = Instant::now();
+        assert!(!layers.is_settled(now) && layers.next_deadline(now).is_some());
+        let later = now + Duration::from_secs(10);
+        assert!(!layers.is_settled(later), "a move that has not landed keeps the settle timer going");
+        layers.cleanup(painter, later);
+        assert!(layers.is_settled(later) && layers.next_deadline(later).is_none());
+        assert_eq!(layers.layers[&Key(7)].holder.Offset().unwrap().x, 60.);
+
+        // Unlocking the PC does the same without waiting.
+        slide(&mut layers, 90.);
+        layers.land(comp);
+        assert!(layers.is_settled(Instant::now()));
+        assert_eq!(layers.layers[&Key(7)].holder.Offset().unwrap().x, 90.);
         layers.close(&comp.CreateContainerVisual().unwrap());
     }
 

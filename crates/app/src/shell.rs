@@ -1583,6 +1583,12 @@ impl Shell {
             Msg::Event(Event::Away(on)) => {
                 self.worker.pause(*on);
                 self.src.apps.pause_locations(*on);
+                if !*on {
+                    for m in &self.monitors {
+                        m.bar.land();
+                        m.pill.land();
+                    }
+                }
             }
             _ => {}
         }

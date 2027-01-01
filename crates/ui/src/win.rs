@@ -1695,14 +1695,7 @@ impl<A: Clone + PartialEq> FrameVisual<A> {
                 self.clip_off_track.snap(tgt_coff);
                 self.clip_size_track.snap(tgt_csize);
 
-                let at = Vector3 { x: tx, y: ty, z: 0.0 };
-                jump_to(comp, &self.shell_outer, h!("Offset"), at)?;
-                jump_to(comp, &self.shell_outer, h!("Size"), t_size)?;
-                jump_to(comp, &self.shadow_visual, h!("Offset"), at)?;
-                jump_to(comp, &self.shadow_visual, h!("Size"), t_size)?;
-                jump_to(comp, &self.clip_geom, h!("Offset"), tgt_coff)?;
-                jump_to(comp, &self.clip_geom, h!("Size"), tgt_csize)?;
-                jump_to(comp, &self.clip_geom, h!("CornerRadius"), tgt_crad)?;
+                self.jump_geometry(comp)?;
             } else {
                 let v_pos = self.pos_track.retarget(spring, t_pos, now);
                 let v_size = self.size_track.retarget(spring, t_size, now);
@@ -1987,6 +1980,29 @@ impl<A: Clone + PartialEq> FrameVisual<A> {
             self.exiting_until = Some(now + Duration::from_millis(180));
         }
         Ok(())
+    }
+
+    /// Show the frame at the targets of its tracks at once.
+    fn jump_geometry(&self, comp: &Compositor) -> windows::core::Result<()> {
+        let at = Vector3 { x: self.pos_track.target.x, y: self.pos_track.target.y, z: 0.0 };
+        jump_to(comp, &self.shell_outer, h!("Offset"), at)?;
+        jump_to(comp, &self.shell_outer, h!("Size"), self.size_track.target)?;
+        jump_to(comp, &self.shadow_visual, h!("Offset"), at)?;
+        jump_to(comp, &self.shadow_visual, h!("Size"), self.size_track.target)?;
+        jump_to(comp, &self.clip_geom, h!("Offset"), self.clip_off_track.target)?;
+        jump_to(comp, &self.clip_geom, h!("Size"), self.clip_size_track.target)?;
+        jump_to(comp, &self.clip_geom, h!("CornerRadius"), self.rad_track.target)
+    }
+
+    /// Finish every move of the frame and its layers at once.
+    fn land(&mut self, comp: &Compositor) {
+        for track in [
+            &mut self.pos_track, &mut self.size_track, &mut self.rad_track, &mut self.clip_off_track, &mut self.clip_size_track,
+        ] {
+            track.snap(track.target);
+        }
+        let _ = self.jump_geometry(comp);
+        self.view.land(comp);
     }
 
     /// Đặt cả khung ở `(x, y)` ngay lập tức, bỏ qua chỗ của nó trong bố cục cho tới khi [`Self::let_go`].
@@ -3895,6 +3911,15 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
     /// So sánh với lần trước rồi chuyển động tới.
     pub fn set(&self, frames: Vec<Frame<A>>) {
         self.inner.apply_frames(frames, false);
+    }
+
+    /// Put everything where it belongs without moving there. Moves made while the PC was locked may never have been shown.
+    pub fn land(&self) {
+        let mut st = self.inner.state.borrow_mut();
+        for f in &mut st.frames {
+            f.land(self.inner.ui.compositor());
+        }
+        self.inner.arm_settle_timer(&st, Instant::now());
     }
 
     /// Chỉ áp dụng nhịp trượt trong lượt dựng thanh này.

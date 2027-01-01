@@ -915,6 +915,10 @@ impl StatusUi {
     }
 
     fn set_session_locked(&mut self, locked: bool) -> Option<(Emit, bool)> {
+        // Started on the lock screen: the lock was never seen, so the unlock would look like no change.
+        if !locked && !self.session_locked {
+            self.last_away = None;
+        }
         self.session_locked = locked;
         self.check_away()
     }
