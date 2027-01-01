@@ -163,6 +163,33 @@ fn waits_for_dwm_but_gives_up_on_a_stuck_cloak() {
 }
 
 #[test]
+fn several_windows_are_asked_for_before_any_is_awaited() {
+    let hidden = |stale: usize| Fake { hidden: true, marked: true, stale: stale.into(), ..Default::default() };
+    let mut all = [hidden(3), hidden(3), hidden(1000)];
+    let left = |all: &[Fake]| all.iter().map(|w| w.stale.get()).collect::<Vec<_>>();
+    for w in &mut all {
+        assert_eq!(ask_show(w, false), Ok(true));
+        assert_eq!((w.shows, w.released), (1, false));
+    }
+    assert_eq!(left(&all), [3, 3, 1000], "nobody looked whether they are there yet");
+    let soon = Duration::from_millis(40);
+    let [first, _, stuck] = &mut all;
+    for _ in 0..3 {
+        assert_eq!(settle_one(first, soon, false), Some(true));
+    }
+    assert_eq!(settle_one(first, soon, false), None);
+    assert!(first.released && first.marked, "a late hide can still be undone");
+    assert_eq!(settle_one(stuck, soon, false), Some(true));
+    assert_eq!(settle_one(stuck, APPEARS, false), Some(false));
+    assert!(stuck.marked && !stuck.released, "the next scan tries it again");
+
+    let mut visible = Fake { marked: true, ..Default::default() };
+    assert_eq!((ask_show(&mut visible, false), visible.shows, visible.released), (Ok(false), 0, true));
+    let mut foreign = Fake { hidden: true, ..Default::default() };
+    assert_eq!((ask_show(&mut foreign, false), foreign.shows), (Ok(false), 0));
+}
+
+#[test]
 fn kill_matrix() {
     for kill in 0..=4 {
         for scenario in 0..=7 {

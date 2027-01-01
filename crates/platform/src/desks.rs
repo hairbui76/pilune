@@ -21,7 +21,7 @@ use pilune_core::config::CursorJump;
 use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
 use pilune_core::desks::{AppRules, Area, Desks, Fate, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
     HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
     PostThreadMessageW, SW_MAXIMIZE, SetCursorPos, WindowFromPoint, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
     SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_EX_APPWINDOW, WS_THICKFRAME,
@@ -457,13 +457,17 @@ fn foreground() -> WindowId {
     unsafe { GetForegroundWindow() }.0 as WindowId
 }
 
-/// Each main window with all visible windows that belong to it, itself included.
+/// Each main window with all visible windows that belong to it, itself included. Those without any size are left out.
 fn families() -> HashMap<WindowId, Vec<WindowId>> {
     unsafe extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
         // SAFETY: Points to the map below for the length of the call.
         let all = unsafe { &mut *(all.0 as *mut HashMap<WindowId, Vec<WindowId>>) };
+        let mut rect = RECT::default();
+        // A window without any size shows nothing, and Windows never says that such a helper of Windows Terminal is back.
+        // SAFETY: Only reads, and writes the rectangle.
+        let empty = unsafe { GetWindowRect(h, &mut rect) }.is_ok() && (rect.right <= rect.left || rect.bottom <= rect.top);
         // SAFETY: Only reads.
-        if unsafe { IsWindowVisible(h) }.as_bool() {
+        if !empty && unsafe { IsWindowVisible(h) }.as_bool() {
             let id = h.0 as WindowId;
             all.entry(root(id)).or_default().push(id);
         }
@@ -1166,7 +1170,8 @@ impl State {
             let h = self.framed(front)?;
             // SAFETY: Only reads.
             let gone = unsafe { IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() };
-            if gone || cloak::is_hidden(h.0 as WindowId) || arrange::zoomed(h) {
+            let id = h.0 as WindowId;
+            if gone || cloak::is_hidden(id) && !crate::recovery::is_appearing(id) || arrange::zoomed(h) {
                 return None;
             }
             let screen = &self.screens[self.display_of(h.0 as WindowId)?];
@@ -1348,11 +1353,10 @@ impl State {
             return self.give_up("cannot write the workspace file");
         }
         self.place();
-        for id in show {
-            if let Err(e) = crate::recovery::set(id, false) {
-                (self.log)(&format!("show {id:#x}: {e}"));
-            }
+        for id in crate::recovery::show_soon(&show) {
+            (self.log)(&format!("show {id:#x}: refused"));
         }
+        self.settle_shown();
         self.bring_home();
         if let Some(id) = then.front {
             raise::ask(id, true);
@@ -1399,6 +1403,20 @@ impl State {
         self.tell(Ok(self.list()));
     }
 
+    /// Look whether the windows of the last switch have appeared.
+    fn settle_shown(&mut self) {
+        let settled = crate::recovery::settle();
+        if settled.waiting {
+            self.later();
+        }
+        if !settled.late.is_empty() {
+            for id in settled.late {
+                (self.log)(&format!("show {id:#x}: late"));
+            }
+            crate::recovery::scan();
+        }
+    }
+
     /// The keyboard goes to the workspace on screen.
     fn refocus(&self) {
         match self.desks.front() {
@@ -1431,6 +1449,8 @@ impl State {
     /// Move windows that sit on another display than their workspace.
     fn bring_home(&mut self) {
         let mut list = self.desks.astray();
+        // One that is not on screen yet cannot be moved. There is another look when it is.
+        list.retain(|&(id, _)| !crate::recovery::is_appearing(self.face(id).0 as WindowId));
         pending_moves(&mut self.requested, &mut list);
         if list.is_empty() {
             return;

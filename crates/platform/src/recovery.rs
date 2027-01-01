@@ -34,23 +34,30 @@ fn restore_one(s: &mut impl Shell, wanted: bool) -> Result<(), ()> {
     restore_checked(s, wanted, crate::desks::glaze_runs())
 }
 
-fn restore_checked(s: &mut impl Shell, wanted: bool, handoff: bool) -> Result<(), ()> {
-    if wanted || !s.marked()? {
-        return Ok(());
+/// Ask Windows to show this window again, without waiting for it. `true` when it still has to appear.
+fn ask_show(s: &mut impl Shell, handoff: bool) -> Result<bool, ()> {
+    if !s.marked()? {
+        return Ok(false);
     }
     // A previously verified show ends our claim once another manager takes over.
     // A later cloak may now belong to GlazeWM, including on the guard's retry.
     if handoff && s.released() {
-        return s.release_marker(true);
+        return s.release_marker(true).map(|()| false);
     }
     if !s.hidden()? {
-        return s.release_marker(handoff);
+        return s.release_marker(handoff).map(|()| false);
     }
     if !s.current()? {
-        return Ok(());
+        return Ok(false);
     }
     // A desktop switch in this interval can show the window elsewhere. Prefer visibility.
-    s.cloak(false)?;
+    s.cloak(false).map(|()| true)
+}
+
+fn restore_checked(s: &mut impl Shell, wanted: bool, handoff: bool) -> Result<(), ()> {
+    if wanted || !ask_show(s, handoff)? {
+        return Ok(());
+    }
     // Explorer can acknowledge before DWM publishes the new state.
     for _ in 0..12 {
         if !s.hidden()? {
@@ -157,6 +164,90 @@ pub(crate) fn set(id: WindowId, on: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Windows that [`show_soon`] asked for and that were not seen yet.
+static PENDING: Mutex<Vec<(WindowId, Instant)>> = Mutex::new(Vec::new());
+/// A Store app needs some 100 ms to appear, and more on a busy PC.
+const APPEARS: Duration = Duration::from_millis(500);
+
+fn pending() -> std::sync::MutexGuard<'static, Vec<(WindowId, Instant)>> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Show all these windows at once. Waiting for one before asking for the next would hold up a switch to another workspace,
+/// so [`settle`] has to look at them later. Returns the windows that Windows refuses to show.
+pub(crate) fn show_soon(ids: &[WindowId]) -> Vec<WindowId> {
+    if ids.is_empty() {
+        return vec![];
+    }
+    let _lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let handoff = crate::desks::glaze_runs();
+    let mut refused = vec![];
+    for &id in ids {
+        forget(id);
+        match ask_show(&mut Window(id), handoff) {
+            Ok(wait) => {
+                cloak::coming(id, false);
+                if wait {
+                    let mut all = pending();
+                    all.retain(|p| p.0 != id);
+                    all.push((id, Instant::now()));
+                }
+            }
+            Err(()) => refused.push(id),
+        }
+    }
+    if !refused.is_empty() {
+        BLOCKED.store(true, Ordering::Release);
+    }
+    refused
+}
+
+/// What became of the windows from [`show_soon`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// Some may still appear, so look again.
+    pub waiting: bool,
+    /// Not there after [`APPEARS`]. They keep their marker, so [`scan`] can bring them back.
+    pub late: Vec<WindowId>,
+}
+
+pub(crate) fn settle() -> Settled {
+    if pending().is_empty() {
+        return Settled::default();
+    }
+    let _lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let handoff = crate::desks::glaze_runs();
+    let mut out = Settled::default();
+    pending().retain(|&(id, at)| match settle_one(&mut Window(id), at.elapsed(), handoff) {
+        Some(true) => {
+            out.waiting = true;
+            true
+        }
+        Some(false) => {
+            out.late.push(id);
+            false
+        }
+        None => false,
+    });
+    out
+}
+
+/// `None` when there is nothing to wait for any more, else whether it still has time.
+fn settle_one(s: &mut impl Shell, waited: Duration, handoff: bool) -> Option<bool> {
+    if s.marked() != Ok(true) {
+        return None;
+    }
+    if s.hidden() == Ok(false) && s.release_marker(handoff).is_ok() {
+        return None;
+    }
+    Some(waited < APPEARS)
+}
+
+/// Asked for a moment ago and not on screen yet.
+pub(crate) fn is_appearing(id: WindowId) -> bool {
+    pending().iter().any(|p| p.0 == id) && cloak::is_hidden(id)
+}
+
 pub(crate) fn hide(id: WindowId) -> bool {
     let _lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     if stopping() || BLOCKED.load(Ordering::Acquire) {
@@ -170,6 +261,7 @@ pub(crate) fn hide(id: WindowId) -> bool {
         return false;
     }
     WATCH.store(true, Ordering::Release);
+    pending().retain(|p| p.0 != id);
     forget(id);
     WANTED.lock().unwrap().push(id);
     if w.cloak(true).is_err() {
@@ -232,6 +324,10 @@ fn scan_report() -> (bool, bool) {
         let mut ok = true;
         let handoff = crate::desks::glaze_runs();
         for id in ids {
+            // Windows is at it. Asking again and waiting here would hold up the next switch.
+            if !stopping() && pending().iter().any(|p| p.0 == id && p.1.elapsed() < APPEARS) {
+                continue;
+            }
             let mut window = Window(id);
             cloaked |= window.hidden() == Ok(true);
             if restore_checked(&mut window, wanted(id), handoff).is_err() {
