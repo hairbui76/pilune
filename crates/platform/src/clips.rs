@@ -2203,9 +2203,9 @@ mod tests {
 
         // Browsers and Electron apps look for `CF_DIB` before they paste a picture, so a PNG goes there with a bitmap.
         let _com = ComGuard::init();
-        let px = [[1, 2, 3, 255], [4, 5, 6, 255]].concat();
-        let raw = crate::icons::encode_png_wic(&Bitmap { w: 1, h: 2, px }).unwrap();
-        let png = Payload::Image { fmt: ImageFmt::Png, w: 1, h: 2, raw };
+        let px = [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 255]].map(|row| row.repeat(3)).concat();
+        let raw = crate::icons::encode_png_wic(&Bitmap { w: 3, h: 3, px }).unwrap();
+        let png = Payload::Image { fmt: ImageFmt::Png, w: 3, h: 3, raw };
         assert!(write_clipboard(hwnd, &fmts, &png).is_some());
         let _guard = open_clipboard(hwnd).unwrap();
         for format in [fmts.png, u32::from(CF_DIBV5.0), u32::from(CF_DIB.0), u32::from(CF_BITMAP.0)] {
@@ -2213,7 +2213,8 @@ mod tests {
             assert!(unsafe { IsClipboardFormatAvailable(format) }.is_ok(), "format {format}");
         }
         let dib = read_global(u32::from(CF_DIBV5.0), MAX_IMAGE_BYTES).unwrap();
-        assert_eq!(&dib[size_of::<BITMAPV5HEADER>()..][..8], [4, 5, 6, 255, 1, 2, 3, 255], "rows go from the bottom up");
+        let rows: Vec<u8> = dib[size_of::<BITMAPV5HEADER>()..].as_chunks::<12>().0.iter().map(|row| row[0]).collect();
+        assert_eq!(rows[..3], [7, 4, 1], "rows go from the bottom up");
         drop(_guard);
         assert_eq!(read_clipboard(hwnd, &fmts).map(|(p, _)| p), Some(png));
     }
