@@ -349,10 +349,10 @@ fn scan_report() -> (bool, bool) {
                 continue;
             }
             let mut window = Window(id);
-            // Older versions hid these too. Windows never says that they are back, and there is nothing to see of them.
+            // Older versions hid these too. Windows may never say that they are back, so nobody waits for that.
             if empty(id) {
-                if window.hidden() == Ok(false) {
-                    let _ = window.release_marker(handoff);
+                if !wanted(id) {
+                    let _ = ask_show(&mut window, handoff);
                 }
                 continue;
             }

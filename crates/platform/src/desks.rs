@@ -549,8 +549,8 @@ struct State {
     entered: Option<WindowId>,
     /// Came to the front with the time of that, but had no keyboard yet.
     late: Option<(WindowId, u32)>,
-    /// Should get the keyboard, but was not on screen yet when it was asked for.
-    unseen: Option<WindowId>,
+    /// Should get the keyboard, but was not on screen yet when it was asked for. With the window in front at that time.
+    unseen: Option<(WindowId, WindowId)>,
     /// The display each window was on when it told its smallest size, and that size.
     leasts: HashMap<WindowId, (usize, (i32, i32))>,
     paused: Option<Active>,
@@ -1357,10 +1357,10 @@ impl State {
         for id in crate::recovery::show_soon(&show) {
             (self.log)(&format!("show {id:#x}: refused"));
         }
-        self.settle_shown();
+        self.settle_shown(if show.is_empty() { Duration::ZERO } else { TOGETHER });
         self.bring_home();
         if !show.is_empty() {
-            self.unseen = then.front.filter(|&id| crate::recovery::is_appearing(id));
+            self.unseen = then.front.filter(|&id| crate::recovery::is_appearing(id)).map(|id| (id, foreground()));
         }
         if let Some(id) = then.front {
             raise::ask(id, true);
@@ -1407,9 +1407,9 @@ impl State {
         self.tell(Ok(self.list()));
     }
 
-    /// Look whether the windows of the last switch have appeared.
-    fn settle_shown(&mut self) {
-        let settled = crate::recovery::settle_within(TOGETHER);
+    /// Look whether the windows of the last switch have appeared, for no longer than `most`.
+    fn settle_shown(&mut self, most: Duration) {
+        let settled = crate::recovery::settle_within(most);
         if settled.waiting {
             self.later();
         }
@@ -1419,9 +1419,9 @@ impl State {
             }
             crate::recovery::scan();
         }
-        // Windows may have refused the keyboard to a window that was not there yet.
-        if let Some(id) = self.unseen.take_if(|id| !crate::recovery::is_appearing(*id))
-            && self.desks.front() == Some(id) && root(foreground()) != root(id)
+        // Windows may have refused the keyboard to a window that was not there yet. Anything opened since then keeps it.
+        if let Some((id, before)) = self.unseen.take_if(|(id, _)| !crate::recovery::is_appearing(*id))
+            && self.desks.front() == Some(id) && foreground() == before && root(before) != root(id)
         {
             raise::ask(id, true);
         }
