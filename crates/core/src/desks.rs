@@ -603,12 +603,20 @@ impl Desks {
 
     /// Displays in the order given to [`Desks::displays`].
     pub fn areas(&mut self, areas: Vec<Area>) {
-        self.areas = areas;
+        // At sign-in the windows are often there before the bar has taken its space, and then the tiles get smaller.
+        if self.areas != areas {
+            self.areas = areas;
+            self.crowded = [true; COUNT];
+        }
     }
 
     /// Turn tiling on with these rules, change them, or turn it off.
     pub fn rules(&mut self, rules: Option<Rules>) {
-        self.rules = rules;
+        // Wider gaps leave less room as well.
+        if self.rules != rules {
+            self.rules = rules;
+            self.crowded = [true; COUNT];
+        }
         if rules.is_none() {
             self.trees = Default::default();
             for w in &mut self.windows {
@@ -1638,6 +1646,41 @@ mod tests {
         let huge = |id| Seen { least: (900, 700), ..at(id, 0) };
         d.sync(2, &[huge(1), huge(2), huge(3)], |_, _| true);
         assert!(d.places().iter().all(|(_, p)| matches!(p, Place::At(r) if r.x >= 0 && r.x + r.w <= 1000 && r.y >= 0 && r.y + r.h <= 800)));
+    }
+
+    /// At sign-in Pilune finds every window at once, before the bar has its space and before busy apps tell how small they get.
+    #[test]
+    fn windows_found_at_start_do_not_cover_each_other() {
+        const FULL: Rect = Rect { x: 0, y: 0, w: 1920, h: 1200 };
+        const LEAST: [(i32, i32); 5] = [(817, 101), (817, 101), (690, 851), (584, 742), (434, 402)];
+        let apart = |d: &Desks| {
+            let all: Vec<Rect> = d.places().iter().filter_map(|(_, p)| match p { Place::At(r) => Some(*r), Place::Zoomed => None }).collect();
+            all.len() == 5
+                && all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y))
+        };
+        // Lehmer codes give each of the 120 orders once.
+        for code in 0..120usize {
+            let (mut left, mut rest, mut order) = ((1..=5).collect::<Vec<WindowId>>(), code, vec![]);
+            for n in (1..=5).rev() {
+                order.push(left.remove(rest % n));
+                rest /= n;
+            }
+            for late in 0..=5 {
+                let mut d = Desks::default();
+                d.displays(0, &keys(&["a"]));
+                d.areas(vec![Area { full: FULL, work: FULL, scale: 1.25 }]);
+                d.rules(Some(Rules::default()));
+                let seen = |known: usize| -> Vec<Seen> {
+                    order.iter().enumerate().map(|(i, &id)| Seen { least: if i < known { LEAST[id as usize - 1] } else { (0, 0) }, ..at(id, 0) }).collect()
+                };
+                d.sync(0, &seen(5 - late), |_, _| true);
+                d.areas(vec![Area { full: FULL, work: Rect { y: 49, h: 1151, ..FULL }, scale: 1.25 }]);
+                for known in 5 - late..=5 {
+                    d.sync(1, &seen(known), |_, _| true);
+                }
+                assert!(apart(&d), "{order:?} {late} late {:?}", d.places());
+            }
+        }
     }
 
     const LEFT: Rect = Rect { x: 0, y: 0, w: 1000, h: 800 };
