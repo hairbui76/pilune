@@ -211,8 +211,7 @@ fn fit_apps(cx: &Cx, pad: f32, total: usize, room: f32) -> usize {
 }
 
 /// `cx` with less in it when that saves a cluster its place: next to an open panel the corner goes without
-/// the date, and next to any open panel the workspaces lose their icons and then apps go into the "…" button before the
-/// workspaces disappear.
+/// the date, and next to any open panel the workspaces lose their icons before they disappear.
 pub(crate) fn make_room<'a>(cx: &Cx<'a>, screen_w: f32, pill_w: f32) -> Cx<'a> {
     let panel = cx.app.open.as_ref().is_some_and(|o| o.monitor == cx.monitor && matches!(o.place, Place::Panel(_)));
     let can = !cx.edge.vertical() && panel && !cx.apart();
@@ -222,23 +221,11 @@ pub(crate) fn make_room<'a>(cx: &Cx<'a>, screen_w: f32, pill_w: f32) -> Cx<'a> {
     let open = cx.app.open.as_ref().is_some_and(|o| o.monitor == cx.monitor);
     let desks = Cluster::Widget("workspaces");
     let wanted = open && !cx.edge.vertical() && !cx.apart() && zone_of(&cx, desks).is_some() && desks.shows(&cx);
-    // Whether the workspaces and the apps are on the bar.
-    let on = |cx: &Cx| {
-        let all = bar(&Cx { pointer: None, apps_cap: None, ..*cx }, screen_w, pill_w);
-        [desks, Cluster::Apps].map(|c| all.iter().any(|p| p.0 == c))
-    };
-    let now = on(&cx);
-    if !wanted || now[0] {
+    let on = |cx: &Cx| bar(&Cx { pointer: None, apps_cap: None, ..*cx }, screen_w, pill_w).iter().any(|p| p.0 == desks);
+    if !wanted || on(&cx) {
         return cx;
     }
-    let last = DESK_ICONS.len() - 1;
-    if let Some(cx) = (1..=last).map(|n| Cx { desk_icons: n, ..cx }).find(|cx| on(cx) == [true, now[1]]) {
-        return cx;
-    }
-    let kept = apps_kept(&cx, &cx.app.slots_on(cx.monitor));
-    // As many apps as possible stay, and none of them only when there is no room for a single one.
-    let fewer = || (1..kept).rev().map(|n| Cx { apps_least: Some(n), desk_icons: last, ..cx });
-    fewer().find(|cx| on(cx) == [true, true]).or_else(|| fewer().find(|cx| on(cx)[0])).unwrap_or(cx)
+    (1..DESK_ICONS.len()).map(|n| Cx { desk_icons: n, ..cx }).find(on).unwrap_or(cx)
 }
 
 /// Tính số ô app được hiện trên thanh từ chỗ còn lại. Cụm app giữ được 12 ô (và mọi app ghim)
@@ -378,9 +365,6 @@ fn ends(cx: &Cx, screen_w: f32, pill_w: f32, least: f32) -> Ends {
 
 /// Số ô không bao giờ phải nhường chỗ cho cụm khác: mọi app ghim và nhóm, ít nhất [`MIN_APP_SLOTS`].
 fn apps_kept(cx: &Cx, items: &[BarItem<'_>]) -> usize {
-    if let Some(least) = cx.apps_least {
-        return least.min(items.len());
-    }
     let pins = cx.app.config.apps.pinned.as_deref().unwrap_or(&[]);
     let pinned = items.iter().filter(|i| i.is_pinned(pins)).count();
     pinned.max(MIN_APP_SLOTS).min(items.len())
