@@ -18,6 +18,22 @@ fn found(n: &Node<Action>) -> Vec<Action> {
     out
 }
 
+/// U in the quick menu asks for a second key and hides the tools. That list is shorter.
+#[test]
+fn the_power_keys_also_show_with_workspaces() {
+    let ink = Ink::new().unwrap();
+    let mut app = sample::app(&|name| sample_pic(&ink, name));
+    app.config.keys.win_x = true;
+    app.config.dock.workspaces = true;
+    let show_all = |app: &App| found(&view::menu(&Cx::new(app, 0, &ink), &Menu::Windows)).contains(&Action::ShowAllWindows);
+    assert!(show_all(&app));
+    app.on(1, Msg::Do(0, Action::Open(Place::Menu(Menu::Windows))));
+    app.on(2, Msg::Do(0, Action::QuickKey(b'U')));
+    assert!(app.control.power_keys);
+    assert!(!show_all(&app));
+    assert!(found(&view::menu(&Cx::new(&app, 0, &ink), &Menu::Windows)).contains(&Action::Sys(Sys::ShutDown)));
+}
+
 #[test]
 fn the_quick_menu_has_the_power_actions() {
     let ink = Ink::new().unwrap();

@@ -1677,7 +1677,8 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                 entry(if ask { question } else { name }, image, Action::Sys(what), hint, ask)
             };
             kids.push(power(t!("Ngủ", "Sleep"), "", "f-sleep", Sys::Sleep));
-            if cx.app.config.dock.workspaces {
+            // The list for the power key has no tools, so no place for this one either.
+            if cx.app.config.dock.workspaces && !waiting {
                 kids.insert(5, item(t!("Hiện tất cả cửa sổ đã ẩn", "Show all hidden windows"), Some("f-desktop"), Action::ShowAllWindows));
             }
             if cx.app.can_hibernate {
