@@ -384,7 +384,7 @@ Check for updates, copy bug report details and view open source credits	Recherch
 Bar position	Position de la barre
 Bar height	Hauteur de la barre
 Bar background opacity	Opacité du fond de la barre
-Auto-hide bar	Masquer la barre
+Auto-hide bar	Masquage auto de la barre
 When an app is fullscreen	En plein écran
 Scroll for volume	Régler le volume à la molette
 Double-click empty space	Double-clic sur un espace vide
@@ -453,6 +453,23 @@ My pictures folder	Dossier Mes images
 Notifications on the pill only	Notifications sur la capsule uniquement
 Pill alert duration	Durée des alertes sur la capsule
 Downloads on pill	Téléchargements sur la capsule
+Always on top	Toujours au premier plan
+Windows did not allow this for that window	Windows ne l’a pas autorisé pour cette fenêtre
+Caps Lock on pill	Verr. Maj sur la capsule
+Show when Caps Lock or Num Lock turns on or off	Indique quand Caps Lock ou Num Lock est activé ou désactivé
+Automatic dark mode	Mode sombre automatique
+For Windows and apps	Pour Windows et les applications
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune garde son apparence. Choisissez « Suivre Windows » ci-dessus pour qu’il change aussi.
+By the sun	Selon le soleil
+By the clock	Selon l’heure
+Earlier	Plus tôt
+Later	Plus tard
+Place for sunrise and sunset	Lieu pour le lever et le coucher du soleil
+Nothing changes until you choose one	Rien ne change tant qu’aucun lieu n’est choisi
+Dark from	Sombre à partir de
+Light from	Clair à partir de
+Move to other display	Déplacer vers l’autre écran
+Move to display {}	Déplacer vers l’écran {}
 Muted apps	Applis en sourdine
 Websites blocked during focus	Sites bloqués pendant la concentration
 Apps blocked during focus	Applis bloquées pendant la concentration
@@ -582,6 +599,15 @@ Run commands	Exécuter des commandes
 Working folder	Dossier de travail
 MCP server profile	Profil du serveur MCP
 Brightness	Luminosité
+Volume [audio]	Volume
+Set {name} to {n}%	Régler {name} à {n} %
+Currently {old}%	Actuellement à {old} %
+Unmute [audio]	Rétablir le son
+Turn on {name}	Activer {name}
+Turn off {name}	Désactiver {name}
+Dark mode	Mode sombre
+Light mode	Mode clair
+Quiet mode	Mode silencieux
 Calendar system	Type de calendrier
 Include Pilune settings in screenshots	Inclure les paramètres de Pilune dans les captures
 Lyrics script	Écriture des paroles
@@ -886,7 +912,7 @@ month {m}	mois {m}
 Day {}	Jour {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, année {} · jour {}
 Empty	Vide
-Full	Plein
+Full	Pleine charge
 Mid	Moyen
 No open projects	Aucun projet ouvert
 Reading network info…	Lecture des informations réseau…
@@ -939,7 +965,7 @@ full · plugged in	charge complète · sur secteur
 Output	Sortie
 Output [sound]	Sortie
 Power	Puissance
-Current	Intensité
+Current	Charge actuelle
 Wear	Usure
 Cycles	Cycles
 asleep	en veille
@@ -2180,7 +2206,7 @@ No app holds this file	Aucune application n’utilise ce fichier
 {hours}h {rem_m}m	{hours} h {rem_m} min
 {days}d {rem_h}h	{days} j {rem_h} h
 {} ({group_count} processes)	{} ({group_count} processus)
-Avatars on the bar. Point at them for voice controls	Survolez les avatars de la barre pour afficher les commandes vocales
+Avatars on the bar. Point at them for voice controls	Survolez les avatars de la barre pour afficher les commandes du salon vocal
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Seuls le propriétaire de l’application et les testeurs invités peuvent se connecter. Discord peut refuser l’accès RPC.
 View only	Lecture seule
 Sign-in needed	Connexion requise
@@ -2200,7 +2226,7 @@ Open OAuth2 page	Ouvrir la page OAuth2
 Turn on Public Client	Activer Public Client
 On the OAuth2 page of the app	Sur la page OAuth2 de l’application
 Add this address under Redirects, then save	Ajoutez cette adresse sous Redirects, puis enregistrez
-Allow voice controls	Autoriser les commandes vocales
+Allow voice controls	Autoriser le contrôle du salon vocal
 Choose Authorize in the Discord window	Choisissez Autoriser dans la fenêtre Discord
 Discord must be open on this PC	Discord doit être ouvert sur ce PC
 Connect and agree in Discord	Se connecter et accepter dans Discord
@@ -2248,7 +2274,7 @@ Check and save	Vérifier et enregistrer
 Check and add	Vérifier et ajouter
 Always	Toujours
 Maximized	Agrandie
-Overlap	Contact
+Overlap	Chevauchement
 Floating	Flottante
 Theme	Thème
 Small	Petit
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Si désactivé, ouvre le menu Démarrer de Windows
 Hide projects and recent files on Start home	Masquer les projets et fichiers récents à l’accueil du menu Démarrer
 Profile picture	Photo de profil
 Use {} for the search term	Utilisez {} pour le terme recherché
+Pinned folders	Dossiers épinglés
+Open in File Explorer	Ouvrir dans l’Explorateur de fichiers
 Add folder	Ajouter un dossier
 Folder containing repos	Dossier contenant les dépôts
 Leave blank to find projects from VS Code and T3 Code history.	Laissez vide pour rechercher les projets dans l’historique de VS Code et T3 Code.
@@ -3761,3 +3789,8 @@ Windows backup	Sauvegarde Windows
 Your info	Vos informations
 Fine-tune app position	Ajuster la position des applis
 Anywhere in the free space of the bar	N'importe où dans l'espace libre de la barre
+Hold notifications in fullscreen apps	Mettre les notifications en attente en plein écran
+After you exit, the pill shows the unread count and app names	À la sortie du plein écran, la pilule affiche le nombre de notifications non lues et le nom des applications
+Power timer missed and cancelled	Heure dépassée, action d’alimentation annulée
+Click an app with several windows	Clic sur une appli à plusieurs fenêtres
+An app with one window always minimizes or restores	Une appli à une seule fenêtre est toujours réduite ou restaurée

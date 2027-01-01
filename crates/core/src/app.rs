@@ -18,6 +18,7 @@ use crate::msg::{Action, Card, ControlPage, Effect, Event, Hot, Look, Menu, Msg,
 use crate::pill::{CODE_MS, DOWNLOAD_BEFORE_MEDIA_MS, ERROR_MS, FEEDBACK_MS, News, PillBox};
 pub use crate::pill::CalendarPill;
 use crate::start::Start;
+use crate::search::PowerPlan;
 use crate::switch::Switch;
 
 /// Số lần đọc giữ lại cho biểu đồ 60 giây.
@@ -48,6 +49,8 @@ const AUTO_CLEAN_GAP_MS: Ms = 10 * 60 * 1000;
 const APP_KILL_CONFIRM_MS: Ms = 3_000;
 const APP_MENU_POLL_MS: Ms = 1_000;
 const TIMER_OVERDUE_DROP_SECS: Unix = 60;
+/// How late a planned shutdown may still happen.
+const POWER_LATE_SECS: Unix = 30;
 const AGENT_RECENT_SECS: Unix = 30 * 60;
 const AGENT_MAX: usize = 5;
 
@@ -74,6 +77,7 @@ pub enum Pill {
     Said(String),
     /// 6. Hẹn giờ hoặc phiên tập trung đang chạy.
     Timer(Timer),
+    PowerTimer { plan: PowerPlan, total: u32, warning: bool },
     /// 6. Sự kiện lịch sắp bắt đầu trong vòng 30 phút (đứng trước nhạc).
     Calendar(CalendarPill),
     Renewal(u32, i32),
@@ -101,6 +105,7 @@ impl Pill {
             self,
             Pill::Code { .. }
                 | Pill::TimeUp(_)
+                | Pill::PowerTimer { warning: true, .. }
                 | Pill::AgentWaiting(_)
                 | Pill::AgentDone(_)
                 | Pill::Renewal(..)
@@ -123,6 +128,7 @@ impl Pill {
             Pill::Media(m) => (&m.title, &m.artist).hash(&mut h),
             Pill::Calendar(ev) => ev.title.hash(&mut h),
             Pill::Timer(t) => t.ends_at.hash(&mut h),
+            Pill::PowerTimer { plan, warning, .. } => (plan.at, warning).hash(&mut h),
             _ => {}
         }
         h.finish()
@@ -220,6 +226,7 @@ pub struct GroupSorting {
 /// Một ô trên hàng ứng dụng của thanh: app lẻ hoặc nhóm app.
 #[derive(Clone, Debug)]
 pub enum BarItem<'a> {
+    Folder(usize, &'a str),
     App(&'a AppEntry),
     Window(&'a AppEntry, &'a AppWindow),
     Group { index: usize, name: &'a str, apps: Vec<&'a AppEntry> },
@@ -229,6 +236,7 @@ impl<'a> BarItem<'a> {
     pub fn slot_key(&self) -> String {
         match self {
             BarItem::App(a) | BarItem::Window(a, _) => a.id.clone(),
+            BarItem::Folder(i, _) => crate::folders::key(*i),
             BarItem::Group { index, .. } => crate::config::group_key(*index),
         }
     }
@@ -236,7 +244,7 @@ impl<'a> BarItem<'a> {
     pub fn is_pinned(&self, pins: &[String]) -> bool {
         match self {
             BarItem::App(a) | BarItem::Window(a, _) => pins.iter().any(|p| p == &a.id),
-            BarItem::Group { .. } => true,
+            BarItem::Folder(..) | BarItem::Group { .. } => true,
         }
     }
 
@@ -244,6 +252,7 @@ impl<'a> BarItem<'a> {
         match self {
             BarItem::Window(..) => true,
             BarItem::App(a) => !a.windows.is_empty(),
+            BarItem::Folder(..) => false,
             BarItem::Group { apps, .. } => apps.iter().any(|a| !a.windows.is_empty()),
         }
     }
@@ -252,6 +261,7 @@ impl<'a> BarItem<'a> {
         match self {
             BarItem::Window(_, w) => w.active,
             BarItem::App(a) => a.windows.iter().any(|w| w.active),
+            BarItem::Folder(..) => false,
             BarItem::Group { apps, .. } => apps.iter().any(|a| a.windows.iter().any(|w| w.active)),
         }
     }
@@ -260,6 +270,7 @@ impl<'a> BarItem<'a> {
         match self {
             BarItem::Window(_, w) => w.attention,
             BarItem::App(a) => a.windows.iter().any(|w| w.attention),
+            BarItem::Folder(..) => false,
             BarItem::Group { apps, .. } => apps.iter().any(|a| a.windows.iter().any(|w| w.attention)),
         }
     }
@@ -273,6 +284,8 @@ pub struct App {
     pub now: Ms,
     pub release_hint: bool,
     pub clock: Clock,
+    /// Day or night at the last look, for `auto_dark`.
+    pub(crate) night: Option<bool>,
     /// `now` lúc nhận `clock`, để tính ra giây hiện tại.
     pub clock_at: Ms,
     pub config: Config,
@@ -291,7 +304,7 @@ pub struct App {
     /// Đang bật chế độ tiết kiệm pin của Windows.
     pub power_saver: bool,
     /// Windows shows its own bar in light colors.
-    windows_light: bool,
+    pub(crate) windows_light: bool,
     /// Windows has hibernation turned on.
     pub can_hibernate: bool,
     /// Thứ đang ngăn Windows hiện kính mờ.
@@ -409,6 +422,7 @@ pub struct App {
     pub app_sorting: Option<AppSorting>,
     /// App đang được kéo trong hàng của một nhóm.
     pub group_sorting: Option<GroupSorting>,
+    pub folder: crate::folders::Browser,
     /// App đang hiện hình xem trước cửa sổ ngay dưới hàng của nhóm đang bung.
     pub group_preview: Option<String>,
     /// Đang đổi tên nhóm trong menu chuột phải: `(chỉ mục, tên đang gõ, lượt)`.
@@ -433,6 +447,8 @@ pub struct App {
     pub menu_tasks: Vec<String>,
     /// Các cửa sổ đang treo của app mở menu chuột phải.
     pub menu_hung: Vec<WindowId>,
+    /// Windows of the app menu that stay above the others.
+    pub menu_top: Vec<WindowId>,
     /// App đang mở menu không được phép buộc tắt (như `explorer.exe` hoặc nằm trong thư mục Windows).
     pub menu_no_kill: bool,
     /// App vừa bấm "Buộc tắt" lần đầu, đang chờ bấm lần nữa trong 3 giây.
@@ -452,6 +468,14 @@ pub(crate) struct AppCycle {
     index: usize,
 }
 
+#[derive(Default)]
+enum Digest {
+    #[default]
+    Holding,
+    Waiting(Ms),
+    Checking(Ms),
+}
+
 struct RecentNotice {
     phone_link: bool,
     title: String,
@@ -466,7 +490,10 @@ pub(crate) struct State {
     last_wake: Option<Ms>,
     has_clock: bool,
     timer_restored: bool,
-    has_volume: bool,
+    pub(crate) power_timer: Option<(PowerPlan, u32)>,
+    power_missed: bool,
+    suspended: bool,
+    pub(crate) has_volume: bool,
     panel_level: Option<u8>,
     pub(crate) pill_hovered: Option<MonitorId>,
     hover_open: Option<(MonitorId, Ms)>,
@@ -517,6 +544,8 @@ pub(crate) struct State {
     app_menu_poll: Option<Ms>,
     recent_notices: Vec<RecentNotice>,
     pill_unseen: Vec<(u32, Unix)>,
+    held_notices: HashMap<u32, Unix>,
+    digest: Digest,
     download_since: Option<Ms>,
 }
 
@@ -539,6 +568,7 @@ impl App {
             now: 0,
             release_hint: false,
             clock: Clock::default(),
+            night: None,
             clock_at: 0,
             config,
             saved,
@@ -637,6 +667,7 @@ impl App {
             sorting: None,
             app_sorting: None,
             group_sorting: None,
+            folder: Default::default(),
             group_preview: None,
             group_rename: None,
             direct: None,
@@ -650,6 +681,7 @@ impl App {
             large_icons: HashMap::new(),
             menu_tasks: Vec::new(),
             menu_hung: Vec::new(),
+            menu_top: Vec::new(),
             menu_no_kill: false,
             app_kill_confirm: None,
             settings_up: false,
@@ -660,6 +692,9 @@ impl App {
                 last_wake: None,
                 has_clock: false,
                 timer_restored,
+                power_timer: None,
+                power_missed: false,
+                suspended: false,
                 has_volume: false,
                 panel_level: None,
                 pill_hovered: None,
@@ -703,6 +738,8 @@ impl App {
                 app_menu_poll: None,
                 recent_notices: Vec::new(),
                 pill_unseen: Vec::new(),
+                held_notices: HashMap::new(),
+                digest: Digest::Holding,
                 download_since: None,
             },
         };
@@ -738,6 +775,11 @@ impl App {
             Msg::Event(Event::Clock(c)) => {
                 self.on_clock(now, c, &mut fx);
                 self.advance_timers(now, &mut fx);
+            }
+            Msg::Event(Event::Suspended(on)) => {
+                self.state.suspended = true;
+                self.advance_timers(now, &mut fx);
+                self.state.suspended = on;
             }
             Msg::Event(Event::Away(true)) => {
                 self.away = true;
@@ -836,6 +878,14 @@ impl App {
         self.sort_after();
         self.widgets_after(&mut fx);
         self.sync_artwork(&mut fx);
+        if !self.state.held_notices.is_empty() {
+            self.sync_digest(now, &mut fx);
+        }
+        if self.state.power_missed && !self.away && !self.state.suspended {
+            self.state.power_missed = false;
+            let missed = crate::t!("Đã quá giờ, huỷ hẹn nguồn", "Power timer missed and cancelled");
+            self.state.pill.show_said(now, missed.into(), 8_000);
+        }
         self.sync_pill(now);
         if self.pill.is_news() { self.reveal_hidden_pill(); }
         self.sync_bar(now);
@@ -965,6 +1015,9 @@ impl App {
                 .map(|at| (active_dl.as_slice(), at));
             self.state.pill.resolve(
                 now,
+                self.state.power_timer.map(|(plan, total)| Pill::PowerTimer {
+                    plan, total, warning: plan.at - self.unix() <= 60,
+                }),
                 self.saved.timer.as_ref(),
                 crate::widget::days::pill_event(self),
                 dl,
@@ -1340,6 +1393,17 @@ impl App {
     }
 
     fn advance_timers(&mut self, now: Ms, fx: &mut Vec<Effect>) {
+        if let Some((plan, _)) = self.state.power_timer
+            && self.unix() >= plan.at
+        {
+            self.state.power_timer = None;
+            // A busy PC may wake Pilune a little late. After a sleep the time has passed for good.
+            if self.unix() <= plan.at + POWER_LATE_SECS && !self.state.suspended {
+                fx.push(Effect::Sys(plan.what));
+            } else {
+                self.state.power_missed = true;
+            }
+        }
         if self.state.icon_deadline.is_some_and(|at| now >= at) {
             self.state.icon_deadline = None;
             self.tint();
@@ -1452,6 +1516,7 @@ impl App {
                 self.cleaning = CleanState::Idle;
             }
         }
+        self.folder.expire(now);
         if self.app_kill_confirm.is_some() && now >= self.state.app_kill_until {
             self.app_kill_confirm = None;
         }
@@ -1624,6 +1689,9 @@ impl App {
         {
             consider(at);
         }
+        if let Digest::Waiting(at) = self.state.digest && at > now {
+            consider(at);
+        }
         if let Some(at) = self.state.pill.next_deadline() {
             consider(at);
         }
@@ -1631,6 +1699,9 @@ impl App {
             consider(at);
         }
         if let Some(at) = self.state.tray_kill_until {
+            consider(at);
+        }
+        if let Some(at) = self.folder.deadline {
             consider(at);
         }
         if self.app_kill_confirm.is_some() {
@@ -1658,6 +1729,18 @@ impl App {
         }
 
         let now_unix = self.unix();
+        if let Some((plan, _)) = self.state.power_timer {
+            let end = self.clock_at.saturating_add((plan.at - self.clock.unix).max(0) as Ms * 1000);
+            let visible = !self.away && matches!(self.pill, Pill::PowerTimer { .. })
+                && (0..self.monitors.len().max(1)).any(|i| self.has_bar(i) && !self.pill_tucked(i));
+            if visible {
+                consider(now + 1000 - now.saturating_sub(self.clock_at) % 1000);
+            } else if end > now + 60_000 {
+                consider(end - 60_000);
+            } else {
+                consider(end);
+            }
+        }
         if let Some(t) = &self.saved.timer
             && (!self.state.timer_restored || self.state.has_clock)
             && t.ends_at > now_unix
@@ -1751,6 +1834,7 @@ impl App {
         self.clock = c;
         self.clock_at = now;
         self.state.has_clock = true;
+        self.follow_daylight(fx);
         if !self.away {crate::widget::days::reminder(self,now,fx);}
         crate::widget::billing::clock(self, fx);
         self.coding_clock(fx);
@@ -1853,7 +1937,16 @@ impl App {
         {
             self.start.leave_folder();
         }
+        if self.config.apps.folders != cfg.apps.folders
+            && matches!(self.open, Some(Open { place: Place::Card(Card::Folder(_)) | Place::Menu(Menu::Folder(_)), .. }))
+        {
+            self.set_open(None, fx);
+        }
+        self.folder.pinned_icons.retain(|path, _| cfg.apps.folders.contains(path));
         self.config = cfg;
+        if self.state.has_clock {
+            self.follow_daylight(fx);
+        }
         self.drawer_config_pages(&old_pages, fx);
         self.pill_page = self.page_index();
         self.config.apps.sanitize_groups();
@@ -1976,6 +2069,9 @@ impl App {
         }
         self.fullscreen[mon] = on;
         if on {
+            if self.config.pill.hold_fullscreen {
+                self.state.pill.enter_fullscreen(&mut self.state.held_notices);
+            }
             // A previous Win+T should not keep the bar above a new fullscreen window.
             // A fresh Win+T while already fullscreen can still reveal it.
             if self.bar_focus == Some(mon) { self.bar_focus = None; }
@@ -2079,6 +2175,7 @@ impl App {
                 }
             }
             Event::Wake
+            | Event::Suspended(_)
             | Event::Clock(_)
             | Event::Away(_)
             | Event::Fullscreen(_, _)
@@ -2169,6 +2266,14 @@ impl App {
                     s.plugin_form.result = Some(result);
                 }
             }
+            Event::FolderIcon(icon) => self.folder.icon = Some(icon),
+            Event::PinnedFolderIcon(path, icon) => {
+                if self.config.apps.folders.contains(&path) {
+                    self.folder.pinned_icons.insert(path, icon);
+                }
+            }
+            Event::PinFolders(paths) => self.pin_folders(paths, fx),
+            Event::FolderRead(seq, entries) => self.folder.finish(seq, entries),
             Event::Shelf(list, changes) => self.update_shelf(list, changes, fx),
             Event::FilePreview(id, body) => {
                 if self.shelf_ui.turn == id && let Some((_, preview)) = &mut self.shelf_ui.preview {
@@ -2348,9 +2453,10 @@ impl App {
                     self.menu_tasks = tasks;
                 }
             }
-            Event::AppMenuStatus { app_id, hung, can_kill } => {
+            Event::AppMenuStatus { app_id, hung, top, can_kill } => {
                 if matches!(&self.open, Some(Open { place: Place::Menu(Menu::App(m)), .. }) if m == &app_id) {
                     self.menu_hung = hung;
+                    self.menu_top = top;
                     self.menu_no_kill = !can_kill || is_protected_app_id(&app_id);
                     if self.menu_no_kill {
                         self.app_kill_confirm = None;
@@ -2427,6 +2533,7 @@ impl App {
                 let changed = self.state.has_volume && self.volume != vol;
                 self.volume = vol;
                 self.state.has_volume = true;
+                self.refresh_command(fx);
                 if changed && !self.panel_open() {
                     self.state.pill.show_volume(now, vol);
                 }
@@ -2551,6 +2658,15 @@ impl App {
                     self.state.clean_done_until = Some(now.saturating_add(CLEAN_DONE_MS));
                 }
             }
+            Event::DigestQuiet(at, quiet) => {
+                if matches!(self.state.digest, Digest::Checking(t) if t == at) {
+                    self.state.digest = Digest::Holding;
+                    if !quiet && self.config.pill.hold_fullscreen && !self.away && !self.is_focus() && !self.any_fullscreen() {
+                        self.show_digest(now);
+                    }
+                    self.state.held_notices.clear();
+                }
+            }
             Event::Notice(notice) => {
                 if self.reply_id() == Some(notice.id)
                     && !self.notices.iter().any(|n| n.id == notice.id && n.app_id == notice.app_id && n.toast == notice.toast)
@@ -2576,6 +2692,10 @@ impl App {
                     self.set_open(None, fx);
                 }
                 self.state.pill_unseen.retain(|key| list.iter().any(|n| (n.id, n.at) == *key));
+                if !self.state.held_notices.is_empty() {
+                    self.state.held_notices.retain(|id, at| list.iter().any(|n| n.id == *id && n.at == *at));
+                    if self.state.held_notices.is_empty() { self.state.digest = Digest::Holding; }
+                }
                 self.notices = list;
                 self.prune_notices_picked();
             }
@@ -2777,6 +2897,11 @@ impl App {
                 let Some(News::DownloadDone(done)) = self.state.pill.take_active() else { return };
                 if matches!(action, Action::RevealDownload) { fx.push(Effect::RevealFile(done.path)); }
             }
+            Action::CancelPowerTimer => {
+                if self.state.power_timer.take().is_some() {
+                    self.state.pill.show_said(now, crate::t!("Đã huỷ", "Cancelled").into(), FEEDBACK_MS);
+                }
+            }
             Action::PillClick => {
                 self.state.hover_open = None;
                 self.state.hover_close = None;
@@ -2796,7 +2921,7 @@ impl App {
                 let retry = matches!(&self.pill, Pill::Said(s)
                     if copy_failed(|vi, en| s == vi || s == en || s == crate::lang::label(vi, en)))
                     && self.state.pill.code().is_some();
-                if !self.panel_open() && (self.pill.is_news() || retry) && self.pill_visible_on(mon) {
+                if !self.panel_open() && (self.pill.is_news() || retry) && !matches!(self.pill, Pill::PowerTimer { .. }) && self.pill_visible_on(mon) {
                     // Mã còn trên pill tới khi chép xong, để bấm lại được nếu app khác đang giữ clipboard.
                     if let Some(code) = self.state.pill.code() {
                         fx.push(Effect::CopyText(code.into()));
@@ -2808,6 +2933,9 @@ impl App {
                             }
                             News::Renewal(id, _) => {
                                 self.edit_plan(mon, id, fx);
+                            }
+                            News::Digest(_) => {
+                                self.set_open(Some(Open { monitor: mon, place: Place::Panel(Page::Notices), held: true }), fx);
                             }
                             News::Notice(n) if n.id == POPUP_NOTICE => {
                                 let front = self.apps.iter().find(|a| a.id == n.app_id)
@@ -2882,6 +3010,18 @@ impl App {
                 self.state.hover_open = None;
                 self.state.hover_close = None;
                 self.set_open(Some(Open { monitor: mon, place, held: true }), fx);
+            }
+            Action::PickBarFolder => fx.push(Effect::PickBarFolder),
+            Action::DropBarFolders(paths) => fx.push(Effect::CheckBarFolders(paths)),
+            Action::UnpinFolder(i) => self.unpin_folder(i, fx),
+            Action::FolderEntry(i) => self.folder_entry(i, fx),
+            Action::FolderBack => self.folder.back(now, fx),
+            Action::ExploreFolder(i) => {
+                let path = self.folder.path().or_else(|| self.config.apps.folders.get(i).map(String::as_str));
+                if let Some(path) = path {
+                    fx.push(Effect::ExploreFolder(path.to_owned()));
+                    self.set_open(None, fx);
+                }
             }
             Action::Toggle(place) => {
                 self.state.hover_open = None;
@@ -2996,6 +3136,10 @@ impl App {
                         self.set_open(None, fx);
                         self.toggle_window(w, fx);
                     }
+                    windows if self.config.dock.click_minimizes => {
+                        self.set_open(None, fx);
+                        self.toggle_windows(windows, fx);
+                    }
                     _ => {
                         let place = Place::Card(Card::Windows(entry.id));
                         // Đang xem trước thì bấm là giữ lại.
@@ -3062,6 +3206,18 @@ impl App {
                 if unhid {
                     fx.push(Effect::EditConfig(Edit::HiddenApps(self.config.apps.hidden.clone())));
                 }
+            }
+            Action::WindowTop(id, on) => {
+                // The menu stays open, and its next look at the windows corrects a refused change.
+                self.menu_top.retain(|w| *w != id);
+                if on {
+                    self.menu_top.push(id);
+                }
+                fx.push(Effect::KeepOnTop(id, on));
+            }
+            Action::WindowTo(id, monitor) => {
+                self.set_open(None, fx);
+                fx.push(Effect::Layout(crate::layout::Ask::Display(id, monitor)));
             }
             Action::AppClose(id) => {
                 self.state.app_cycle = None;
@@ -3182,6 +3338,11 @@ impl App {
                         self.toggle_window(&w, fx);
                         return;
                     }
+                    Some(BarItem::Folder(i, _)) => {
+                        let action = Action::Toggle(Place::Card(Card::Folder(*i)));
+                        self.on_action(now, mon, action, fx);
+                        return;
+                    }
                     Some(BarItem::Group { index, .. }) => Pick::Group(*index),
                     Some(BarItem::App(entry)) => {
                         let mut entry = (*entry).clone();
@@ -3297,6 +3458,7 @@ impl App {
                 let local = |w: &&AppWindow| !self.config.bar.apps_per_screen || w.monitor == mon;
                 let recent = |w: &&AppWindow| std::cmp::Reverse((w.active, w.used));
                 let window = match slot {
+                    BarItem::Folder(..) => None,
                     BarItem::Window(_, w) => Some(w),
                     BarItem::App(a) => a.windows.iter().filter(local).min_by_key(recent),
                     BarItem::Group { apps, .. } => apps.into_iter().flat_map(|a| &a.windows)
@@ -3309,6 +3471,7 @@ impl App {
             Action::Hot(Hot::AppMenu(n)) => {
                 let menu = match self.slots_on(mon).get(n) {
                     Some(BarItem::App(a) | BarItem::Window(a, _)) => Menu::App(a.id.clone()),
+                    Some(BarItem::Folder(i, _)) => Menu::Folder(*i),
                     Some(BarItem::Group { index, .. }) => Menu::Group(*index),
                     None => return,
                 };
@@ -3321,7 +3484,7 @@ impl App {
                         self.on_action(now, mon, Action::AppNew(id), fx);
                     }
                     // Nhóm không có một app để mở thêm: bung hàng của nhóm như `Win+số`.
-                    Some(BarItem::Group { .. }) => self.on_action(now, mon, Action::Hot(Hot::Number(n)), fx),
+                    Some(BarItem::Folder(..) | BarItem::Group { .. }) => self.on_action(now, mon, Action::Hot(Hot::Number(n)), fx),
                     None => {}
                 }
             }
@@ -3354,6 +3517,13 @@ impl App {
                 fx.push(Effect::Set(Set::Mute(muted)));
                 if !self.panel_open() {
                     self.state.pill.show_volume(now, self.volume);
+                }
+            }
+            Action::Hot(Hot::LockKey { num, on }) => {
+                if self.config.pill.lock_keys && !self.away {
+                    let key = if num { "Num Lock" } else { "Caps Lock" };
+                    let state = if on { crate::t!("Bật", "On") } else { crate::t!("Tắt", "Off") };
+                    self.state.pill.show_said(now, format!("{key}: {state}"), FEEDBACK_MS);
                 }
             }
             Action::Hot(Hot::Chat) => {
@@ -3945,6 +4115,12 @@ impl App {
     pub(crate) fn set_open(&mut self, next: Option<Open>, fx: &mut Vec<Effect>) {
         self.bar_focus = None;
         self.start.sizing = None;
+        self.folder.close();
+        if let Some(Open { place: Place::Card(Card::Folder(i)), .. }) = &next
+            && let Some(path) = self.config.apps.folders.get(*i)
+        {
+            self.folder.enter(path.clone(), self.now, fx);
+        }
         if let Some(Open { monitor, place: Place::Panel(_) | Place::Chat | Place::Start, .. }) = &next
             && self.state.hidden_pill == Some(*monitor)
         {
@@ -4024,6 +4200,7 @@ impl App {
         if old_app_menu != new_app_menu {
             self.menu_tasks.clear();
             self.menu_hung.clear();
+            self.menu_top.clear();
             self.app_kill_confirm = None;
             if let Some(id) = new_app_menu {
                 self.menu_no_kill = is_protected_app_id(&id);
@@ -4108,6 +4285,24 @@ impl App {
         fx.push(if front { Effect::Minimize(w.id) } else { Effect::Activate(w.id) });
     }
 
+    /// The same for all windows of an app. Behind another app, only the windows that are not minimized come forward.
+    fn toggle_windows(&mut self, windows: &[AppWindow], fx: &mut Vec<Effect>) {
+        const SETTLE_MS: Ms = 1_000;
+        let Some(key) = windows.iter().map(|w| w.id).min() else { return };
+        let recent = self.state.toggled.filter(|(id, _, at)| *id == key && self.now < at + SETTLE_MS);
+        let front = recent.map_or(windows.iter().any(|w| w.active && !w.minimized), |(_, front, _)| front);
+        self.state.toggled = Some((key, !front, self.now));
+        if front {
+            fx.extend(windows.iter().filter(|w| recent.is_some() || !w.minimized).map(|w| Effect::Minimize(w.id)));
+            return;
+        }
+        let all = recent.is_some() || windows.iter().all(|w| w.minimized);
+        let mut list: Vec<_> = windows.iter().filter(|w| all || !w.minimized).collect();
+        // The window used last is asked for last, so it ends up in front.
+        list.sort_by_key(|w| w.used);
+        fx.extend(list.into_iter().map(|w| Effect::Activate(w.id)));
+    }
+
     fn on_apps(&mut self, list: Vec<AppEntry>, fx: &mut Vec<Effect>) {
         // Chat apps leave old toasts in Windows after the user has read the messages in the app.
         // Going there or leaving takes them off its icon, but never out of the notification history.
@@ -4176,6 +4371,7 @@ impl App {
         if let Some(id) = app_menu_id(&self.open).map(str::to_string) {
             let live = self.app_window_ids(&id);
             self.menu_hung.retain(|w| live.contains(w));
+            self.menu_top.retain(|w| live.contains(w));
             if live.is_empty() {
                 self.state.app_menu_poll = None;
             }
@@ -4204,6 +4400,7 @@ impl App {
         if self.config.bar.apps_per_screen {
             let here = |a: &AppEntry| a.windows.is_empty() || a.windows.iter().any(|w| w.monitor == monitor);
             items.retain_mut(|item| match item {
+                BarItem::Folder(..) => true,
                 BarItem::App(a) => here(a),
                 BarItem::Window(_, w) => w.monitor == monitor,
                 BarItem::Group { apps, .. } => {
@@ -4320,6 +4517,9 @@ impl App {
             }
         }
 
+        for (i, path) in self.config.apps.folders.iter().enumerate() {
+            candidates.push((crate::folders::key(i), None, BarItem::Folder(i, path)));
+        }
         if self.config.apps.order.is_empty() {
             return candidates.into_iter().map(|(_, _, item)| item).collect();
         }
@@ -4375,7 +4575,7 @@ impl App {
         }
     }
 
-    fn seeded_bar_order(&self) -> Vec<String> {
+    pub(crate) fn seeded_bar_order(&self) -> Vec<String> {
         let mut order = self.config.apps.order.clone();
         for item in self.bar_items() {
             let key = item.slot_key();
@@ -4728,13 +4928,13 @@ impl App {
         match step {
             Sorted::Start => {}
             Sorted::Over(slot) => {
-                if crate::config::parse_group_key(&id).is_some() {
+                if crate::folders::index(&id).is_some() || crate::config::parse_group_key(&id).is_some() {
                     return;
                 }
                 let visible: Vec<String> = self.bar_items().into_iter().map(|i| i.slot_key()).collect();
                 let Some(target) = visible.iter().find(|x| code(x) == slot).cloned() else { return };
                 let Some(sorting) = self.app_sorting.as_mut() else { return };
-                if target == id {
+                if target == id || crate::folders::index(&target).is_some() {
                     sorting.pending_merge = None;
                     sorting.merge_target = None;
                     return;
@@ -5396,6 +5596,8 @@ impl App {
     /// Chat apps such as Zalo draw their own popup and never tell Windows, so the pill can only say that
     /// something arrived. A toast from the same app already said more.
     fn on_app_popup(&mut self, now: Ms, id: String) {
+        // Popup-only apps have no unread item in the notification list.
+        if self.config.pill.hold_fullscreen && self.any_fullscreen() { return; }
         let known = self.state.known_apps.get(&id);
         let Some(chat) = chat::native_entry(known.map_or("", |k| &k.0), &id) else { return };
         let at = self.clock.unix;
@@ -5420,7 +5622,51 @@ impl App {
         self.config.pill.ignored_apps.iter().map(|s| s.to_lowercase()).any(|s| s == app || s == id)
     }
 
+    fn sync_digest(&mut self, now: Ms, fx: &mut Vec<Effect>) {
+        if !self.config.pill.hold_fullscreen || self.away || self.is_focus() {
+            self.state.held_notices.clear();
+            self.state.digest = Digest::Holding;
+        } else if self.any_fullscreen() {
+            self.state.digest = Digest::Holding;
+        } else if matches!(self.state.digest, Digest::Holding) {
+            self.state.digest = Digest::Waiting(now.saturating_add(2_000));
+        } else if let Digest::Waiting(at) = self.state.digest && now >= at {
+            // A call or a feedback overlay already owns its wake. Count only when the pill is free.
+            self.state.pill.tick(now, false);
+            if self.state.pill.idle() {
+                self.state.digest = Digest::Checking(at);
+                fx.push(Effect::CheckDigestQuiet(at));
+            }
+        }
+    }
+
+    fn show_digest(&mut self, now: Ms) {
+        let mut unread = 0;
+        let mut apps = Vec::new();
+        for n in &self.notices {
+            if self.state.held_notices.get(&n.id) == Some(&n.at) && self.is_unread(n) {
+                unread += 1;
+                let name = n.app.trim();
+                if !name.is_empty() && !apps.contains(&name) { apps.push(name); }
+            }
+        }
+        if unread == 0 { return; }
+        let title = crate::tf!("{unread} thông báo mới", "{unread} new notifications" | "{unread} new notification" if unread == 1);
+        let mut body = apps[..apps.len().min(2)].join(", ");
+        if apps.len() > 2 { body.push_str(&format!(" +{}", apps.len() - 2)); }
+        let digest = Notice {
+            id: POPUP_NOTICE, app_id: String::new(), app: String::new(), icon: None,
+            toast: Default::default(), title, body, at: self.unix(),
+        };
+        self.state.pill.push(now, News::Digest(digest), false);
+    }
+
     fn on_notice(&mut self, now: Ms, notice: Notice) {
+        if !self.state.held_notices.is_empty() && self.state.held_notices.remove(&notice.id).is_some()
+            && self.state.held_notices.is_empty()
+        {
+            self.state.digest = Digest::Holding;
+        }
         // Windows may reuse an ID for a new notification.
         self.saved.notices_read_ids.retain(|id| *id != notice.id);
         self.state.pill_unseen.retain(|&(id, _)| id != notice.id);
@@ -5484,6 +5730,18 @@ impl App {
         }
 
         let focus = self.is_focus();
+        let code = if self.config.pill.notice_icon || notice.toast.persistent() {
+            None
+        } else {
+            code::find(&notice.title, &notice.body)
+        };
+        if self.config.pill.hold_fullscreen && self.any_fullscreen() && !notice.toast.persistent() && code.is_none() {
+            if !focus && !self.away && self.is_unread(&notice) {
+                self.state.held_notices.insert(notice.id, notice.at);
+            }
+            self.prune_notices_picked();
+            return;
+        }
         if self.config.pill.notice_icon && !notice.toast.call() {
             // The icon counts it from now on. The pill only shows it for a moment, unless that would be in the way.
             let reading = matches!(self.open, Some(Open { place: Place::Card(Card::Notices) | Place::Panel(Page::Notices), .. }));
@@ -5495,7 +5753,7 @@ impl App {
             return;
         }
 
-        if !notice.toast.persistent() && let Some(code) = code::find(&notice.title, &notice.body) {
+        if let Some(code) = code {
             self.state.pill.push(
                 now,
                 News::Code { app: notice.app, code, ends: now.saturating_add(CODE_MS) },
@@ -5636,6 +5894,20 @@ mod tests {
     }
 
     #[test]
+    fn lock_keys_show_on_the_pill_unless_turned_off() {
+        let mut app = App::new(Config::default(), Saved::default());
+        let press = |num, on| Msg::Do(0, Action::Hot(Hot::LockKey { num, on }));
+        app.on(0, press(false, true));
+        assert_eq!(app.pill, Pill::Said("Caps Lock: Bật".into()));
+        app.on(10, press(true, false));
+        assert_eq!(app.pill, Pill::Said("Num Lock: Tắt".into()));
+        app.on(5_000, Msg::Event(Event::Wake));
+        app.config.pill.lock_keys = false;
+        app.on(5_010, press(false, false));
+        assert!(!matches!(app.pill, Pill::Said(_)));
+    }
+
+    #[test]
     #[ignore = "Đo riêng CPU và bộ nhớ trên dữ liệu giả"]
     fn focus_cost() {
         let mut app = mk_app();
@@ -5746,6 +6018,103 @@ mod tests {
         assert!(!app.on(5, late).iter().any(|e| matches!(e, Effect::FocusMinimize(..))));
         app.on(6, Msg::Do(0, Action::StopTimer));
         assert!(app.focus.is_none());
+    }
+
+    fn fullscreen_notices(names: &[&str]) -> App {
+        let mut app = mk_app();
+        app.config.pill.hold_fullscreen = true;
+        app.on(0, Msg::Event(Event::Fullscreen(1, true)));
+        for (i, name) in names.iter().enumerate() {
+            app.on(1, Msg::Event(Event::Notice(mk_notice(i as u32 + 1, name, "Private", "Secret"))));
+        }
+        assert_eq!(app.unread(), names.len());
+        assert_eq!(app.pill, Pill::Date);
+        app
+    }
+
+    #[test]
+    fn fullscreen_digest_is_opt_in_and_keeps_priority_notices() {
+        let mut app = mk_app();
+        assert!(!app.config.pill.hold_fullscreen);
+        app.on(0, Msg::Event(Event::Fullscreen(0, true)));
+        app.on(1, Msg::Event(Event::Notice(mk_notice(1, "Mail", "A", "B"))));
+        assert!(matches!(app.pill, Pill::Notice(_)));
+        assert!(app.state.held_notices.is_empty());
+        for scenario in ["incomingCall", "alarm", "reminder"] {
+            let mut app = fullscreen_notices(&["Mail"]);
+            let mut n = mk_notice(2, "Phone", "A", "B");
+            std::sync::Arc::make_mut(&mut n.toast).scenario = scenario.into();
+            app.on(2, Msg::Event(Event::Notice(n)));
+            assert!(matches!(app.pill, Pill::Notice(ref n) if n.id == 2));
+        }
+        let mut app = fullscreen_notices(&[]);
+        app.on(2, Msg::Event(Event::Notice(mk_notice(1, "Mail", "Login", "OTP: 7391"))));
+        assert!(matches!(app.pill, Pill::Code { .. }));
+    }
+
+    #[test]
+    fn fullscreen_digest_waits_for_last_screen_and_opens_history_once() {
+        let mut app = fullscreen_notices(&["Mail", "Teams", "Zalo", "Discord", "Discord"]);
+        app.on(10, Msg::Event(Event::Fullscreen(0, true)));
+        app.on(20, Msg::Event(Event::Fullscreen(1, false)));
+        assert!(matches!(app.state.digest, Digest::Holding));
+        app.on(30, Msg::Event(Event::Fullscreen(0, false)));
+        app.on(2_029, Msg::Event(Event::Fullscreen(0, true)));
+        assert!(!app.on(2_030, Msg::Event(Event::Wake)).contains(&Effect::CheckDigestQuiet(2_030)));
+        app.on(3_000, Msg::Event(Event::Fullscreen(0, false)));
+        assert_eq!(app.next_wake(3_000), Some(5_000));
+        assert!(app.on(5_000, Msg::Event(Event::Wake)).contains(&Effect::CheckDigestQuiet(5_000)));
+        app.on(5_001, Msg::Event(Event::DigestQuiet(5_000, false)));
+        assert!(matches!(&app.pill, Pill::Notice(n) if n.title.starts_with('5') && n.body == "Discord, Zalo +2"));
+        app.on(5_002, Msg::Do(0, Action::PillClick));
+        assert!(matches!(app.open, Some(Open { place: Place::Panel(Page::Notices), .. })));
+        assert_eq!(app.notices.len(), 5);
+        app.on(10_000, Msg::Event(Event::Wake));
+        assert!(!matches!(app.pill, Pill::Notice(_)));
+        assert!(app.state.held_notices.is_empty());
+    }
+
+    #[test]
+    fn fullscreen_digest_holds_queued_notices_and_prunes_removed_items() {
+        let mut app = mk_app();
+        app.config.pill.hold_fullscreen = true;
+        for id in 1..=2 {
+            app.on(id.into(), Msg::Event(Event::Notice(mk_notice(id, "Mail", "A", "B"))));
+        }
+        app.on(10, Msg::Event(Event::Fullscreen(0, true)));
+        assert_eq!(app.pill, Pill::Date);
+        assert_eq!(app.state.held_notices.len(), 1);
+        app.on(20, Msg::Event(Event::Fullscreen(0, false)));
+        app.on(21, Msg::Event(Event::Notices(vec![])));
+        assert!(!app.on(2_020, Msg::Event(Event::Wake)).contains(&Effect::CheckDigestQuiet(2_020)));
+        assert_eq!(app.pill, Pill::Date);
+    }
+
+    #[test]
+    fn fullscreen_digest_excludes_dismissed_and_read_items() {
+        let mut app = fullscreen_notices(&["Mail", "Teams", "Zalo"]);
+        app.on(10, Msg::Do(0, Action::NoticeClose(1)));
+        app.on(11, Msg::Do(0, Action::NoticeHold(2)));
+        app.on(12, Msg::Do(0, Action::NoticesPickedRead));
+        app.on(20, Msg::Event(Event::Fullscreen(1, false)));
+        app.on(2_020, Msg::Event(Event::Wake));
+        app.on(2_021, Msg::Event(Event::DigestQuiet(2_020, false)));
+        assert!(matches!(&app.pill, Pill::Notice(n) if n.title.starts_with('1') && n.body == "Zalo"));
+    }
+
+    #[test]
+    fn fullscreen_digest_drops_when_quiet_locked_or_read() {
+        for event in [Msg::Event(Event::Away(true)), Msg::Do(0, Action::StartTimer(TimerKind::Focus, 10)),
+            Msg::Do(0, Action::NoticesRead), Msg::Event(Event::DigestQuiet(2_010, true))]
+        {
+            let mut app = fullscreen_notices(&["Mail"]);
+            app.on(10, Msg::Event(Event::Fullscreen(1, false)));
+            app.on(2_010, Msg::Event(Event::Wake));
+            app.on(2_011, event);
+            app.on(2_012, Msg::Event(Event::DigestQuiet(2_010, false)));
+            assert!(!matches!(app.pill, Pill::Notice(_)));
+            assert!(app.state.held_notices.is_empty());
+        }
     }
 
     #[test]
@@ -7546,6 +7915,30 @@ mod tests {
         assert_eq!(app.open, None);
     }
 
+    #[test]
+    fn a_click_can_minimize_and_restore_every_window_of_an_app() {
+        let mut app = mk_app();
+        app.config.dock.click_minimizes = true;
+        let list = |state: [(bool, bool); 3]| {
+            let mut all = vec![];
+            for (i, (active, minimized)) in state.into_iter().enumerate() {
+                let mut w = mk_win(10 + i as WindowId, active);
+                (w.minimized, w.used) = (minimized, [5, 9, 7][i]);
+                all.push(w);
+            }
+            Msg::Event(Event::Apps(vec![mk_entry("multi", all)]))
+        };
+        let click = |app: &mut App, at| app.on(at, Msg::Do(0, Action::AppClick("multi".into())));
+        app.on(0, list([(false, false), (true, false), (false, true)]));
+        assert_eq!(click(&mut app, 100), [Effect::Minimize(10), Effect::Minimize(11)]);
+        assert_eq!(app.open, None);
+        app.on(300, list([(false, true); 3]));
+        assert_eq!(click(&mut app, 2_000), [Effect::Activate(10), Effect::Activate(12), Effect::Activate(11)], "the last used ends up in front");
+        assert_eq!(click(&mut app, 2_100), [Effect::Minimize(10), Effect::Minimize(11), Effect::Minimize(12)], "before Windows has told");
+        app.on(4_000, list([(false, false), (false, true), (false, false)]));
+        assert_eq!(click(&mut app, 5_000), [Effect::Activate(10), Effect::Activate(12)], "behind another app");
+    }
+
     /// Bấm dồn dập: danh sách cửa sổ chưa kịp cập nhật thì mỗi cú bấm vẫn phải đảo chiều, không bị nuốt.
     #[test]
     fn quick_clicks_always_toggle() {
@@ -7806,8 +8199,14 @@ mod tests {
         assert!(fx.contains(&Effect::InspectAppMenu("vscode".into(), vec![10, 11])));
         assert_eq!(wakes(&fx), vec![Some(2_000)]);
 
-        app.on(1_100, Msg::Event(Event::AppMenuStatus { app_id: "vscode".into(), hung: vec![11], can_kill: true }));
+        app.on(1_100, Msg::Event(Event::AppMenuStatus { app_id: "vscode".into(), hung: vec![11], top: vec![], can_kill: true }));
         assert_eq!(app.menu_hung, vec![11]);
+        // Keeping a window on top shows at once and leaves the menu open. Windows has the last word.
+        assert_eq!(app.on(1_110, Msg::Do(0, Action::WindowTop(11, true))), [Effect::KeepOnTop(11, true)]);
+        assert_eq!(app.menu_top, [11]);
+        assert!(app_menu_id(&app.open).is_some());
+        app.on(1_120, Msg::Event(Event::AppMenuStatus { app_id: "vscode".into(), hung: vec![11], top: vec![], can_kill: true }));
+        assert!(app.menu_top.is_empty());
         assert!(!app.menu_no_kill);
 
         // Sau 1 giây hỏi tiếp.

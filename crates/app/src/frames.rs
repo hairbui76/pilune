@@ -930,7 +930,7 @@ pub fn home(app: &pilune_core::app::App, c: &Card) -> Cluster {
         Card::Machine(_) => Cluster::Machine,
         Card::Quota => Cluster::Quota,
         Card::Tray | Card::Notices | Card::Control(_) => Cluster::Status,
-        Card::Windows(_) | Card::Group(_) => Cluster::Apps,
+        Card::Windows(_) | Card::Group(_) | Card::Folder(_) => Cluster::Apps,
         Card::Project => Cluster::Project,
         Card::GitHub => Cluster::GitHub,
         Card::Walls(_) => Cluster::Walls,
@@ -943,6 +943,7 @@ pub fn home(app: &pilune_core::app::App, c: &Card) -> Cluster {
 pub fn same_spot(a: &Place, b: &Place) -> bool {
     match (a, b) {
         (Place::Card(Card::Windows(a)), Place::Card(Card::Windows(b))) => a == b,
+        (Place::Card(Card::Folder(a)), Place::Card(Card::Folder(b))) => a == b,
         (Place::Card(Card::Group(a)), Place::Card(Card::Group(b))) => a == b,
         (Place::Card(Card::Widget(a)), Place::Card(Card::Widget(b))) => a == b,
         (Place::Card(a), Place::Card(b)) => std::mem::discriminant(a) == std::mem::discriminant(b),
@@ -986,6 +987,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
             let key = match c {
                 // Lướt sang app hoặc nhóm khác thì nội dung mờ chéo sang nhau.
                 Card::Windows(id) if !id.is_empty() => Key::at("card", id.as_str()),
+                Card::Folder(i) => Key::at("card-folder", *i),
                 Card::Group(i) => Key::at("card-group", *i),
                 Card::Machine(_) => Key::at("card", "machine"),
                 Card::Quota => Key::at("card", "quota"),
@@ -1004,6 +1006,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
         Place::Menu(m) => {
             let key = match m {
                 Menu::App(id) | Menu::StartApp(id) => Key::at("menu", id.as_str()),
+                Menu::Folder(i) => Key::at("menu-folder", *i),
                 Menu::Group(i) => Key::at("menu-group", *i),
                 Menu::Pill => Key::at("menu", ""),
                 Menu::Windows => Key::at("menu", "windows"),
@@ -1037,7 +1040,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
             (anchor.y + anchor.h - 12.0).min(cx.screen_h() - EDGE - size.h).max(EDGE)
         }
         // Dưới một icon trên Dock thì chừa chỗ cho icon phóng to.
-        Place::Card(Card::Windows(_) | Card::Group(_)) | Place::Menu(Menu::App(_) | Menu::Group(_)) => {
+        Place::Card(Card::Windows(_) | Card::Group(_) | Card::Folder(_)) | Place::Menu(Menu::App(_) | Menu::Group(_) | Menu::Folder(_)) => {
             view::dock_height(cx) + cx.bar_gap()
         }
         // Beside the floating item, and off a bar at the top or bottom.
@@ -1065,7 +1068,7 @@ pub fn pop(cx: &Cx, place: &Place, screen_w: f32, anchor: RectF) -> Option<Frame
                 let mut r = beside(cx, rect, anchor.y + anchor.h * 0.5);
                 if cx.app.config.dock.magnify != pilune_core::config::Magnify::Off
                     && cx.app.dock.is_some_and(|d| d.monitor == cx.monitor && d.x.is_some())
-                    && matches!(place, Place::Card(Card::Windows(_) | Card::Group(_)) | Place::Menu(Menu::App(_) | Menu::Group(_) | Menu::Windows))
+                    && matches!(place, Place::Card(Card::Windows(_) | Card::Group(_) | Card::Folder(_)) | Place::Menu(Menu::App(_) | Menu::Group(_) | Menu::Folder(_) | Menu::Windows))
                 {
                     let extra = view::dock_height(cx) - cx.thickness();
                     r.x = (r.x + if cx.edge == Edge::Left { extra } else { -extra }).clamp(0., (screen_w - r.w).max(0.));

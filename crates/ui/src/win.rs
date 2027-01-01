@@ -131,7 +131,13 @@ const WM_APP_DROP: u32 = WM_APP + 2;
 const WM_APP_COVERS: u32 = WM_APP + 3;
 
 type DropHook = Rc<dyn Fn(FileDrop)>;
-type DragHook = Rc<dyn Fn(Option<(i32, i32)>) -> Option<String>>;
+#[derive(PartialEq)]
+pub enum DropSite {
+    App(String),
+    PinFolder,
+}
+
+type DragHook = Rc<dyn Fn(Option<(i32, i32)>) -> Option<DropSite>>;
 
 thread_local! {
     /// Các cửa sổ `Win` đang sống trên luồng này, để thả qua lại giữa thẻ và thanh.
@@ -3954,7 +3960,7 @@ impl<A: Clone + PartialEq + 'static> Win<A> {
     }
 
     /// Report hover changes and resolve the app from the same button’s menu action.
-    pub fn drag_hover(&self, enabled: bool, map: fn(Option<&A>) -> A, app: fn(&A) -> Option<String>) {
+    pub fn drag_hover(&self, enabled: bool, map: fn(Option<&A>) -> A, app: fn(&A) -> Option<DropSite>) {
         let key = self.inner.hwnd.0 as isize;
         DRAG_HOOKS.with_borrow_mut(|hooks| {
             if !enabled {
@@ -5619,7 +5625,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
                     unsafe {
                         let _ = ReleaseCapture();
                     }
-                    self.drag_file_out(&paths.paths());
+                    self.drag_file_out(&paths.paths(), paths.paths_only);
                     return out;
                 }
                 // Bắt đầu kéo thả thật sự: tạo bóng đi theo chuột.
@@ -5761,11 +5767,11 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         out
     }
 
-    fn drag_file_out(&self, paths: &[String]) {
+    fn drag_file_out(&self, paths: &[String], paths_only: bool) {
         let Some(path) = paths.first() else { return };
         // File ở máy khác mà máy đó đang tắt thì hỏi có còn hay không cũng treo hàng chục giây.
-        let remote = path.starts_with(r"\\");
-        if (!remote && !std::path::Path::new(path).exists()) || ensure_ole().is_err() {
+        let direct = paths_only || path.starts_with(r"\\");
+        if (!direct && !std::path::Path::new(path).exists()) || ensure_ole().is_err() {
             return;
         }
         struct DragGuard<'a>(&'a AtomicBool);
@@ -5776,7 +5782,7 @@ impl<A: Clone + PartialEq + 'static> WinInner<A> {
         }
         self.dragging_out.store(true, Ordering::Release);
         let _guard = DragGuard(&self.dragging_out);
-        let data_obj = if remote || paths.len() > 1 { hdrop_data_object(paths) } else { file_data_object(path) };
+        let data_obj = if direct || paths.len() > 1 { hdrop_data_object(paths) } else { file_data_object(path) };
         let source: IDropSource = FileDropSource.into();
         let mut effect = DROPEFFECT_NONE;
         // SAFETY: Luồng STA đã `OleInitialize`; chỉ cho phép chép và tạo liên kết, không cho chuyển đi.
@@ -7733,7 +7739,7 @@ fn app_drop_target(id: &str) -> Option<IDropTarget> {
 struct AppDrag {
     data: Option<IDataObject>,
     hook: DragHook,
-    id: Option<String>,
+    id: Option<DropSite>,
     target: Option<IDropTarget>,
 }
 
@@ -7755,8 +7761,15 @@ impl AppDrag {
         if entering {
             self.leave();
             self.id = id;
-            if dropping || self.data.is_none() { return; }
-            self.target = self.id.as_deref().and_then(app_drop_target);
+            if let Some(DropSite::App(id)) = &self.id {
+                if dropping || self.data.is_none() { return; }
+                self.target = app_drop_target(id);
+            }
+        }
+        if self.id == Some(DropSite::PinFolder) && self.data.is_some() {
+            let mut allowed = allowed;
+            set_drop_effect(effect, choose_drop_effect(&mut allowed));
+            return;
         }
         let (Some(target), Some(data)) = (&self.target, &self.data) else { return };
         let mut chosen = allowed;
@@ -7889,6 +7902,13 @@ impl IDropTarget_Impl for FileDropTarget_Impl {
         if let Some(mut drag) = self.take_drag() {
             drag.data = pdataobj.as_ref().filter(|obj| has_hdrop(obj)).cloned();
             drag.update(_grfkeystate, *_pt, pdweffect, true);
+            if drag.id == Some(DropSite::PinFolder) && choose_drop_effect(pdweffect) != DROPEFFECT_NONE {
+                if let Some(paths) = drag.data.as_ref().and_then(read_hdrop) {
+                    self.emit_drop(FileDrop::Drop(paths));
+                } else {
+                    set_drop_effect(pdweffect, DROPEFFECT_NONE);
+                }
+            }
             return Ok(());
         }
         if self.hover_hook().is_some() {
@@ -11282,6 +11302,32 @@ mod tests {
     }
 
     #[test]
+    fn pinned_folder_drop_only_accepts_copy_or_link_on_cluster_space() {
+        use windows::Win32::System::Ole::DROPEFFECT_MOVE;
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        DROP_HOOKS.with_borrow_mut(|m| m.insert(-2, Rc::new(move |ev| log.borrow_mut().push(ev))));
+        DRAG_HOOKS.with_borrow_mut(|m| m.insert(-2, Rc::new(|_| Some(DropSite::PinFolder))));
+        let target: IDropTarget = FileDropTarget {
+            hwnd: -2, dragging_out: Arc::default(), accepted: AtomicBool::new(false),
+        }.into();
+        let paths = vec![r"C:\Projects".to_string()];
+        let data = hdrop_data_object(&paths);
+        let mut effect = DROPEFFECT_MOVE;
+        // SAFETY: This synthetic target has no window or external Shell destination.
+        unsafe {
+            target.DragEnter(&data, MK_LBUTTON, POINTL::default(), &mut effect).unwrap();
+            assert_eq!(effect, DROPEFFECT_NONE);
+            effect = DROPEFFECT_MOVE | DROPEFFECT_LINK;
+            target.Drop(&data, MK_LBUTTON, POINTL::default(), &mut effect).unwrap();
+        }
+        assert_eq!(effect, DROPEFFECT_LINK);
+        assert_eq!(*events.borrow(), [FileDrop::Drop(paths)]);
+        DROP_HOOKS.with_borrow_mut(|m| m.remove(&-2));
+        DRAG_HOOKS.with_borrow_mut(|m| m.remove(&-2));
+    }
+
+    #[test]
     fn app_drop_forwards_files_only_to_the_hovered_target() {
         use windows::Win32::System::Ole::DROPEFFECT_MOVE;
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -11291,8 +11337,8 @@ mod tests {
         let pt = POINTL { x: 1, y: 1 };
         let mut drag = AppDrag {
             data: Some(hdrop_data_object(&paths)),
-            hook: Rc::new(|_| Some("editor".into())),
-            id: Some("editor".into()),
+            hook: Rc::new(|_| Some(DropSite::App("editor".into()))),
+            id: Some(DropSite::App("editor".into())),
             target: Some(FileDropTarget {
                 hwnd: -1, dragging_out: Arc::default(),
                 accepted: AtomicBool::new(true),

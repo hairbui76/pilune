@@ -750,10 +750,25 @@ struct State {
     mouse: Option<Hook>,
     /// Kiểm tra luồng giao diện còn trả lời trong 1 giây gần nhất hay không (chỉ dùng cho `Ctrl+Shift+Esc`).
     health: Option<UiHealth>,
+    /// Caps Lock or Num Lock as it was before the press that is going on.
+    lock: Option<(VIRTUAL_KEY, bool)>,
 }
 thread_local! {static STATE: RefCell<Option<State>> = const { RefCell::new(None) };}
 
 impl State {
+    /// Windows changes the lock after this hook has seen the press, so the release shows the new state. A lock that stays the
+    /// same belongs to a tool that uses the key for something else.
+    fn lock_key(&mut self, vk: VIRTUAL_KEY, down: bool, lit: bool) -> Option<Hot> {
+        if down {
+            if self.lock.is_none_or(|(key, _)| key != vk) {
+                self.lock = Some((vk, lit));
+            }
+            return None;
+        }
+        let (_, before) = self.lock.take_if(|(key, _)| *key == vk)?;
+        (before != lit).then_some(Hot::LockKey { num: vk == VK_NUMLOCK, on: lit })
+    }
+
     fn tell(&mut self, hot: Hot) {
         // Tin còn nợ phải tới trước, nếu không nó sẽ đóng nhầm lần chọn mới.
         if let Some(owed) = self.owed.take() {
@@ -867,6 +882,14 @@ fn handle(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let before = with(|s| s.waiting());
     let Some(out) = with(|s| {
         s.seen = k.time;
+        // The elevated helper does not know this key, and Pilune's own hook sees it in every normal app.
+        if matches!(vk, VK_CAPITAL | VK_NUMLOCK) && !s.dead && s.health.as_ref().is_none_or(|h| h.foreground.is_none()) {
+            // SAFETY: Only reads the state of one key.
+            let lit = unsafe { GetKeyState(i32::from(vk.0)) } & 1 != 0;
+            if let Some(hot) = s.lock_key(vk, down, lit) {
+                s.tell(hot);
+            }
+        }
         if s.dead || skips_injected(vk, k.flags.contains(LLKHF_INJECTED)) {
             return PASS;
         }
@@ -1284,6 +1307,7 @@ impl Keys {
                 dead: false,
                 mouse: None,
                 health,
+                lock: None,
             }));
             let mut watchdog = match Hook::install(WH_KEYBOARD_LL, keyboard) {
                 Ok(hook) => Watchdog { hook: Some(hook), previous, mouse: cursor() },
@@ -1398,11 +1422,30 @@ mod tests {
     }
 
     #[test]
+    fn lock_keys_tell_once_and_only_when_the_lock_changed() {
+        let (tx, _rx) = mpsc::sync_channel(4);
+        let mut s = State {
+            machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None,
+        };
+        let on = Some(Hot::LockKey { num: false, on: true });
+        assert_eq!(s.lock_key(VK_CAPITAL, true, false), None);
+        assert_eq!(s.lock_key(VK_CAPITAL, true, true), None, "the key repeats while it is held");
+        assert_eq!(s.lock_key(VK_CAPITAL, false, true), on);
+        assert_eq!(s.lock_key(VK_CAPITAL, false, true), None, "no press before this release");
+        // Another tool took the key, so the lock did not change.
+        s.lock_key(VK_CAPITAL, true, true);
+        assert_eq!(s.lock_key(VK_CAPITAL, false, true), None);
+        s.lock_key(VK_NUMLOCK, true, true);
+        assert_eq!(s.lock_key(VK_NUMLOCK, false, false), Some(Hot::LockKey { num: true, on: false }));
+    }
+
+    #[test]
     fn regression_helper_reports_only_the_shortcut_release() {
         let (tx, rx) = mpsc::sync_channel(4);
         let mut s = State {
             machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None,
             health: Some(UiHealth::for_helper(1)),
+            lock: None,
         };
         let hot = Hot::Tile(Tile::Resizing(false));
         assert!(!s.deliver(VK_A, Out { hot: Some(hot), ..PASS }));
@@ -1549,7 +1592,7 @@ mod tests {
     #[test]
     fn full_queue_returns_shortcut() {
         let (tx, _rx) = mpsc::sync_channel(0);
-        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None };
+        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None };
         let mods = Mods { win: true, ..Mods::default() };
         let out = s.machine.on(VK_V, true, 100, mods, || false, || true, || true, || None);
         assert_eq!(out.hot, Some(Hot::Clips));
@@ -1893,7 +1936,7 @@ mod tests {
     #[test]
     fn a_full_channel_never_loses_the_end() {
         let (tx, rx) = mpsc::sync_channel(1);
-        let state = |tx| State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None };
+        let state = |tx| State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None };
         let mut s = state(tx);
         s.tell(Hot::Switch { back: false });
         s.tell(Hot::Switch { back: false });
@@ -2086,7 +2129,7 @@ mod tests {
     #[test]
     fn rapid_switches_survive_a_refused_mask_and_a_busy_ui() {
         let (tx, _rx) = mpsc::sync_channel(1);
-        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None };
+        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None };
         for i in 0..3 {
             for (j, (vk, down, alt)) in [
                 (VK_LMENU, true, false), (VK_TAB, true, true), (VK_LMENU, false, true), (VK_TAB, false, false)
@@ -2186,7 +2229,7 @@ mod tests {
 
         // Hàng chờ đầy -> trả phím âm lượng về Windows, kể cả tin nhả sau đó.
         let (tx, rx) = mpsc::sync_channel(1);
-        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None };
+        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None };
         let out1 = s.machine.on(VK_VOLUME_UP, true, 100, Mods::default(), || false, || true, || true, || None);
         assert!(s.deliver(VK_VOLUME_UP, out1));
         let out2 = s.machine.on(VK_VOLUME_UP, true, 120, Mods::default(), || false, || true, || true, || None);
@@ -2448,7 +2491,7 @@ mod tests {
 
         // 4. Hàng đợi đầy -> trả phím cho Windows (kể cả tin nhả).
         let (tx, _rx) = mpsc::sync_channel(0);
-        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None };
+        let mut s = State { machine: Machine::new(ALL), seen: 0, tx, owed: None, dead: false, mouse: None, health: None, lock: None };
         let mods = Mods { ctrl: true, shift: true, ..Mods::default() };
         let out = s.machine.on(VK_ESCAPE, true, 100, mods, || false, || true, || true, || None);
         assert_eq!(out.hot, Some(Hot::TaskManager));

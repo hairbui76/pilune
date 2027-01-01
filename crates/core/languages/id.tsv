@@ -131,7 +131,7 @@ Dec	Des
 Good morning	Selamat pagi
 Good afternoon	Selamat siang
 Good evening	Selamat malam
-{}d	{} hr
+{}d	{} hari
 {m} min	{m} mnt
 {h} hr	{h} jam
 {h} hr {m} min	{h} jam {m} mnt
@@ -453,6 +453,23 @@ My pictures folder	Folder gambar saya
 Notifications on the pill only	Notifikasi hanya di Pill
 Pill alert duration	Durasi notifikasi Pill
 Downloads on pill	Unduhan di Pill
+Always on top	Selalu di atas
+Windows did not allow this for that window	Windows tidak mengizinkannya untuk jendela itu
+Caps Lock on pill	Caps Lock di Pill
+Show when Caps Lock or Num Lock turns on or off	Tampilkan saat Caps Lock atau Num Lock dinyalakan atau dimatikan
+Automatic dark mode	Mode gelap otomatis
+For Windows and apps	Untuk Windows dan aplikasi
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune tetap dengan tampilannya sendiri. Pilih Ikuti Windows di atas agar ikut berubah.
+By the sun	Mengikuti matahari
+By the clock	Mengikuti jam
+Earlier	Lebih awal
+Later	Lebih lambat
+Place for sunrise and sunset	Tempat untuk matahari terbit dan terbenam
+Nothing changes until you choose one	Tidak ada yang berubah sebelum Anda memilih
+Dark from	Gelap mulai
+Light from	Terang mulai
+Move to other display	Pindahkan ke layar lain
+Move to display {}	Pindahkan ke layar {}
 Muted apps	Aplikasi yang dibisukan
 Websites blocked during focus	Situs yang diblokir saat fokus
 Apps blocked during focus	Aplikasi yang diblokir saat fokus
@@ -582,6 +599,15 @@ Run commands	Jalankan perintah
 Working folder	Folder kerja
 MCP server profile	Profil server MCP
 Brightness	Kecerahan
+Volume [audio]	Volume
+Set {name} to {n}%	Atur {name} ke {n}%
+Currently {old}%	Saat ini {old}%
+Unmute [audio]	Aktifkan suara
+Turn on {name}	Aktifkan {name}
+Turn off {name}	Nonaktifkan {name}
+Dark mode	Mode gelap
+Light mode	Mode terang
+Quiet mode	Mode senyap
 Calendar system	Sistem kalender
 Include Pilune settings in screenshots	Sertakan pengaturan Pilune di cuplikan layar
 Lyrics script	Aksara lirik
@@ -939,7 +965,7 @@ full · plugged in	penuh · tersambung
 Output	Keluaran
 Output [sound]	Keluaran
 Power	Daya
-Current	Saat ini
+Current	Sisa energi
 Wear	Keausan
 Cycles	Siklus
 asleep	tidur
@@ -979,7 +1005,7 @@ charging · full in {}	mengisi daya · penuh dalam {}
 {cycles} cycles	{cycles} siklus
 {}, build {}	{}, build {}
 Windows, build {}	Windows, build {}
-{days}d {hours}h	{days} h {hours} j
+{days}d {hours}h	{days} hari {hours} jam
 {days}d	{days} hari
 {hours}h {rem_mins}m	{hours} j {rem_mins} m
 {hours}h	{hours} jam
@@ -1004,7 +1030,7 @@ server is already authenticated, STARTTLS is not available	server sudah diautent
 unexpected data before TLS encryption	data tak terduga sebelum enkripsi TLS
 the server does not support STARTTLS	server tidak mendukung STARTTLS
 mail server busy	server email sibuk
-login rejected	gagal masuk
+login rejected	akses masuk ditolak
 could not count unread mail	email belum dibaca tidak bisa dihitung
 could not read mail headers	header email tidak bisa dibaca
 (Unknown sender)	(Pengirim tidak dikenal)
@@ -1184,9 +1210,9 @@ Light snow	Salju ringan
 Snow	Salju
 Heavy snow	Salju lebat
 Snow grains	Butiran salju
-Light showers	Hujan deras ringan
-Showers	Hujan deras
-Heavy showers	Hujan sangat deras
+Light showers	Hujan lokal ringan
+Showers	Hujan lokal
+Heavy showers	Hujan lokal lebat
 Snow showers	Hujan salju
 Heavy snow showers	Hujan salju lebat
 Thunder	Badai petir
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Jika mati, membuka Start Windows
 Hide projects and recent files on Start home	Sembunyikan proyek dan file terbaru di beranda Start
 Profile picture	Foto profil
 Use {} for the search term	Gunakan {} untuk istilah pencarian
+Pinned folders	Folder yang disematkan
+Open in File Explorer	Buka di File Explorer
 Add folder	Tambah folder
 Folder containing repos	Folder berisi repo
 Leave blank to find projects from VS Code and T3 Code history.	Kosongkan untuk mencari proyek dari riwayat VS Code dan T3 Code.
@@ -3761,3 +3789,8 @@ Windows backup	Pencadangan Windows
 Your info	Info Anda
 Fine-tune app position	Atur halus posisi aplikasi
 Anywhere in the free space of the bar	Di mana saja di ruang kosong bilah
+Hold notifications in fullscreen apps	Tahan notifikasi saat aplikasi dalam mode layar penuh
+After you exit, the pill shows the unread count and app names	Setelah keluar, pil menampilkan jumlah notifikasi yang belum dibaca dan nama aplikasi
+Power timer missed and cancelled	Waktu terlewat, tindakan daya dibatalkan
+Click an app with several windows	Klik aplikasi dengan beberapa jendela
+An app with one window always minimizes or restores	Aplikasi dengan satu jendela selalu diminimalkan atau dipulihkan

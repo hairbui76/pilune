@@ -147,7 +147,9 @@ impl Scene<'_> {
             let node = solid(f.content, f.fill, f.radius);
             let laid = layout(self.ink, &node, f.rect.w, f.rect.h);
             let file = format!("{name}-{i}.png");
-            save_png(&paint(self.ink, &node, &laid, 2.5), &dir.join(&file)).unwrap();
+            // The film moves right up to the pill.
+            let scale = if name.starts_with("v-p") { 5.0 } else { 2.5 };
+            save_png(&paint(self.ink, &node, &laid, scale), &dir.join(&file)).unwrap();
             let mut hits = String::new();
             each(&node, &laid, &mut |n, l| {
                 if !n.on.is_empty() || n.drag.is_some() {

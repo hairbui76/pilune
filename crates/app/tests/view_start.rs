@@ -360,6 +360,52 @@ fn both_menus_have_named_items_that_fit() {
 }
 
 #[test]
+fn start_conversion_and_power_rows() {
+    let ink = Ink::new().unwrap();
+    let mut a = app(&ink);
+    let save = |name: &str, n: &Node<Action>, l: &Laid| {
+        if let Some(dir) = std::env::var_os("PILUNE_OUT") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            save_png(&paint(&ink, n, l, 1.), &dir.join(format!("{name}.png"))).unwrap();
+        }
+    };
+    for (query, expected, name) in [
+        ("5 km in miles", "3,1069 mi", "units"),
+        ("tắt máy lúc 23:30", "23:30:00", "power"),
+        ("huỷ tắt máy", "Huỷ · Tắt máy", "cancel"),
+    ] {
+        act(&mut a, Action::StartType(query.into()));
+        let (mut node, laid) = view(&ink, &a);
+        let text = words(&node, &laid);
+        assert!(text.contains(expected), "{text}");
+        let frame = &frames::pill(&Cx::new(&a, 0, &ink), 1920.)[0];
+        (node.fill, node.radius) = (Some(frame.fill.clone()), frame.radius[0]);
+        save(name, &node, &laid);
+        if name == "power" {
+            act(&mut a, Action::StartRun(0));
+            a.on(564 * 60_000, Msg::Event(pilune_core::msg::Event::Wake));
+            let pill = view::pill_body(&Cx::new(&a, 0, &ink));
+            let bounds = layout(&ink, &pill, 288., 48.);
+            assert!(words(&pill, &bounds).contains("Huỷ"));
+            save("warning", &pill, &bounds);
+            act(&mut a, Action::StartButton);
+        }
+    }
+}
+
+#[test]
+fn start_control_row_shows_target_and_current_state() {
+    let ink = Ink::new().unwrap();
+    let mut a = app(&ink);
+    a.control.radios.wifi = Some(true);
+    act(&mut a, Action::StartType("wifi off".into()));
+    let (node, laid) = view(&ink, &a);
+    let w = words(&node, &laid);
+    assert!(w.contains("Tắt Wi-Fi") && w.contains("Đang bật") && w.contains("Áp dụng"), "{w}");
+}
+
+#[test]
 fn start_event_and_todo_rows_render_cleanly() {
     let ink = Ink::new().unwrap();
     let save = |name: &str, app: &App, node: &Node<Action>, laid: &Laid| {

@@ -333,6 +333,11 @@ pub enum FullscreenBar {
 #[serde(default, deny_unknown_fields)]
 pub struct LookConfig {
     pub brightness: crate::look::Brightness,
+    /// Turn the dark mode of Windows on and off by itself.
+    pub auto_dark: AutoDark,
+    /// The hours for `auto_dark = "hours"`, 0 to 23.
+    pub dark_from: u8,
+    pub dark_to: u8,
     pub language: Language,
     pub size: UiSize,
     pub font_weight: FontWeight,
@@ -369,6 +374,9 @@ impl Default for LookConfig {
             glass: false,
             theme: WALLPAPER_ID.into(),
             brightness: crate::look::Brightness::Dark,
+            auto_dark: AutoDark::Off,
+            dark_from: 19,
+            dark_to: 7,
             material: Material::Wallpaper,
             background_top: String::new(),
             background_bottom: String::new(),
@@ -379,6 +387,15 @@ impl Default for LookConfig {
             glass_saturation: 50,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoDark {
+    #[default]
+    Off,
+    Sun,
+    Hours,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -530,6 +547,8 @@ pub struct ColorConfig {
 pub struct DockConfig {
     pub magnify: Magnify,
     pub middle_click_closes: bool,
+    /// A click on an app with several windows minimizes or restores them instead of listing them.
+    pub click_minimizes: bool,
     pub labels: bool,
     pub split_windows: bool,
     pub browser_profiles: bool,
@@ -700,7 +719,7 @@ pub enum WorkspaceKeys {
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Off, workspace_primary_only: false, workspace_other_screens: true, workspace_toggle: false, stage: false, stage_right: false, stage_desktop: true, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![], browser_profiles: true }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, click_minimizes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Off, workspace_primary_only: false, workspace_other_screens: true, workspace_toggle: false, stage: false, stage_right: false, stage_desktop: true, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![], browser_profiles: true }
     }
 }
 
@@ -1132,6 +1151,9 @@ pub struct PillConfig {
     /// Báo trên pill khi trình duyệt đang tải file và lúc tải xong.
     #[serde(default = "default_true")]
     pub download_notices: bool,
+    /// Tell on the pill when Caps Lock or Num Lock changes.
+    #[serde(default = "default_true")]
+    pub lock_keys: bool,
     /// Tắt banner của Windows để một tin chỉ hiện trên pill.
     #[serde(default = "default_true")]
     pub hide_banners: bool,
@@ -1141,6 +1163,8 @@ pub struct PillConfig {
     /// With the icon, a new notification still shows on the pill for `notice_seconds` before it waits there.
     #[serde(default = "default_true")]
     pub notice_pop: bool,
+    #[serde(default)]
+    pub hold_fullscreen: bool,
     /// AppUserModelID hoặc tên app không được hiện thông báo trên pill.
     pub ignored_apps: Vec<String>,
 }
@@ -1191,9 +1215,11 @@ impl Default for PillConfig {
             today: true,
             notice_seconds: default_notice_seconds(),
             download_notices: true,
+            lock_keys: true,
             hide_banners: true,
             notice_icon: false,
             notice_pop: true,
+            hold_fullscreen: false,
             ignored_apps: Vec::new(),
         }
     }
@@ -1327,6 +1353,7 @@ pub struct AppsConfig {
     pub order: Vec<String>,
     /// Các nhóm app trên thanh.
     pub groups: Vec<AppGroup>,
+    pub folders: Vec<String>,
     /// App ẩn khỏi thanh (vẫn có trong Start và Alt+Tab).
     pub hidden: Vec<String>,
     /// Icon riêng theo `id = "tên file"` trong `%LOCALAPPDATA%\Pilune\icon\`.
@@ -1391,6 +1418,9 @@ impl AppsConfig {
         let mut new_order = Vec::with_capacity(self.order.len());
         let mut placed = std::collections::HashSet::new();
         for tok in std::mem::take(&mut self.order) {
+            if tok.starts_with("folder:") && crate::folders::index(&tok).is_none_or(|i| i >= self.folders.len()) {
+                continue;
+            }
             if let Some(rest) = tok.strip_prefix(GROUP_PREFIX) {
                 if let Ok(old_idx) = rest.parse::<usize>() {
                     match outcomes.get(old_idx) {
@@ -1723,6 +1753,7 @@ pub enum Edit {
     PillPages { first: Vec<String>, pages: Vec<PillPage>, removed: Option<usize> },
     PinnedApps(Vec<String>),
     AppOrder(Vec<String>),
+    BarFolders { folders: Vec<String>, order: Vec<String> },
     AppGroups { groups: Vec<AppGroup>, order: Vec<String> },
     HiddenApps(Vec<String>),
     AppIcon(String, Option<String>),
@@ -1913,6 +1944,11 @@ language = \"auto\"
 # \"wallpaper\", \"pure_black\", a built-in theme, \"store:<id>\" or \"custom:<id>\".
 theme = \"wallpaper\"
 brightness = \"dark\" # dark, light, system
+# Turn the dark mode of Windows on by itself: \"off\", \"sun\" (from sunset to sunrise at the weather city)
+# or \"hours\" (from dark_from to dark_to, 0 to 23).
+auto_dark = \"off\"
+dark_from = 19
+dark_to = 7
 # \"wallpaper\", \"wallpaper_vivid\", \"frosted_glass\", \"liquid_glass\" or \"solid\".
 material = \"wallpaper\"
 # Top and bottom background colors (#RRGGBB). Empty follows the theme.
@@ -1958,6 +1994,8 @@ accent = \"\"
 [dock]
 # Middle-click closes the last used window instead of opening a new one.
 middle_click_closes = false
+# Click an app with several windows to minimize or restore them all instead of listing them.
+click_minimizes = false
 # Show the name next to the icon of a running app when there is room.
 labels = false
 # One slot on the bar for every window.
@@ -2082,12 +2120,16 @@ today = true
 notice_seconds = 6
 # Tell on the pill when a browser downloads a file and when it is done.
 download_notices = true
+# Tell on the pill when Caps Lock or Num Lock changes.
+lock_keys = true
 # Turn off Windows' own banners, so a notification shows only on the pill. Sounds and the list still work.
 hide_banners = true
 # Collect notifications behind an icon on the bar. Incoming calls stay on the pill until you act.
 notice_icon = false
 # With that icon, show a new notification on the pill for notice_seconds first. Never while an app is full screen.
 notice_pop = true
+# Hold ordinary notifications while any display is fullscreen and summarize unread ones after leaving.
+hold_fullscreen = false
 # AppUserModelIDs or names of apps that never notify on the pill.
 ignored_apps = []
 
@@ -2114,7 +2156,8 @@ client_id = \"\"
 # Apps pinned to the bar (AppUserModelID, or the lowercase path of the exe).
 # Leave this out on the first run to copy them from the Windows taskbar.
 # pinned = []
-# Order of apps and groups (group:0, group:1, ...) on the bar, unpinned apps too.
+# Order of apps, groups (group:0, ...) and folders (folder:0, ...) on the bar.
+# folders = []
 order = []
 # App groups on the bar, for example: groups = [{ name = \"Work\", apps = [\"code\", \"terminal\"] }]
 groups = []
@@ -2348,6 +2391,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
     cfg.bar.width = cfg.bar.width.clamp(40, 64);
     cfg.bar.height = cfg.bar.height.clamp(30, 50);
     cfg.bar.background_opacity = cfg.bar.background_opacity.min(100);
+    cfg.appearance.dark_from = cfg.appearance.dark_from.min(23);
+    cfg.appearance.dark_to = cfg.appearance.dark_to.min(23);
     cfg.bar.icon_spacing = cfg.bar.icon_spacing.clamp(MIN_ICON_SPACING, MAX_ICON_SPACING);
     cfg.bar.icon_size = cfg.bar.icon_size.clamp(16, 32);
     cfg.bar.reveal_delay = cfg.bar.reveal_delay.min(5000);
@@ -2458,6 +2503,11 @@ pub fn edit(text: &str, e: &Edit) -> Result<String, String> {
         Edit::PinnedApps(apps) => {
             let t = table_mut(&mut doc, "apps")?;
             set_value(t, "pinned", str_array(apps));
+        }
+        Edit::BarFolders { folders, order } => {
+            let t = table_mut(&mut doc, "apps")?;
+            set_value(t, "folders", str_array(folders));
+            set_value(t, "order", str_array(order));
         }
         Edit::AppOrder(order) => {
             let t = table_mut(&mut doc, "apps")?;
@@ -2675,6 +2725,12 @@ pub fn export_portable(text: &str) -> Result<ExportReport, String> {
     }
 
     let mut dropped_app_paths = false;
+    if let Some(t) = doc.get_mut("apps").and_then(as_table) {
+        dropped_app_paths = t.remove("folders").is_some_and(|item| item.as_array().is_some_and(|a| !a.is_empty()));
+        if let Some(order) = t.get_mut("order").and_then(|i| i.as_array_mut()) {
+            order.retain(|v| v.as_str().is_none_or(|s| !s.starts_with("folder:")));
+        }
+    }
     for (sec, key) in [
         ("apps", "pinned"),
         ("apps", "order"),

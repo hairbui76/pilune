@@ -647,6 +647,12 @@ fn file_icon_in_com(path: &str, px: u32) -> Option<Pic> {
         }
     }
 
+    shell_icon(path)
+}
+
+/// Only the Shell icon. Never request a thumbnail for a directory listing.
+pub(crate) fn shell_icon(path: &str) -> Option<Pic> {
+    let wide = encode_wide_nul(path);
     let mut sfi = SHFILEINFOW::default();
     // SAFETY: `wide` kết thúc bằng NUL, `sfi` hợp lệ; nếu có `hIcon` thì huỷ ngay sau khi sao chép sang `Pic`.
     let got = unsafe {

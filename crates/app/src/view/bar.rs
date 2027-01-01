@@ -820,6 +820,7 @@ pub(crate) fn number_slot(cx: &Cx, n: usize) -> usize {
     cx.app.slots_on(cx.monitor).iter().position(|item| match (item, &slot) {
         (BarItem::App(a), BarItem::App(b)) => a.id == b.id,
         (BarItem::Window(_, a), BarItem::Window(_, b)) => a.id == b.id,
+        (BarItem::Folder(a, _), BarItem::Folder(b, _)) => a == b,
         (BarItem::Group { index: a, .. }, BarItem::Group { index: b, .. }) => a == b,
         _ => false,
     }).unwrap_or(n)
@@ -1053,6 +1054,7 @@ fn cluster_apps(cx: &Cx) -> Node<Action> {
     let marks = chat::Marks::new(cx.app);
     let new = |item: &BarItem<'_>| match item {
         BarItem::App(a) | BarItem::Window(a, _) => marks.count([*a]),
+        BarItem::Folder(..) => 0,
         BarItem::Group { apps, .. } => marks.count(apps.iter().copied()),
     };
     let h = bar_h(cx);
@@ -1092,6 +1094,16 @@ fn cluster_apps(cx: &Cx) -> Node<Action> {
         match item {
             BarItem::App(entry) => kids.push(app_slot(cx, entry, None, h, slot_sz, label, new(item))),
             BarItem::Window(entry, win) => kids.push(app_slot(cx, entry, Some(win), h, slot_sz, label, new(item))),
+            BarItem::Folder(i, path) => {
+                let key = pilune_core::folders::key(*i);
+                let carried = cx.app.app_sorting.as_ref().is_some_and(|s| s.id == key && s.monitor == cx.monitor);
+                let mut image = row([folder_icon(cx, path, cx.app.bar_icon())]).center();
+                if carried { image = image.opacity(0.3); }
+                kids.push(dock_slot(None, image, Key::at("folder", *i), vec![], h, slot_sz, cx)
+                    .button(pilune_core::folders::name(path), Action::Toggle(Place::Card(Card::Folder(*i))))
+                    .on(Gesture::Right, Action::Open(Place::Menu(Menu::Folder(*i))))
+                    .sort_in(APP_SORT_GROUP, settings::code(&key), Some(Action::AppSort)));
+            }
             BarItem::Group { index, name, apps } => kids.push(group_slot(cx, *index, name, apps, h, slot_sz, new(item))),
         }
     }
@@ -1100,6 +1112,7 @@ fn cluster_apps(cx: &Cx) -> Node<Action> {
         let dots = icon("f-more-horizontal", 18.0).color(if more_attn { WARN } else { MUTED });
         let more_new = marks.count(trimmed.iter().flat_map(|item| match item {
             BarItem::App(a) | BarItem::Window(a, _) => std::slice::from_ref(a),
+            BarItem::Folder(..) => &[],
             BarItem::Group { apps, .. } => apps.as_slice(),
         }).copied());
         let dots = row([if more_new > 0 { with_count(dots, 18.0, more_new) } else { dots }]);
@@ -1318,6 +1331,10 @@ fn app_slot(cx: &Cx, entry: &AppEntry, window: Option<&pilune_core::data::AppWin
     // App đang mở thì hình xem trước đã có tên cửa sổ.
     slot.tip = !running;
     slot
+}
+
+pub(super) fn folder_icon(cx: &Cx, path: &str, size: f32) -> Node<Action> {
+    cx.app.folder.pinned_icons.get(path).or(cx.app.folder.icon.as_ref()).map_or_else(|| icon("f-folder", size), |p| pic(p, size, size))
 }
 
 fn group_slot(cx: &Cx, index: usize, name: &str, apps: &[&AppEntry], h: f32, size: (f32, Option<f32>), new: usize) -> Node<Action> {

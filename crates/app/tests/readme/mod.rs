@@ -7,6 +7,8 @@
 use super::*;
 
 mod film;
+mod promo;
+mod promo_more;
 use pilune::view;
 use pilune_ui::node::Key;
 use pilune_core::color::Color;
@@ -605,6 +607,8 @@ fn windows(s: &Scene, pic: &dyn Fn(&str) -> Pic) {
 }
 
 use film::{film, film_tools};
+use promo_more::{promo_bar, promo_plans, promo_rest, promo_snap, promo_tools};
+use promo::{promo_cards, promo_day, promo_looks, promo_song};
 
 type Draw = fn(&Scene, &dyn Fn(&str) -> Pic);
 
@@ -625,7 +629,7 @@ macro_rules! pictures {
         }
     )* } };
 }
-pictures!(live: online, cards: gallery, big_windows: windows, screens: desktop, motion: moving, film: film, tools: film_tools);
+pictures!(live: online, cards: gallery, big_windows: windows, screens: desktop, motion: moving, film: film, tools: film_tools, promo_looks: promo_looks, promo_cards: promo_cards, promo_day: promo_day, promo_song: promo_song, promo_bar: promo_bar, promo_snap: promo_snap, promo_plans: promo_plans, promo_tools: promo_tools, promo_rest: promo_rest);
 
 fn jalali_preview(s: &Scene, pic: &dyn Fn(&str) -> Pic) {
     let mut app = sample::app(pic);

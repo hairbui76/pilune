@@ -2368,6 +2368,7 @@ fn shelf_row(cx: &Cx, item: &ShelfItem, group: &std::sync::Arc<[String]>) -> Nod
             .on(Gesture::Preview, Action::PreviewFile(item.path.clone()))
             .on(Gesture::SelectAll, Action::ShelfSelectAll)
             .drag_files(pilune_core::shelf::DragFiles {
+                paths_only: false,
                 path: item.path.clone(),
                 group: selected.then(|| group.clone()),
             });

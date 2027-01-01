@@ -237,3 +237,51 @@ fn dot6_app_groups_scenes_render_cleanly() {
     }
     let _ = AppEntry { id: String::new(), name: String::new(), icon: None, windows: vec![] };
 }
+
+#[test]
+fn pinned_folder_bar_menu_and_scrolling_card() {
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.apps.folders = vec![r"C:\Projects".into()];
+    app.config.apps.order = vec!["folder:0".into()];
+    let toggle = Action::Toggle(Place::Card(Card::Folder(0)));
+    use pilune_core::config::Edge;
+    use pilune_ui::node::Gesture;
+    app.config.bar.apps_per_screen = true;
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        app.config.bar.position = edge;
+        let cx = Cx::new(&app, 1, &ink);
+        let bar = view::cluster(&cx, view::Cluster::Apps);
+        assert!(has_action(&bar, &|a| *a == toggle));
+        let laid = layout(&ink, &bar, 1920., 1080.);
+        let tree = pilune_ui::hit::build(&bar, &laid, (0., 0.), &Default::default());
+        let (x, y) = if edge.vertical() { (laid.rect.w / 2., 1.) } else { (1., laid.rect.h / 2.) };
+        assert_eq!(pilune_ui::hit::at(&tree, x, y).and_then(|t| t.gesture(Gesture::Right)),
+            Some(&Action::Open(Place::Menu(Menu::Cluster("apps")))));
+    }
+    let cx = Cx::new(&app, 1, &ink);
+    let settings = view::settings::settings(&cx, &Settings { tab: SetTab::Apps, ..Settings::default() });
+    assert!(has_action(&settings, &|a| *a == Action::PickBarFolder));
+    let menu = view::menu(&cx, &Menu::Folder(0));
+    assert!(has_action(&menu, &|a| *a == Action::UnpinFolder(0)));
+    app.on(1, Msg::Do(1, toggle));
+    let folder = pilune_platform::shelf::type_icon(pilune_core::sort::ICON_DIR);
+    let file = pilune_platform::shelf::type_icon(".pdf");
+    app.folder.entries = Some((0..100).map(|i| pilune_core::folders::Entry {
+        path: if i == 0 { r"C:\Projects\Design".into() } else { format!(r"C:\Projects\Report {i}.pdf") },
+        directory: i == 0,
+        modified: "01/01/2027 09:30".into(),
+        icon: if i == 0 { folder.clone() } else { file.clone() },
+    }).collect());
+    let card = view::card(&Cx::new(&app, 1, &ink), &Card::Folder(0));
+    assert!(all_text(&card).contains("Projects|Design|01/01/2027 09:30|Report 1.pdf"));
+    assert!(has_action(&card, &|a| *a == Action::ExploreFolder(0)));
+    let laid = layout(&ink, &card, 440., 1080.);
+    assert!(laid.rect.h < 550.);
+    let image = paint(&ink, &card, &laid, 1.5);
+    assert_eq!(image.w, 570);
+    if let Ok(dir) = std::env::var("PILUNE_OUT") {
+        std::fs::create_dir_all(&dir).unwrap();
+        save_png(&image, &std::path::Path::new(&dir).join("pinned-folder.png")).unwrap();
+    }
+}

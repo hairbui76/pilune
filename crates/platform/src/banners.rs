@@ -23,8 +23,9 @@ const ALWAYS_SHOWN: &str = "microsoft.windowsalarms_";
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved(String, Option<u32>, #[serde(default)] bool);
 
+/// Apps without an ID of their own send as `{folder}\path\app.exe`. Windows keeps those as keys inside each other.
 fn valid(id: &str) -> bool {
-    !id.is_empty() && id.encode_utf16().count() <= 255 && !id.contains(['\\', '\0'])
+    id.encode_utf16().count() <= 255 && !id.contains('\0') && id.split('\\').all(|part| !part.is_empty())
 }
 
 fn ensure_key(root: &str, id: &str) -> Option<bool> {
@@ -200,7 +201,9 @@ impl Banners {
 
     /// Mọi app từng gửi thông báo.
     fn hide_known(&mut self) {
-        let ids = subkeys(&self.root);
+        let mut ids = subkeys(&self.root);
+        // A folder that only holds apps known by their path is not an app.
+        ids.retain(|id| !id.starts_with('{') || subkeys(&format!(r"{}\{id}", self.root)).is_empty());
         let apps: Vec<_> = ids.iter().map(|id| (id.as_str(), self.display_name(id))).collect();
         self.hide(apps.iter().map(|(id, name)| (*id, name.as_str())));
     }
@@ -277,10 +280,12 @@ impl Banners {
         if current == Some(0) && !write(&self.root, id, *old) {
             return false;
         }
-        if *created && empty(&self.root, id) {
+        let mut key = created.then_some(id.as_str());
+        while let Some(id) = key.filter(|id| empty(&self.root, id)) {
             let path = HSTRING::from(format!(r"{}\{id}", self.root));
             // SAFETY: Khoá riêng đã kiểm tra trống, không xoá đệ quy.
             let _ = unsafe { windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &path) };
+            key = id.rsplit_once('\\').map(|(parent, _)| parent);
         }
         true
     }
@@ -436,6 +441,19 @@ mod tests {
         assert!(Banners::load(b.0.clone(), b.1.clone(), &[]).is_none());
         assert_eq!(b.get("new"), None);
         assert_eq!(std::fs::read(&b.1).unwrap(), b"[[\"app\",1]");
+    }
+
+    #[test]
+    fn an_app_known_by_its_path_is_hidden_and_put_back() {
+        let b = Box_::new("path");
+        let (known, new) = (r"{1AC14E77}\Tool\v1.0\tool.exe", r"{6D809377}\Other\other.exe");
+        write(&b.0, known, Some(1));
+        let mut banners = b.open(&[]);
+        banners.hide([(known, ""), (new, ""), (r"\\server\x.exe", ""), (r"C:\", "")].into_iter());
+        assert_eq!((b.get(known), b.get(new), banners.off.len()), (Some(0), Some(0), 2));
+        drop(banners);
+        assert_eq!((b.get(known), b.get(new)), (Some(1), None));
+        assert_eq!(subkeys(&b.0), ["{1AC14E77}"], "no empty keys are left");
     }
 
     #[test]

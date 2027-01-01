@@ -107,6 +107,7 @@ impl App {
             | Hot::VolumeUp
             | Hot::VolumeDown
             | Hot::VolumeMute
+            | Hot::LockKey { .. }
             | Hot::Terminal
             | Hot::Chat
             | Hot::Workspace(_)

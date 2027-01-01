@@ -283,6 +283,36 @@ fn is_min_unit(b: &str) -> bool {
     matches!(b, "phut" | "min" | "mins" | "minute" | "minutes")
 }
 
+/// Power commands must consume the entire time expression.
+pub(crate) fn power_delay(text: &str, local: i64) -> Option<i64> {
+    let (prefix, time) = text.split_once(' ')?;
+    let time = time.trim();
+    match prefix {
+        "sau" | "in" => {
+            let (n, unit) = time.split_at(time.find(|c: char| !c.is_ascii_digit())?);
+            let minutes = i64::from(parse_u32_ascii(n)?) * match unit.trim() {
+                "h" => 60,
+                "m" => 1,
+                u if is_hour_unit(u) => 60,
+                u if is_min_unit(u) => 1,
+                _ => return None,
+            };
+            (1..=1440).contains(&minutes).then_some(minutes * 60)
+        }
+        "luc" | "at" => {
+            let atom = if let Some((hm, suffix @ ("am" | "pm"))) = time.split_once(' ') {
+                parse_time_atom(&format!("{hm}{suffix}"))?
+            } else {
+                parse_time_atom(time)?
+            };
+            let at = i64::from(atom.hour) * 3600 + i64::from(atom.minute) * 60;
+            let delay = (at - local).rem_euclid(86400);
+            (delay > 0).then_some(delay)
+        }
+        _ => None,
+    }
+}
+
 fn take_duration(toks: &[Tok<'_>], used: &mut [bool]) -> Option<u32> {
     let n = toks.len();
     for i in 0..n {

@@ -9,7 +9,7 @@ use pilune::frames;
 use pilune::view::{self, Cluster, Cx};
 use pilune_core::app::Open;
 use pilune_core::color::{BLACK, Color, Theme};
-use pilune_core::config::{FontWeight, UiSize};
+use pilune_core::config::{AutoDark, FontWeight, UiSize};
 use pilune_core::data::{Bitmap, GlassBlock, MonitorInfo, Rect};
 use pilune_core::msg::{Action, Card, ControlPage, Menu, Page, Place, Sys};
 use pilune_core::sample;
@@ -280,6 +280,13 @@ fn render_size_weight_and_look_tab_snapshots() {
         .filter(|(a, b)| a != b)
         .count();
     assert!(diff_px > 500, "ảnh chữ Mảnh và Đậm phải khác rõ ràng, chỉ khác {diff_px} điểm ảnh");
+
+    for mode in [AutoDark::Sun, AutoDark::Hours] {
+        let mut app = sample::app(&|n| sample_pic(&ink, n));
+        app.config.appearance.auto_dark = mode;
+        let page = frames::settings(&Cx::new(&app, 0, &ink), &Settings { tab: Tab::Look, ..Settings::default() });
+        save_if_ra(&format!("auto-dark-{mode:?}"), &compose_frames(&ink, &[page], 1100.0, 800.0, 1.0, Color::rgb(0x1b2333)));
+    }
 
     // 3. Trang Giao diện (nghỉ và đang nở viên thuốc xem thử).
     let app = sample::app(&|n| sample_pic(&ink, n));

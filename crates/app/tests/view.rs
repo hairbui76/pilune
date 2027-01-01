@@ -42,6 +42,39 @@ fn render_pill(ink: &Ink, app: &App) -> (Laid, Bitmap) {
     (laid, bmp)
 }
 
+#[test]
+fn fullscreen_digest_and_setting() {
+    use pilune_core::settings::{Settings, Tab};
+    let ink = Ink::new().unwrap();
+    let mut app = App::new(Config::default(), Saved::default());
+    app.config.pill.hold_fullscreen = true;
+    app.on(0, Msg::Event(Event::Fullscreen(0, true)));
+    for (id, name) in [(1, "Discord"), (2, "Discord"), (3, "Zalo")] {
+        app.on(1, Msg::Event(Event::Notice(pilune_core::data::Notice {
+            id, at: 100, app: name.into(), app_id: name.into(), icon: None,
+            title: "Private".into(), body: "Secret".into(), toast: Default::default(),
+        })));
+    }
+    app.on(10, Msg::Event(Event::Fullscreen(0, false)));
+    app.on(2_010, Msg::Event(Event::Wake));
+    app.on(2_011, Msg::Event(Event::DigestQuiet(2_010, false)));
+    let cx = Cx::new(&app, 0, &ink);
+    let text = collect_text(&view::pill(&cx));
+    assert!(text.contains("Zalo, Discord") && !text.contains("Secret") && !text.contains("Private"), "{text}");
+    let settings = Settings { tab: Tab::Alerts, ..Settings::default() };
+    let f = pilune::frames::settings(&cx, &settings);
+    assert!(collect_text(&f.content).contains(pilune_core::t!("Giữ thông báo khi toàn màn hình", "Hold notifications in fullscreen apps")));
+    if let Some(dir) = std::env::var_os("PILUNE_OUT") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        save_png(&render_pill(&ink, &app).1, &dir.join("digest.png")).unwrap();
+        let node = f.content.fill(f.fill);
+        let (w, h) = view::settings::SIZE;
+        let laid = layout(&ink, &node, w, h);
+        save_png(&paint(&ink, &node, &laid, 1.), &dir.join("setting.png")).unwrap();
+    }
+}
+
 fn render_bar(ink: &Ink, app: &App, screen_w: f32) -> Bitmap {
     render_bar_scaled(ink, app, screen_w, 1.)
 }

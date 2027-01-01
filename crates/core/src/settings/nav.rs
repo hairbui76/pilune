@@ -146,7 +146,7 @@ impl Tab {
             parent: None, related: &[184, 105, 89],
             @fields
             bar { icon_size, icon_spacing }
-            dock { browser_profiles, labels, magnify, middle_click_closes, previews, split_windows,
+            dock { browser_profiles, click_minimizes, labels, magnify, middle_click_closes, previews, split_windows,
                 workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_other_screens, workspace_toggle, stage, stage_right, stage_desktop,
                 workspace_names, workspace_keep, workspace_displays }
             tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border,
@@ -204,7 +204,7 @@ impl Tab {
             about: || crate::t!("Chọn bộ chủ đề, màu nhấn, đổi màu theo ứng dụng và lưu chủ đề riêng", "Pick a theme, accent color, match active apps and save custom themes"),
             parent: None, related: &[58, 3, 71],
             @fields
-            appearance { background_bottom, background_top, brightness, theme }
+            appearance { auto_dark, background_bottom, background_top, brightness, dark_from, dark_to, theme }
             color { accent, follow_app }
         },
         Glass {
@@ -237,7 +237,7 @@ impl Tab {
             about: || crate::t!("Chỉnh cách hiện tin báo trên Pill, thời gian hiện và chặn ứng dụng làm phiền", "Control how alerts appear on the Pill, duration and muted apps"),
             parent: None, related: &[185, 159, 100],
             @fields
-            pill { download_notices, hide_banners, ignored_apps, notice_icon, notice_pop, notice_seconds }
+            pill { download_notices, hide_banners, hold_fullscreen, ignored_apps, lock_keys, notice_icon, notice_pop, notice_seconds }
         },
         Focus {
             category: Category::Notifications, area: Area::Windows, icon: "f-alert",

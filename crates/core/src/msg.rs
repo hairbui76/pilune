@@ -39,6 +39,7 @@ pub enum Event {
     ReducedMotion(bool),
     /// Khoá máy hoặc tắt màn hình.
     Away(bool),
+    Suspended(bool),
     Fullscreen(MonitorId, bool),
     /// Danh sách đầy đủ, theo thứ tự mở. Đã gộp cửa sổ theo app.
     Apps(Vec<AppEntry>),
@@ -53,7 +54,7 @@ pub enum Event {
     BrowserProfiles(HashMap<String, (String, Pic)>),
     /// Trạng thái treo và quyền buộc tắt cho menu chuột phải của một app.
     AppTasks(String, Vec<String>),
-    AppMenuStatus { app_id: String, hung: Vec<WindowId>, can_kill: bool },
+    AppMenuStatus { app_id: String, hung: Vec<WindowId>, top: Vec<WindowId>, can_kill: bool },
     /// Các icon riêng đã đọc từ `%LOCALAPPDATA%\Pilune\icon\`.
     CustomIcons(std::collections::HashMap<String, Pic>),
     /// Người dùng vừa chọn file icon riêng cho một app.
@@ -94,6 +95,7 @@ pub enum Event {
     Notice(Notice),
     /// Thông báo đang nằm trong trung tâm thông báo của Windows, mới nhất đứng trước.
     Notices(Vec<Notice>),
+    DigestQuiet(Ms, bool),
     NoticeResult(u32, bool),
     /// Không ẩn được taskbar, kèm lý do để hiện.
     TaskbarBusy(String),
@@ -156,6 +158,10 @@ pub enum Event {
     /// Mọi plugin tìm thấy, kể cả cái đang tắt.
     Plugins(Vec<widget::Plugin>),
     PluginChecked(widget::WidgetId, crate::data::Ms, std::collections::BTreeMap<String, String>, Result<String, String>),
+    FolderIcon(Pic),
+    PinnedFolderIcon(String, Pic),
+    PinFolders(Vec<String>),
+    FolderRead(u64, Option<Vec<crate::folders::Entry>>),
     /// Danh sách file đang nằm trên Kệ file.
     Shelf(Vec<ShelfItem>, Vec<(String, String)>),
     FilePreview(u64, crate::shelf::Preview),
@@ -250,6 +256,7 @@ pub enum Card {
     Windows(String),
     /// Hàng app của một nhóm trên thanh, theo chỉ mục trong `config.ung_dung.groups`.
     Group(usize),
+    Folder(usize),
     /// Control Center.
     Control(ControlPage),
     Project,
@@ -300,6 +307,7 @@ pub enum Menu {
     App(String),
     /// Bấm phải một nhóm app trên thanh.
     Group(usize),
+    Folder(usize),
     Pill,
     /// Bấm phải nút Windows.
     Windows,
@@ -370,6 +378,8 @@ pub enum Hot {
     VolumeUp,
     VolumeDown,
     VolumeMute,
+    /// Caps Lock, or Num Lock with `num`, was just turned on or off.
+    LockKey { num: bool, on: bool },
     /// Phím Print Screen hoặc phím chụp người dùng đặt.
     Snap,
     Chat,
@@ -571,6 +581,10 @@ pub enum Action {
     AppMiddle(String),
     AppPin(String, bool),
     AppClose(String),
+    /// Keep a window above the others, or stop that.
+    WindowTop(WindowId, bool),
+    /// Move the window to the same place on another display.
+    WindowTo(WindowId, MonitorId),
     /// Kéo từng icon app đổi chỗ trong hàng app.
     AppSort(u64, Sorted),
     OverflowDrop(OverflowDrop),
@@ -582,6 +596,12 @@ pub enum Action {
     AppResetIcon(String),
     /// Buộc tắt app: phải nhận hai lần trong 3 giây.
     AppKill(String),
+    PickBarFolder,
+    DropBarFolders(Vec<String>),
+    UnpinFolder(usize),
+    FolderEntry(usize),
+    FolderBack,
+    ExploreFolder(usize),
     /// Bấm vào icon nhóm trên thanh: mở hoặc đóng hàng app của nhóm.
     GroupClick(usize),
     /// Rê chuột vào icon nhóm trên thanh.
@@ -768,6 +788,7 @@ pub enum Action {
     FocusSite(String),
     FocusApp(String, String),
     FocusResume(bool),
+    CancelPowerTimer,
     StartTimer(TimerKind, u32),
     Prompt,
     StopTimer,
@@ -834,6 +855,7 @@ pub enum Effect {
     Resize(snap::Source,snap::Preset),
     /// Hẹn gửi lại [`Event::Wake`] vào mốc này. Thay cho lần hẹn trước, `None` là huỷ.
     Wake(Option<Ms>),
+    CheckDigestQuiet(Ms),
     Activate(WindowId),
     Minimize(WindowId),
     CloseWindow(WindowId),
@@ -844,6 +866,7 @@ pub enum Effect {
     Tile(crate::desks::Tile),
     /// Đóng mọi cửa sổ của một app.
     CloseApp(Vec<WindowId>),
+    KeepOnTop(WindowId, bool),
     /// Hỏi `IsHungAppWindow` và quyền buộc tắt cho các cửa sổ của app đang mở menu.
     LoadAppTasks(String, Vec<WindowId>),
     RunAppTask(String, Vec<WindowId>, String),
@@ -908,6 +931,10 @@ pub enum Effect {
     Discord(crate::discord::Ask),
     /// Discord left the bar: shell should read the pointer and answer with [`Action::VoiceMoved`].
     VoiceFloat,
+    PickBarFolder,
+    CheckBarFolders(Vec<String>),
+    ExploreFolder(String),
+    ReadFolder(u64, String, std::sync::Arc<()>),
     ShelfAdd(Vec<String>),
     ShelfRemove(String),
     ShelfClear,

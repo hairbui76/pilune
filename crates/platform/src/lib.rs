@@ -57,6 +57,7 @@ mod raise;
 pub mod repos;
 pub mod screens;
 pub mod secrets;
+pub mod folders;
 pub mod shelf;
 pub mod sites;
 pub mod snap;

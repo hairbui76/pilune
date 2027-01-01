@@ -24,7 +24,7 @@ use pilune_core::sort::{
 
 use exec::{ExecOpts, ShellTrash, Trash, execute_plan, execute_recover, execute_undo};
 use journal::JournalStore;
-pub(crate) use scan::pick_folder_dialog;
+pub(crate) use scan::{is_cloud_only, is_hidden_or_system, pick_folder_dialog};
 use scan::{
     Protected, build_plan_for_entries, check_folder_with, default_folders, drive_watchable,
     home_dir, scan_entries, scan_folder_detail, scan_folder_with, to_extended,

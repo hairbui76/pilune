@@ -3,7 +3,7 @@
 mod color;
 mod dev;
 mod hash;
-mod units;
+pub(crate) mod units;
 
 pub(crate) use hash::url_decode;
 

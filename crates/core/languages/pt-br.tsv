@@ -384,7 +384,7 @@ Check for updates, copy bug report details and view open source credits	Procure 
 Bar position	Posição da barra
 Bar height	Altura da barra
 Bar background opacity	Opacidade do fundo da barra
-Auto-hide bar	Ocultar a barra
+Auto-hide bar	Ocultar barra automaticamente
 When an app is fullscreen	Com um app em tela inteira
 Scroll for volume	Ajustar volume com a roda do mouse
 Double-click empty space	Clique duplo em espaço vazio
@@ -453,6 +453,23 @@ My pictures folder	Pasta Minhas Imagens
 Notifications on the pill only	Notificações só na cápsula
 Pill alert duration	Duração dos alertas na cápsula
 Downloads on pill	Downloads na cápsula
+Always on top	Sempre visível
+Windows did not allow this for that window	O Windows não permitiu isso nessa janela
+Caps Lock on pill	Caps Lock na cápsula
+Show when Caps Lock or Num Lock turns on or off	Mostra quando Caps Lock ou Num Lock é ativado ou desativado
+Automatic dark mode	Modo escuro automático
+For Windows and apps	Para o Windows e os apps
+Pilune keeps its own look. Choose Follow Windows above to change it too.	O Pilune mantém o próprio visual. Escolha “Seguir o Windows” acima para mudar junto.
+By the sun	Pelo sol
+By the clock	Pelo horário
+Earlier	Mais cedo
+Later	Mais tarde
+Place for sunrise and sunset	Local para o nascer e o pôr do sol
+Nothing changes until you choose one	Nada muda até você escolher um
+Dark from	Escuro a partir de
+Light from	Claro a partir de
+Move to other display	Mover para a outra tela
+Move to display {}	Mover para a tela {}
 Muted apps	Apps silenciados
 Websites blocked during focus	Sites bloqueados durante o foco
 Apps blocked during focus	Apps bloqueados durante o foco
@@ -582,6 +599,15 @@ Run commands	Executar comandos
 Working folder	Pasta de trabalho
 MCP server profile	Perfil do servidor MCP
 Brightness	Brilho
+Volume [audio]	Volume
+Set {name} to {n}%	Definir {name} em {n}%
+Currently {old}%	Atualmente em {old}%
+Unmute [audio]	Ativar som
+Turn on {name}	Ativar {name}
+Turn off {name}	Desativar {name}
+Dark mode	Modo escuro
+Light mode	Modo claro
+Quiet mode	Modo silencioso
 Calendar system	Sistema de calendário
 Include Pilune settings in screenshots	Incluir configurações do Pilune nas capturas
 Lyrics script	Escrita das letras
@@ -886,7 +912,7 @@ month {m}	mês {m}
 Day {}	Dia {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, ano {} · dia {}
 Empty	Vazio
-Full	Cheio
+Full	Carga total
 Mid	Médio
 No open projects	Nenhum projeto aberto
 Reading network info…	Lendo informações da rede…
@@ -939,7 +965,7 @@ full · plugged in	carga completa · na tomada
 Output	Saída
 Output [sound]	Saída
 Power	Potência
-Current	Corrente
+Current	Carga atual
 Wear	Desgaste
 Cycles	Ciclos
 asleep	em suspensão
@@ -2180,7 +2206,7 @@ No app holds this file	Nenhum app está usando este arquivo
 {hours}h {rem_m}m	{hours} h {rem_m} min
 {days}d {rem_h}h	{days} d {rem_h} h
 {} ({group_count} processes)	{} (processos: {group_count})
-Avatars on the bar. Point at them for voice controls	Avatares na barra. Passe o mouse para ver os controles de voz
+Avatars on the bar. Point at them for voice controls	Passe o mouse sobre os avatares da barra para ver os controles do canal de voz
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Apenas o proprietário do app e os testadores convidados podem entrar. O Discord pode negar o acesso RPC.
 View only	Somente leitura
 Sign-in needed	É preciso entrar
@@ -2200,7 +2226,7 @@ Open OAuth2 page	Abrir página OAuth2
 Turn on Public Client	Ativar Public Client
 On the OAuth2 page of the app	Na página OAuth2 do app
 Add this address under Redirects, then save	Adicione este endereço em Redirects e salve
-Allow voice controls	Permitir controles de voz
+Allow voice controls	Permitir controlar o canal de voz
 Choose Authorize in the Discord window	Escolha Autorizar na janela do Discord
 Discord must be open on this PC	O Discord precisa estar aberto neste computador
 Connect and agree in Discord	Conectar e aceitar no Discord
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Se desativado, abre o Iniciar do Windows
 Hide projects and recent files on Start home	Ocultar projetos e arquivos recentes na página inicial do Iniciar
 Profile picture	Foto do perfil
 Use {} for the search term	Use {} para o termo de pesquisa
+Pinned folders	Pastas fixadas
+Open in File Explorer	Abrir no Explorador de Arquivos
 Add folder	Adicionar pasta
 Folder containing repos	Pasta com repositórios
 Leave blank to find projects from VS Code and T3 Code history.	Deixe em branco para buscar projetos no histórico do VS Code e do T3 Code.
@@ -3761,3 +3789,8 @@ Windows backup	Backup do Windows
 Your info	Suas informações
 Fine-tune app position	Ajustar a posição dos apps
 Anywhere in the free space of the bar	Em qualquer espaço livre da barra
+Hold notifications in fullscreen apps	Adiar notificações em aplicativos de tela cheia
+After you exit, the pill shows the unread count and app names	Ao sair, a pílula mostra o número de notificações não lidas e os nomes dos aplicativos
+Power timer missed and cancelled	Horário ultrapassado, ação de energia cancelada
+Click an app with several windows	Clicar em um app com várias janelas
+An app with one window always minimizes or restores	Um app com uma só janela sempre é minimizado ou restaurado

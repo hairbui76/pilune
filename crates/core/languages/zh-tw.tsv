@@ -453,6 +453,23 @@ My pictures folder	我的圖片資料夾
 Notifications on the pill only	只在動態膠囊顯示通知
 Pill alert duration	動態膠囊通知時間
 Downloads on pill	在動態膠囊顯示下載
+Always on top	視窗置頂
+Windows did not allow this for that window	Windows 不允許對該視窗執行此操作
+Caps Lock on pill	在動態膠囊顯示 Caps Lock
+Show when Caps Lock or Num Lock turns on or off	Caps Lock 或 Num Lock 開啟或關閉時顯示
+Automatic dark mode	自動深色模式
+For Windows and apps	用於 Windows 和應用程式
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune 保持自己的外觀。在上方選擇「跟隨 Windows」即可一起變化。
+By the sun	依日出日落
+By the clock	依時間
+Earlier	提早
+Later	延後
+Place for sunrise and sunset	日出日落的地點
+Nothing changes until you choose one	選擇地點前不會有變化
+Dark from	深色開始於
+Light from	淺色開始於
+Move to other display	移到另一台顯示器
+Move to display {}	移到顯示器 {}
 Muted apps	已靜音的應用程式
 Websites blocked during focus	專注時封鎖的網站
 Apps blocked during focus	專注時封鎖的應用程式
@@ -582,6 +599,15 @@ Run commands	執行命令
 Working folder	工作資料夾
 MCP server profile	MCP 伺服器設定檔
 Brightness	亮度
+Volume [audio]	音量
+Set {name} to {n}%	將{name}設為 {n}%
+Currently {old}%	目前為 {old}%
+Unmute [audio]	取消靜音
+Turn on {name}	開啟{name}
+Turn off {name}	關閉{name}
+Dark mode	深色模式
+Light mode	淺色模式
+Quiet mode	靜音模式
 Calendar system	曆法
 Include Pilune settings in screenshots	擷取畫面時包含 Pilune 設定
 Lyrics script	歌詞顯示方式
@@ -2618,6 +2644,8 @@ Off opens Windows Start	關閉時開啟 Windows 開始功能表
 Hide projects and recent files on Start home	在 [開始] 首頁隱藏專案與最近使用的檔案
 Profile picture	個人資料圖片
 Use {} for the search term	使用 {} 代表搜尋字詞
+Pinned folders	已釘選的資料夾
+Open in File Explorer	在檔案總管中開啟
 Add folder	新增資料夾
 Folder containing repos	包含存放庫的資料夾
 Leave blank to find projects from VS Code and T3 Code history.	留空即可從 VS Code 和 T3 Code 的歷程記錄尋找專案。
@@ -3761,3 +3789,8 @@ Windows backup	Windows 備份
 Your info	你的資訊
 Fine-tune app position	微調應用程式位置
 Anywhere in the free space of the bar	可放在工具列上任何空白處
+Hold notifications in fullscreen apps	使用全螢幕應用程式時暫緩顯示通知
+After you exit, the pill shows the unread count and app names	離開全螢幕後，膠囊會顯示未讀通知數量和應用程式名稱
+Power timer missed and cancelled	已錯過預定時間，電源操作已取消
+Click an app with several windows	點選有多個視窗的應用程式
+An app with one window always minimizes or restores	只有一個視窗的應用程式一律最小化或還原

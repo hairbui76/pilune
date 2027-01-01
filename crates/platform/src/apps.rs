@@ -1703,11 +1703,28 @@ pub(crate) fn query_exe_and_start(pid: u32) -> Option<(String, u64)> {
     }
 }
 
+fn is_on_top(h: HWND) -> bool {
+    // SAFETY: Only reads the style. A closed window gives 0.
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Keep a window above the others. `false` when Windows refuses, such as for an app that runs as administrator.
+pub fn keep_on_top(w: WindowId, on: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+    };
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    // SAFETY: Changes only the order, without waiting for the app. A closed window gives an error.
+    unsafe { SetWindowPos(HWND(w as *mut c_void), Some(after), 0, 0, 0, 0, flags) }.is_ok()
+}
+
 /// Kiểm tra cửa sổ nào đang treo (`IsHungAppWindow`) và app có được phép hiện mục "Buộc tắt" hay không.
-pub fn inspect_menu(windows: &[WindowId]) -> (Vec<WindowId>, bool) {
+pub fn inspect_menu(windows: &[WindowId]) -> (Vec<WindowId>, Vec<WindowId>, bool) {
     let win_dir = windows_directory();
     let self_pid = std::process::id();
     let mut hung = Vec::new();
+    let mut top = Vec::new();
     let mut any_pid = false;
     let mut any_protected = false;
 
@@ -1728,6 +1745,9 @@ pub fn inspect_menu(windows: &[WindowId]) -> (Vec<WindowId>, bool) {
         if is_hung {
             hung.push(wid);
         }
+        if is_on_top(hwnd) {
+            top.push(wid);
+        }
         if let Some(pid) = effective_window_pid(hwnd) {
             any_pid = true;
             if pid <= 4
@@ -1739,7 +1759,7 @@ pub fn inspect_menu(windows: &[WindowId]) -> (Vec<WindowId>, bool) {
             }
         }
     }
-    (hung, any_pid && !any_protected)
+    (hung, top, any_pid && !any_protected)
 }
 
 fn terminate_pid_if_matches(pid: u32, expected_start: u64) -> io::Result<bool> {
@@ -3304,7 +3324,7 @@ fn link_args(id: &str) -> String {
     }
 }
 
-fn shell_item_display_name(parsing_name: &str) -> Option<String> {
+pub(crate) fn shell_item_display_name(parsing_name: &str) -> Option<String> {
     let wide = encode_wide_nul(parsing_name);
     // SAFETY: COM đã khởi tạo; wide kết thúc bằng NUL; chuỗi trả về được giải phóng bằng CoTaskMemFree.
     unsafe {
@@ -3680,6 +3700,16 @@ pub(crate) mod tests {
             ..base_probe()
         };
         assert!(!is_fullscreen_candidate(&caption, mon_rect()));
+    }
+
+    #[test]
+    fn a_window_is_kept_on_top_and_let_go() {
+        let win = TestWindow::create(WINDOW_EX_STYLE(0), WS_POPUP, "top", Rect { x: -32000, y: -32000, w: 200, h: 100 }, None);
+        let id = win.0.0 as WindowId;
+        assert!(keep_on_top(id, true) && is_on_top(win.0));
+        assert_eq!(inspect_menu(&[id]).1, [id]);
+        assert!(keep_on_top(id, false) && !is_on_top(win.0));
+        assert!(!keep_on_top(0x7fff_fff0, true), "a window that is gone");
     }
 
     #[test]

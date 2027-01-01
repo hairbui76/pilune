@@ -854,6 +854,9 @@ fn dark() -> bool {
 }
 
 fn set_dark(on: bool) {
+    if dark() == on {
+        return;
+    }
     let value = u32::from(!on);
     // SAFETY: DWORD còn sống khi ghi, chuỗi thông báo tĩnh kết thúc bằng NUL.
     unsafe {

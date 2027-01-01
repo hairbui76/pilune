@@ -96,6 +96,8 @@ pub struct ShelfUi {
 /// Each row shares the selection. Build the ordered Windows payload only when dragging.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DragFiles {
+    /// Use CF_HDROP directly when probing the path on the UI thread could stall.
+    pub paths_only: bool,
     pub path: String,
     pub group: Option<std::sync::Arc<[String]>>,
 }
@@ -290,7 +292,7 @@ mod tests {
         }).collect();
         let select = |path: &str, ctrl, shift| Msg::Do(0, Action::ShelfSelect { path: path.into(), ctrl, shift });
         let drag = |app: &App, path: &str| DragFiles {
-            path: path.into(), group: app.shelf_ui.selected.contains(path).then(|| app.shelf_drag_group()),
+            paths_only: false, path: path.into(), group: app.shelf_ui.selected.contains(path).then(|| app.shelf_drag_group()),
         }.paths();
         app.on(1, select("d", true, false));
         app.on(2, select("a", false, true));

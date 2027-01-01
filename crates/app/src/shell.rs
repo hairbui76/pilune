@@ -60,7 +60,7 @@ use pilune_platform::worker::{self, PollHandle, Worker};
 use pilune_platform::update::Updater;
 use pilune_platform::{autostart, clean, desktop, icons, idle, secrets, system};
 use pilune_ui::node::{Key, Kick};
-use pilune_ui::win::FileDrop;
+use pilune_ui::win::{DropSite, FileDrop};
 use pilune_ui::{Frame, Input, RectF, Ui, Win};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
@@ -707,6 +707,12 @@ fn start(opt: Options) -> windows::core::Result<()> {
     #[cfg(feature = "measure")]
     pilune_ui::measure::startup("cửa sổ phụ");
     let mut app = App::new(config, saved);
+    let folder_emit = emit.clone();
+    worker::aside(move || {
+        if let Some(icon) = shelf::type_icon(pilune_core::sort::ICON_DIR) {
+            folder_emit(Event::FolderIcon(icon));
+        }
+    });
     app.touchpad = touchpad::connected().then(touchpad::windows_gestures);
     if !opt.check {
         let version = env!("CARGO_PKG_VERSION");
@@ -1222,8 +1228,17 @@ fn hot_keys(queue: &Arc<Queue>, config: &Config, hidden: bool, health: &UiHealth
     Keys::start_with_health(want, Some(health.clone()), move |key| queue.push(Item::Msg(Msg::Do(0, Action::Hot(key)))))
 }
 
+fn pin_folders(emit: &Emit, paths: Vec<String>) {
+    emit(Event::PinFolders(paths.clone()));
+    for path in paths {
+        if let Some(icon) = pilune_platform::folders::pinned_icon(&path) {
+            emit(Event::PinnedFolderIcon(path, icon));
+        }
+    }
+}
+
 fn launcher(action: &Action) -> bool {
-    matches!(action, Action::AppClick(_) | Action::WindowClick(_) | Action::GroupClick(_))
+    matches!(action, Action::AppClick(_) | Action::WindowClick(_) | Action::GroupClick(_) | Action::Toggle(Place::Card(Card::Folder(_))))
 }
 
 fn bar_input(input: Input<Action>) -> Input<Action> {
@@ -1322,6 +1337,9 @@ fn item(input: Input<Action>, role: Role, monitor: MonitorId) -> Item {
         }
         Input::FileDrop(FileDrop::Enter) => Item::Msg(Msg::Do(monitor, Action::ShelfDrag(true))),
         Input::FileDrop(FileDrop::Leave) => Item::Msg(Msg::Do(monitor, Action::ShelfDrag(false))),
+        Input::FileDrop(FileDrop::Drop(paths)) if matches!(role, Role::Bar(_)) => {
+            Item::Msg(Msg::Do(monitor, Action::DropBarFolders(paths)))
+        }
         Input::FileDrop(FileDrop::Drop(paths)) => Item::Msg(Msg::Do(monitor, Action::ShelfDrop(paths))),
     }
 }
@@ -2185,7 +2203,8 @@ impl Shell {
                 let queue = self.queue.clone();
                 let pill = Win::new(&self.ui, false, move |x| queue.push(item(x, Role::Pill(i), i)))?;
                 bar.drag_hover(true, drag_target, |menu| match menu {
-                    Action::Open(Place::Menu(Menu::App(id))) => Some(id.clone()),
+                    Action::Open(Place::Menu(Menu::App(id))) => Some(DropSite::App(id.clone())),
+                    Action::Open(Place::Menu(Menu::Cluster("apps"))) => Some(DropSite::PinFolder),
                     _ => None,
                 });
                 if let Err(e) = bar.accept_files() {
@@ -2310,10 +2329,10 @@ impl Shell {
         if self.bar_asleep != asleep {
             self.bar_asleep = asleep;
             self.worker.hide_bar(asleep);
-            self.src.notices.pause(asleep);
             self.src.plugins.pause(asleep);
             if let Some(tray) = &self.src.tray { tray.pause(asleep); }
         }
+        self.src.notices.pause(notices_asleep(asleep, self.app.away, self.app.config.pill.hold_fullscreen));
         let edge_touch = self.app.config.bar.fullscreen == FullscreenBar::EdgeTouch;
         for (i, m) in self.monitors.iter_mut().enumerate() {
             let fs = self.app.fullscreen.get(i).copied().unwrap_or(false);
@@ -2804,6 +2823,9 @@ impl Shell {
             Place::Card(Card::Tray) => key(ARROW).or_else(|| cluster(Cluster::Status)),
             Place::Card(Card::Notices) => key(view::BELL).or_else(|| cluster(Cluster::Status)),
             Place::Card(Card::Windows(id)) if id.is_empty() => key(Key::of("app-more")),
+            Place::Card(Card::Folder(i)) | Place::Menu(Menu::Folder(i)) => {
+                key(Key::at("folder", *i)).or_else(|| cluster(Cluster::Apps))
+            }
             Place::Card(Card::Group(idx)) | Place::Menu(Menu::Group(idx)) => {
                 key(Key::at("group", *idx)).or_else(|| cluster(Cluster::Apps))
             }
@@ -3925,6 +3947,8 @@ impl Shell {
                     | Effect::FocusMinimize(..)
                     | Effect::Save(_)
                     | Effect::EditConfig(_)
+                    | Effect::ExploreFolder(_)
+                    | Effect::PickBarFolder
                     | Effect::ShelfAdd(_)
                     | Effect::ShelfRemove(_)
                     | Effect::ShelfClear
@@ -3961,6 +3985,10 @@ impl Shell {
                     (self.emit)(Event::FocusBlocked(probe, key));
                 }
             }
+            Effect::CheckDigestQuiet(at) => {
+                let quiet = pilune_platform::control::power::quiet() == Some(true);
+                (self.emit)(Event::DigestQuiet(at, quiet));
+            }
             Effect::Wake(at) => {
                 self.timer(TIMER_WAKE, at.map(|at| at.saturating_sub(now()).clamp(10, 86_400_000) as u32));
             }
@@ -3973,6 +4001,11 @@ impl Shell {
             Effect::Minimize(w) => apps::minimize(w),
             Effect::CloseWindow(w) => self.close_windows(&[w]),
             Effect::CloseApp(windows) => self.close_windows(&windows),
+            Effect::KeepOnTop(w, on) => {
+                if !apps::keep_on_top(w, on) {
+                    (self.emit)(Event::Say(pilune_core::t!("Windows không cho đổi cửa sổ này", "Windows did not allow this for that window").into()));
+                }
+            }
             Effect::FocusWorkspace(name) => {
                 if let Some(s) = &self.src.spaces
                     && let Ok(n @ 1..=9) = name.parse::<usize>()
@@ -4010,8 +4043,8 @@ impl Shell {
             Effect::InspectAppMenu(app_id, windows) => {
                 let emit = self.emit.clone();
                 self.worker.run(move || {
-                    let (hung, can_kill) = apps::inspect_menu(&windows);
-                    emit(Event::AppMenuStatus { app_id, hung, can_kill });
+                    let (hung, top, can_kill) = apps::inspect_menu(&windows);
+                    emit(Event::AppMenuStatus { app_id, hung, top, can_kill });
                 });
             }
             Effect::ForceKillApp(_, windows) => {
@@ -4365,6 +4398,43 @@ impl Shell {
                 }
                 self.src.plugins.ask(&what);
             }
+            Effect::PickBarFolder => {
+                let emit = self.emit.clone();
+                worker::aside(move || {
+                    if let Some(path) = pilune_platform::folders::pick() {
+                        pin_folders(&emit, vec![path]);
+                    }
+                });
+            }
+            Effect::ExploreFolder(path) => worker::aside(move || {
+                let path = std::path::Path::new(&path);
+                if path.is_absolute() && path.is_dir() {
+                    desktop::open_file(path);
+                }
+            }),
+            Effect::CheckBarFolders(paths) => {
+                let emit = self.emit.clone();
+                worker::aside(move || {
+                    let paths = paths.into_iter().filter(|p| std::path::Path::new(p).is_dir()).collect();
+                    pin_folders(&emit, paths);
+                });
+            }
+            Effect::ReadFolder(seq, path, request) => {
+                let emit = self.emit.clone();
+                let need_icon = self.app.config.apps.folders.contains(&path)
+                    && !self.app.folder.pinned_icons.contains_key(&path);
+                let request = Arc::downgrade(&request);
+                worker::aside(move || {
+                    let active = || request.strong_count() > 0;
+                    let entries = pilune_platform::folders::read(&path, active);
+                    if need_icon && entries.is_some() && active()
+                        && let Some(icon) = pilune_platform::folders::pinned_icon(&path)
+                    {
+                        emit(Event::PinnedFolderIcon(path, icon));
+                    }
+                    if active() { emit(Event::FolderRead(seq, entries)); }
+                });
+            }
             Effect::ShelfAdd(paths) => self.src.shelf.add(paths),
             Effect::ShelfRemove(path) => self.src.shelf.remove(path),
             Effect::ShelfClear => self.src.shelf.clear(),
@@ -4385,6 +4455,7 @@ impl Shell {
                     layout::Ask::Grid(grid, monitor, ids) => arrange.grid(grid, monitor, &ids, &screens),
                     layout::Ask::Put(list, fresh) => arrange.put(&list, fresh, &screens),
                     layout::Ask::Undo => arrange.undo(),
+                    layout::Ask::Display(id, monitor) => pilune_platform::arrange::to_displays(&[(id, monitor)], &screens),
                 });
             }
             Effect::Chat(req) => {
@@ -5443,8 +5514,10 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         if msg == WM_POWERBROADCAST {
                             if wp.0 == PBT_APMSUSPEND as usize {
                                 shell.src.taskmgr.on_suspend();
+                                shell.queue.push(Item::Msg(Msg::Event(Event::Suspended(true))));
                             } else if wp.0 == PBT_APMRESUMEAUTOMATIC as usize {
                                 shell.src.taskmgr.on_resume();
+                                shell.queue.push(Item::Msg(Msg::Event(Event::Suspended(false))));
                             }
                         }
                         shell.queue.push(Item::GlassCheck);
@@ -6083,8 +6156,17 @@ fn bar_asleep(away: bool, open: bool, any_visible: bool) -> bool {
     away || (!open && !any_visible)
 }
 
+/// Notices that come while this sleeps count as old, so there would be nothing to sum up after a fullscreen app.
+fn notices_asleep(bar_asleep: bool, away: bool, hold: bool) -> bool {
+    bar_asleep && (away || !hold)
+}
+
 #[test]
 fn sleep_only_when_all_bars_covered_or_away() {
+    assert!(!notices_asleep(true, false, true));
+    assert!(notices_asleep(true, true, true));
+    assert!(notices_asleep(true, false, false));
+    assert!(!notices_asleep(false, false, false));
     assert!(bar_asleep(true, true, true));
     assert!(bar_asleep(false, false, false));
     assert!(!bar_asleep(false, true, false));

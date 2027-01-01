@@ -384,7 +384,7 @@ Check for updates, copy bug report details and view open source credits	Suche na
 Bar position	Leistenposition
 Bar height	Leistenhöhe
 Bar background opacity	Deckkraft des Leistenhintergrunds
-Auto-hide bar	Leiste ausblenden
+Auto-hide bar	Leiste automatisch ausblenden
 When an app is fullscreen	Bei Vollbild-Apps
 Scroll for volume	Lautstärke per Mausrad
 Double-click empty space	Doppelklick auf freie Fläche
@@ -453,6 +453,23 @@ My pictures folder	Ordner „Eigene Bilder“
 Notifications on the pill only	Benachrichtigungen nur auf der Kapsel
 Pill alert duration	Hinweisdauer auf der Kapsel
 Downloads on pill	Downloads auf der Kapsel
+Always on top	Immer im Vordergrund
+Windows did not allow this for that window	Windows hat das für dieses Fenster nicht erlaubt
+Caps Lock on pill	Feststelltaste auf der Kapsel
+Show when Caps Lock or Num Lock turns on or off	Zeigt an, wenn Caps Lock oder Num Lock ein- oder ausgeschaltet wird
+Automatic dark mode	Automatischer Dunkelmodus
+For Windows and apps	Für Windows und Apps
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune behält sein eigenes Aussehen. Wähle oben „Wie Windows“, damit es mitwechselt.
+By the sun	Nach der Sonne
+By the clock	Nach Uhrzeit
+Earlier	Früher
+Later	Später
+Place for sunrise and sunset	Ort für Sonnenauf- und -untergang
+Nothing changes until you choose one	Ohne Auswahl bleibt alles, wie es ist
+Dark from	Dunkel ab
+Light from	Hell ab
+Move to other display	Auf anderen Bildschirm verschieben
+Move to display {}	Auf Bildschirm {} verschieben
 Muted apps	Stummgeschaltete Apps
 Websites blocked during focus	Während der Fokuszeit blockierte Websites
 Apps blocked during focus	Während der Fokuszeit blockierte Apps
@@ -582,6 +599,15 @@ Run commands	Befehle ausführen
 Working folder	Arbeitsordner
 MCP server profile	MCP-Serverprofil
 Brightness	Helligkeit
+Volume [audio]	Lautstärke
+Set {name} to {n}%	{name} auf {n} % setzen
+Currently {old}%	Derzeit {old} %
+Unmute [audio]	Ton einschalten
+Turn on {name}	{name} einschalten
+Turn off {name}	{name} ausschalten
+Dark mode	Dunkler Modus
+Light mode	Heller Modus
+Quiet mode	Ruhemodus
 Calendar system	Kalendersystem
 Include Pilune settings in screenshots	Pilune-Einstellungen in Screenshots aufnehmen
 Lyrics script	Schrift der Liedtexte
@@ -886,7 +912,7 @@ month {m}	Monat {m}
 Day {}	Tag {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, Jahr {} · Tag {}
 Empty	Leer
-Full	Voll
+Full	Volle Ladung
 Mid	Mittel
 No open projects	Keine offenen Projekte
 Reading network info…	Netzwerkdaten werden gelesen…
@@ -939,7 +965,7 @@ full · plugged in	voll · Netzbetrieb
 Output	Ausgabe
 Output [sound]	Ausgabe
 Power	Leistung
-Current	Stromstärke
+Current	Aktuelle Ladung
 Wear	Verschleiß
 Cycles	Ladezyklen
 asleep	im Ruhezustand
@@ -1844,7 +1870,7 @@ View status	Status anzeigen
 No devices	Keine Geräte
 Disconnected	Getrennt
 Ethernet	Ethernet
-Airplane	Flugzeug
+Airplane	Flugmodus
 Stay awake	Wach bleiben
 Choose how to stay awake	Wähle, wie der PC wach bleibt
 Quiet	Ruhe
@@ -2000,7 +2026,7 @@ Offline with no saved images	Offline, keine gespeicherten Bilder
 No images in folder	Keine Bilder im Ordner
 No images	Keine Bilder
 Shuffle	Zufällig
-Restore	Altes Bild zurück
+Restore	Wiederherstellen
 Browse	Durchsuchen
 CC0 art from Cleveland Museum of Art	CC0-Kunst aus dem Cleveland Museum of Art
 From wallhaven.cc	Von wallhaven.cc
@@ -2180,7 +2206,7 @@ No app holds this file	Keine App verwendet diese Datei
 {hours}h {rem_m}m	{hours} Std. {rem_m} Min.
 {days}d {rem_h}h	{days} T. {rem_h} Std.
 {} ({group_count} processes)	{} ({group_count} Prozesse)
-Avatars on the bar. Point at them for voice controls	Avatare auf der Leiste. Zeige darauf für die Sprachsteuerung
+Avatars on the bar. Point at them for voice controls	Zeige auf die Avatare in der Leiste, um den Sprachkanal zu steuern
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Nur der App-Eigentümer und eingeladene Tester können sich anmelden. Discord kann den RPC-Zugriff verweigern.
 View only	Nur ansehen
 Sign-in needed	Anmeldung erforderlich
@@ -2200,7 +2226,7 @@ Open OAuth2 page	OAuth2-Seite öffnen
 Turn on Public Client	„Public Client“ einschalten
 On the OAuth2 page of the app	Auf der OAuth2-Seite der App
 Add this address under Redirects, then save	Füge diese Adresse unter „Redirects“ hinzu und speichere
-Allow voice controls	Sprachsteuerung erlauben
+Allow voice controls	Steuerung des Sprachkanals erlauben
 Choose Authorize in the Discord window	Wähle „Autorisieren“ im Discord-Fenster
 Discord must be open on this PC	Discord muss auf diesem PC geöffnet sein
 Connect and agree in Discord	Verbinden und in Discord zustimmen
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Aus öffnet das Windows-Startmenü
 Hide projects and recent files on Start home	Projekte und zuletzt verwendete Dateien auf der Startseite ausblenden
 Profile picture	Profilbild
 Use {} for the search term	{} steht für den Suchbegriff
+Pinned folders	Angeheftete Ordner
+Open in File Explorer	Im Datei-Explorer öffnen
 Add folder	Ordner hinzufügen
 Folder containing repos	Ordner mit Repos
 Leave blank to find projects from VS Code and T3 Code history.	Leer lassen, um Projekte aus dem Verlauf von VS Code und T3 Code zu finden.
@@ -3066,7 +3094,7 @@ Administrator tab	Administrator-Tab
 Pin terminal	Terminal anheften
 Put on the bar	Auf die Leiste legen
 Leave	Verlassen
-Unmute	Stummschaltung aufheben
+Unmute	Mikrofon an
 Microphone volume	Mikrofonlautstärke
 Undeafen	Ton einschalten
 Deafen	Ton ausschalten
@@ -3761,3 +3789,8 @@ Windows backup	Windows-Sicherung
 Your info	Ihre Infos
 Fine-tune app position	App-Position fein einstellen
 Anywhere in the free space of the bar	Überall im freien Bereich der Leiste
+Hold notifications in fullscreen apps	Benachrichtigungen bei Vollbild-Apps zurückhalten
+After you exit, the pill shows the unread count and app names	Nach dem Verlassen des Vollbildmodus zeigt die Kapsel die Anzahl ungelesener Benachrichtigungen und die App-Namen
+Power timer missed and cancelled	Zeit verpasst – Energieaktion abgebrochen
+Click an app with several windows	App mit mehreren Fenstern anklicken
+An app with one window always minimizes or restores	Eine App mit einem Fenster wird immer minimiert oder wiederhergestellt

@@ -91,7 +91,7 @@ Settings exported. Skipped: {}. Secrets stay in Credential Manager.	Impostazioni
 [{name}] must be a table	[{name}] deve essere una tabella
 Could not read the hotspot password	Impossibile leggere la password dell'hotspot
 Could not update the saved Discord login.	Impossibile aggiornare l'accesso a Discord salvato.
-Voice subscription failed. Reconnecting.	Sottoscrizione vocale non riuscita. Riconnessione.
+Voice subscription failed. Reconnecting.	Impossibile ricevere aggiornamenti dal canale vocale. Riconnessione in corso.
 Could not leave the channel. Resyncing.	Impossibile uscire dal canale. Nuova sincronizzazione.
 Discord is not running. Open Discord and try again.	Discord non è in esecuzione. Aprilo e riprova.
 Invalid Client ID or Discord rejected it. Check step 2.	Client ID non valido o rifiutato da Discord. Controlla il passaggio 2.
@@ -384,7 +384,7 @@ Check for updates, copy bug report details and view open source credits	Cerca ag
 Bar position	Posizione barra
 Bar height	Altezza barra
 Bar background opacity	Opacità dello sfondo della barra
-Auto-hide bar	Nascondi barra
+Auto-hide bar	Nascondi barra in automatico
 When an app is fullscreen	Con app a schermo intero
 Scroll for volume	Volume con la rotella
 Double-click empty space	Doppio clic su spazio vuoto
@@ -453,6 +453,23 @@ My pictures folder	La mia cartella di immagini
 Notifications on the pill only	Notifiche solo sulla pillola
 Pill alert duration	Durata avvisi sulla pillola
 Downloads on pill	Download sulla pillola
+Always on top	Sempre in primo piano
+Windows did not allow this for that window	Windows non lo ha consentito per questa finestra
+Caps Lock on pill	Bloc Maiusc sulla pillola
+Show when Caps Lock or Num Lock turns on or off	Avvisa quando Caps Lock o Num Lock viene attivato o disattivato
+Automatic dark mode	Modalità scura automatica
+For Windows and apps	Per Windows e le app
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune mantiene il suo aspetto. Scegli «Segui Windows» qui sopra per cambiarlo insieme.
+By the sun	In base al sole
+By the clock	In base all’ora
+Earlier	Prima
+Later	Dopo
+Place for sunrise and sunset	Luogo per alba e tramonto
+Nothing changes until you choose one	Non cambia nulla finché non ne scegli uno
+Dark from	Scura dalle
+Light from	Chiara dalle
+Move to other display	Sposta sull’altro schermo
+Move to display {}	Sposta sullo schermo {}
 Muted apps	App silenziate
 Websites blocked during focus	Siti bloccati in concentrazione
 Apps blocked during focus	App bloccate in concentrazione
@@ -582,6 +599,15 @@ Run commands	Esegui comandi
 Working folder	Cartella di lavoro
 MCP server profile	Profilo server MCP
 Brightness	Luminosità
+Volume [audio]	Volume
+Set {name} to {n}%	Imposta {name} al {n}%
+Currently {old}%	Ora al {old}%
+Unmute [audio]	Riattiva audio
+Turn on {name}	Attiva {name}
+Turn off {name}	Disattiva {name}
+Dark mode	Modalità scura
+Light mode	Modalità chiara
+Quiet mode	Modalità silenziosa
 Calendar system	Tipo di calendario
 Include Pilune settings in screenshots	Includi le impostazioni di Pilune negli screenshot
 Lyrics script	Scrittura dei testi
@@ -879,14 +905,14 @@ Full moon	Luna piena
 Waning gibbous	Gibbosa calante
 Last quarter	Ultimo quarto
 Waning crescent	Luna calante
-lunar {1}/{0} (leap)	{0}/{1} lunare (bisestile)
+lunar {1}/{0} (leap)	{0}/{1} lunare (mese intercalare)
 lunar {1}/{0}	{0}/{1} lunare
 leap month {m}	mese bisestile {m}
 month {m}	mese {m}
 Day {}	Giorno {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, anno {} · giorno {}
 Empty	Vuota
-Full	Piena
+Full	Carica completa
 Mid	Media
 No open projects	Nessun progetto aperto
 Reading network info…	Lettura dei dati di rete…
@@ -939,7 +965,7 @@ full · plugged in	carica · collegato
 Output	In uscita
 Output [sound]	Uscita
 Power	Potenza
-Current	Attuale
+Current	Carica attuale
 Wear	Usura
 Cycles	Cicli
 asleep	in sospensione
@@ -1095,7 +1121,7 @@ Mute notifications for 25 minutes	Silenzia le notifiche per 25 minuti
 Stopwatch	Cronometro
 Track time and laps	Misura tempo e giri
 Countdown	Conto alla rovescia
-Days until a date	Giorni a una data
+Days until a date	Giorni mancanti a una data
 Eye breaks	Pause per gli occhi
 Reminders to stand up and move	Promemoria per alzarti e muoverti
 Time progress	Avanzamento del tempo
@@ -1601,7 +1627,7 @@ View	Vista
 Per thread	Per thread
 60 seconds ago	60 secondi fa
 now	ora
-Top users	Usi maggiori
+Top users	App con consumo maggiore
 Other display	Altro schermo
 No display connected	Nessuno schermo collegato
 Compute	Calcolo
@@ -1763,9 +1789,9 @@ Image	Immagine
 Just copied	Appena copiato
 Preview	Anteprima
 Preview (Space)	Anteprima (Spazio)
-Unpin	Sblocca
+Unpin	Rimuovi dai fissati
 Pin	Fissa
-Unpin (Ctrl+P)	Sblocca (Ctrl+P)
+Unpin (Ctrl+P)	Rimuovi dai fissati (Ctrl+P)
 Pin (Ctrl+P)	Fissa (Ctrl+P)
 Delete item	Elimina elemento
 Delete (Del)	Elimina (Canc)
@@ -1822,7 +1848,7 @@ Delete {} worktrees?	Eliminare {} worktree?
 {a} ahead, {b} behind main	{a} avanti, {b} indietro rispetto a main
 Edited {} · {size}	Modificato {} · {size}
 Main	Principale
-Second [display]	Secondo
+Second [display]	Secondario
 Starting…	Avvio…
 Stopping…	Arresto…
 Windows denied access	Windows ha negato l'accesso
@@ -2180,7 +2206,7 @@ No app holds this file	Nessuna app usa questo file
 {hours}h {rem_m}m	{hours} h {rem_m} min
 {days}d {rem_h}h	{days} g {rem_h} h
 {} ({group_count} processes)	{} ({group_count} processi)
-Avatars on the bar. Point at them for voice controls	Avatar sulla barra. Passaci sopra per i comandi vocali
+Avatars on the bar. Point at them for voice controls	Passa il mouse sugli avatar nella barra per vedere i controlli del canale vocale
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Possono accedere solo il proprietario dell'app e i tester invitati. Discord può negare l'accesso RPC.
 View only	Sola visualizzazione
 Sign-in needed	Accesso richiesto
@@ -2200,7 +2226,7 @@ Open OAuth2 page	Apri pagina OAuth2
 Turn on Public Client	Attiva Public Client
 On the OAuth2 page of the app	Nella pagina OAuth2 dell'app
 Add this address under Redirects, then save	Aggiungi questo indirizzo in Redirects, poi salva
-Allow voice controls	Consenti i comandi vocali
+Allow voice controls	Consenti il controllo del canale vocale
 Choose Authorize in the Discord window	Scegli Authorize nella finestra di Discord
 Discord must be open on this PC	Discord deve essere aperto su questo PC
 Connect and agree in Discord	Connetti e accetta in Discord
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Se disattivato, apre Start di Windows
 Hide projects and recent files on Start home	Nasconde progetti e file recenti nella pagina iniziale di Start
 Profile picture	Immagine del profilo
 Use {} for the search term	Usa {} per il termine di ricerca
+Pinned folders	Cartelle aggiunte
+Open in File Explorer	Apri in Esplora file
 Add folder	Aggiungi cartella
 Folder containing repos	Cartella con i repository
 Leave blank to find projects from VS Code and T3 Code history.	Lascia vuoto per trovare i progetti dalla cronologia di VS Code e T3 Code.
@@ -2905,8 +2933,8 @@ Start now	Inizia ora
 Open in browser	Apri nel browser
 Administrator	Amministratore
 File location	Percorso file
-Unpin Start	Togli da Start
-Unpin bar	Togli da barra
+Unpin Start	Rimuovi da Start
+Unpin bar	Rimuovi dalla barra
 Preview (F3)	Anteprima (F3)
 Windows tools	Strumenti di Windows
 Calculator	Calcolo
@@ -3063,7 +3091,7 @@ Pasting lines may run commands. Continue?	Incollare più righe può eseguire com
 Select tab	Seleziona scheda
 New tab	Nuova scheda
 Administrator tab	Scheda amministratore
-Pin terminal	Blocca terminale
+Pin terminal	Fissa terminale
 Put on the bar	Metti sulla barra
 Leave	Esci
 Unmute	Riattiva microfono
@@ -3761,3 +3789,8 @@ Windows backup	Windows Backup
 Your info	Le tue info
 Fine-tune app position	Regola la posizione delle app
 Anywhere in the free space of the bar	Ovunque nello spazio libero della barra
+Hold notifications in fullscreen apps	Sospendi le notifiche nelle app a schermo intero
+After you exit, the pill shows the unread count and app names	Quando esci, la pillola mostra il numero di notifiche non lette e i nomi delle app
+Power timer missed and cancelled	Orario superato, azione di alimentazione annullata
+Click an app with several windows	Clic su un'app con più finestre
+An app with one window always minimizes or restores	Un'app con una sola finestra si riduce o si ripristina sempre

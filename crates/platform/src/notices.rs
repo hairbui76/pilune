@@ -161,7 +161,7 @@ impl Notices {
     }
 
     pub fn pause(&self, on: bool) {
-        if let Some(s) = &self.shared {
+        if let Some(s) = self.shared.as_ref().filter(|s| s.paused.load(Ordering::Acquire) != on) {
             if on {
                 s.paused.store(true, Ordering::Release);
             } else {
@@ -315,8 +315,9 @@ fn run(worker: Worker, shared: Arc<Shared>, emit: Emit) {
     let s_poll = shared.clone();
     let poll_wal = wal_file.clone();
     let mut detached_ticks = 0u32;
-    let _poll = worker.on_bar(1, move || {
-        if s_poll.stop.load(Ordering::Acquire) {
+    // Not tied to the bar: held notices still arrive while a fullscreen app covers it.
+    let _poll = worker.every(1, move || {
+        if s_poll.stop.load(Ordering::Acquire) || s_poll.paused.load(Ordering::Acquire) {
             return;
         }
         let mut wake = false;
@@ -675,6 +676,9 @@ fn fill_sender(n: &mut Notice, icons: &mut HashMap<String, Option<Pic>>, wic: Op
     if let Some(name) = info.as_ref().and_then(|a| a.DisplayInfo().ok())
         .and_then(|d| d.DisplayName().ok()).filter(|s| !s.is_empty()) {
         n.app = name.to_string_lossy();
+    } else if let Some(name) = crate::apps::shell_item_display_name(&format!("shell:AppsFolder\\{}", n.app_id)) {
+        // A desktop app without an ID of its own sends under a folder GUID and a path.
+        n.app = name;
     }
     if icons.len() >= MAX_ICON_CACHE { icons.clear(); }
     n.icon = icons.entry(n.app_id.clone()).or_insert_with(|| {
@@ -1233,6 +1237,16 @@ mod tests {
             body: format!("Nội dung {id}"),
             at,
         }
+    }
+
+    #[test]
+    fn senders_show_a_name_and_not_a_path() {
+        let _com = icons::ComGuard::init();
+        let mut n = fake_notice(1, 1);
+        n.app_id = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe".into();
+        n.app.clone_from(&n.app_id);
+        fill_sender(&mut n, &mut HashMap::new(), None, 32);
+        assert!(!n.app.contains('\\'), "{}", n.app);
     }
 
     #[test]

@@ -453,6 +453,23 @@ My pictures folder	自分の画像フォルダー
 Notifications on the pill only	通知をピルにのみ表示
 Pill alert duration	ピルの通知表示時間
 Downloads on pill	ピルにダウンロードを表示
+Always on top	常に手前に表示
+Windows did not allow this for that window	このウィンドウでは Windows に許可されませんでした
+Caps Lock on pill	ピルに Caps Lock を表示
+Show when Caps Lock or Num Lock turns on or off	Caps Lock または Num Lock のオン・オフが変わったときに表示します
+Automatic dark mode	ダークモードの自動切り替え
+For Windows and apps	Windows とアプリ用
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune は今の見た目のままです。一緒に変えるには、上で「Windows に合わせる」を選びます。
+By the sun	日の出と日の入り
+By the clock	時刻
+Earlier	早く
+Later	遅く
+Place for sunrise and sunset	日の出と日の入りの場所
+Nothing changes until you choose one	選ぶまで何も変わりません
+Dark from	ダークの開始
+Light from	ライトの開始
+Move to other display	もう一方のディスプレイへ移動
+Move to display {}	ディスプレイ {} へ移動
 Muted apps	ミュート中のアプリ
 Websites blocked during focus	集中中にブロックするサイト
 Apps blocked during focus	集中中にブロックするアプリ
@@ -582,6 +599,15 @@ Run commands	コマンドの実行
 Working folder	作業フォルダー
 MCP server profile	MCP サーバー プロファイル
 Brightness	明るさ
+Volume [audio]	音量
+Set {name} to {n}%	{name}を{n}%に設定
+Currently {old}%	現在 {old}%
+Unmute [audio]	ミュートを解除
+Turn on {name}	{name}をオンにする
+Turn off {name}	{name}をオフにする
+Dark mode	ダークモード
+Light mode	ライトモード
+Quiet mode	サイレントモード
 Calendar system	暦の種類
 Include Pilune settings in screenshots	スクリーンショットに Pilune の設定を含める
 Lyrics script	歌詞の表記
@@ -2618,6 +2644,8 @@ Off opens Windows Start	オフの場合は Windows のスタートを開きま�
 Hide projects and recent files on Start home	スタートのホームでプロジェクトと最近使ったファイルを隠す
 Profile picture	プロフィール画像
 Use {} for the search term	検索語の位置に {} を使います
+Pinned folders	ピン留めしたフォルダー
+Open in File Explorer	エクスプローラーで開く
 Add folder	フォルダーを追加
 Folder containing repos	リポジトリを含むフォルダー
 Leave blank to find projects from VS Code and T3 Code history.	空欄の場合は VS Code と T3 Code の履歴からプロジェクトを探します。
@@ -3761,3 +3789,8 @@ Windows backup	Windows バックアップ
 Your info	ユーザーの情報
 Fine-tune app position	アプリの位置を微調整
 Anywhere in the free space of the bar	バーの空いている場所ならどこでも
+Hold notifications in fullscreen apps	全画面表示中は通知を保留する
+After you exit, the pill shows the unread count and app names	全画面表示を終了すると、ピルに未読通知の件数とアプリ名が表示されます
+Power timer missed and cancelled	予定時刻を過ぎたため電源操作をキャンセルしました
+Click an app with several windows	複数ウィンドウのアプリをクリック
+An app with one window always minimizes or restores	ウィンドウが 1 つのアプリは、常に最小化または元に戻します

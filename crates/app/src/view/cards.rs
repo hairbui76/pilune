@@ -38,6 +38,7 @@ pub fn card(cx: &Cx, c: &Card) -> Node<Action> {
         Card::Tray => tray(cx),
         Card::Notices => notices(cx),
         Card::Windows(id) => windows(cx, id),
+        Card::Folder(i) => folder_card(cx, *i),
         Card::Group(idx) => group_card(cx, *idx),
         Card::Control(page) => super::control(cx, *page),
         Card::Project => sheet(cx, 380.0, [15.0, 13.0, 15.0, 15.0], library::project(cx)),
@@ -51,7 +52,7 @@ pub fn card(cx: &Cx, c: &Card) -> Node<Action> {
     {
         body.spring_wheel = body.scroll;
     }
-    if matches!(c, Card::Widget(_) | Card::Windows(_) | Card::Group(_) | Card::Tray) {
+    if matches!(c, Card::Widget(_) | Card::Windows(_) | Card::Group(_) | Card::Folder(_) | Card::Tray) {
         super::button_feedback(&mut card, None);
     }
     card
@@ -1123,6 +1124,12 @@ fn windows(cx: &Cx, id: &str) -> Node<Action> {
                     BarItem::Window(app, w) => row([cx.app_pic(app, 20.).unwrap_or_else(|| blank(Len::Px(20.), 20.)), ellipsis(&app.name, 14., 600), ellipsis(&w.title, 13., 500).grow()])
                         .gap(8.).h(Len::Px(40.)).button(&w.title, Action::WindowClick(w.id))
                         .on(Gesture::Middle, Action::WindowClose(w.id)),
+                    BarItem::Folder(i, path) => {
+                        let name = pilune_core::folders::name(path);
+                        row([super::bar::folder_icon(cx, path, 20.), ellipsis(name, 14., 600).grow()])
+                            .gap(8.).h(Len::Px(40.)).button(name, Action::Toggle(Place::Card(Card::Folder(i))))
+                            .on(Gesture::Right, Action::Open(Place::Menu(Menu::Folder(i))))
+                    }
                     BarItem::Group { index, name, apps } => more_group(index, name, &apps),
                 };
                 line.sort_in(super::bar::APP_SORT_GROUP, id, Some(Action::AppSort)).sort_source()
@@ -1236,6 +1243,57 @@ fn previews(cx: &Cx, app: &AppEntry) -> Node<Action> {
         .pad(6.0, 5.0, 6.0, 6.0)
         .fill(Fill::Down(vec![(0.0, cx.theme().top), (190.0, cx.theme().surface.bottom)]))
         .radius(22.0)
+}
+
+fn explore_label() -> &'static str {
+    t!("Mở trong File Explorer", "Open in File Explorer")
+}
+
+fn folder_card(cx: &Cx, i: usize) -> Node<Action> {
+    use pilune_core::folders::name;
+    let browser = &cx.app.folder;
+    let path = browser.path().unwrap_or_default();
+    let mut head = vec![];
+    if browser.can_go_back() {
+        head.push(super::icon_button("f-chevron-left", 14., t!("Quay lại", "Back"), Action::FolderBack));
+    }
+    head.push(title(name(path)).grow());
+    let mut rows = vec![];
+    if let Some(entries) = &browser.entries {
+        for (j, entry) in entries.iter().enumerate() {
+            let label = name(&entry.path);
+            let image = match &entry.icon {
+                Some(p) => pic(p, 20., 20.),
+                None if entry.directory => super::bar::folder_icon(cx, &entry.path, 20.),
+                None => icon("f-document", 18.).color(MUTED),
+            };
+            let line = row([image, ellipsis(label, 14., 600).grow(), text(&entry.modified, 12., 500).color(MUTED)])
+                .h(Len::Px(40.)).gap(10.).pad(10., 0., 10., 0.).radius(12.).hover(HOVER)
+                .button(format!("{label}, {}", entry.modified), Action::FolderEntry(j));
+            rows.push(if entry.directory { line } else {
+                line.drag_files(pilune_core::shelf::DragFiles {
+                    paths_only: true, path: entry.path.clone(), group: None,
+                })
+            });
+        }
+    }
+    if rows.is_empty() {
+        let status = if browser.deadline.is_some() { t!("Đang tải…", "Loading…") }
+            else if browser.entries.is_some() { t!("Trống", "Empty") }
+            else { t!("Không khả dụng", "Unavailable") };
+        rows.push(text(status, 13., 500).color(MUTED).pad(10., 10., 10., 10.));
+    }
+    let mut body = col(rows);
+    let room = (cx.screen_h() - super::dock_height(cx) - cx.bar_gap() - 126.).clamp(40., 400.);
+    if browser.entries.as_ref().is_some_and(|v| v.len() as f32 * 40. > room) {
+        body = body.max_h(room).key(Key::at("folder-scroll", path), Motion::Slide).scroll();
+    }
+    let explore = row([icon("f-folder-open", 16.).color(MUTED), ellipsis(explore_label(), 14., 600).grow()])
+        .h(Len::Px(36.)).gap(10.).pad(10., 0., 10., 0.).radius(10.).hover(HOVER)
+        .button(explore_label(), Action::ExploreFolder(i));
+    sheet(cx, 380., [9., 13., 9., 9.], vec![
+        row(head).gap(8.).pad(8., 0., 8., 8.), body, explore,
+    ])
 }
 
 /// Hàng app gọn bung ra ngay dưới icon nhóm; khi rê vào app đang mở thì hiện thêm hình xem trước cửa sổ.
@@ -1459,11 +1517,14 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                         ])
                         .h(Len::Px(42.0))
                     } else {
-                        row([
+                        let mut parts = vec![
                             icon("f-window", 15.0).color(if w.active { WHITE } else { MUTED }),
                             ellipsis(title, 13.5, if w.active { 600 } else { 500 }).grow(),
-                        ])
-                        .h(Len::Px(32.0))
+                        ];
+                        if cx.app.menu_top.contains(&w.id) {
+                            parts.push(icon("f-layer", 14.0).color(MUTED));
+                        }
+                        row(parts).h(Len::Px(32.0))
                     };
                     kids.push(
                         row_node
@@ -1490,6 +1551,17 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                 kids.push(item(label, Some(if pinned { "f-pin-off" } else { "f-pin" }), Action::StartPin(id.clone(), !pinned)));
             }
             kids.push(item(t!("Ẩn khỏi thanh", "Hide from bar"), Some("f-eye"), Action::AppHide(id.clone(), true)));
+            // The window used last. The list above marks every window that stays on top.
+            if let Some(w) = entry.and_then(|a| a.windows.iter().max_by_key(|w| w.used)) {
+                let on = cx.app.menu_top.contains(&w.id);
+                let image = if on { "f-checkmark" } else { "f-layer" };
+                kids.push(item(t!("Luôn ở trên cùng", "Always on top"), Some(image), Action::WindowTop(w.id, !on)));
+                let displays = cx.app.monitors.len();
+                for to in (0..displays).filter(|m| *m != w.monitor && !w.minimized) {
+                    let label = if displays == 2 { t!("Sang màn hình kia", "Move to other display").to_string() } else { tf!("Sang màn {}", "Move to display {}", to + 1) };
+                    kids.push(item(&label, Some("f-desktop-arrow-right"), Action::WindowTo(w.id, to)));
+                }
+            }
             kids.push(item(t!("Đổi icon", "Change icon"), Some("f-image"), Action::AppPickIcon(id.clone())));
             if has_custom {
                 kids.push(item(t!("Về icon gốc", "Reset icon"), Some("f-arrow-clockwise"), Action::AppResetIcon(id.clone())));
@@ -1689,6 +1761,10 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
                 None,
             )
         }
+        Menu::Folder(i) => (vec![
+            item(explore_label(), Some("f-folder-open"), Action::ExploreFolder(*i)),
+            item(t!("Bỏ ghim", "Unpin"), Some("f-pin-off"), Action::UnpinFolder(*i)),
+        ], Some(260.)),
         Menu::Group(idx) => {
             let apps = cx.app.group_apps(*idx);
             let name = cx.app.config.apps.groups.get(*idx).map_or("", |g| g.name.as_str());
@@ -1786,7 +1862,7 @@ pub fn menu(cx: &Cx, m: &Menu) -> Node<Action> {
     };
     let top = match m {
         Menu::StartApp(_) => EDGE,
-        Menu::App(_) | Menu::Group(_) => super::dock_height(cx) + cx.bar_gap(),
+        Menu::App(_) | Menu::Group(_) | Menu::Folder(_) => super::dock_height(cx) + cx.bar_gap(),
         _ => cx.app.bar_height() + 8. + cx.bar_gap(),
     };
     let room = (cx.screen_h() - top - EDGE - 12.0).max(80.0);

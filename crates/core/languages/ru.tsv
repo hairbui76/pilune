@@ -453,6 +453,23 @@ My pictures folder	Моя папка с картинками
 Notifications on the pill only	Уведомления только на капсуле
 Pill alert duration	Длительность оповещений
 Downloads on pill	Загрузки на капсуле
+Always on top	Поверх всех окон
+Windows did not allow this for that window	Windows не разрешила это для данного окна
+Caps Lock on pill	Caps Lock на капсуле
+Show when Caps Lock or Num Lock turns on or off	Показывает, когда Caps Lock или Num Lock включается или выключается
+Automatic dark mode	Автоматический тёмный режим
+For Windows and apps	Для Windows и приложений
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune сохраняет свой вид. Выберите выше «Как в Windows», чтобы он тоже менялся.
+By the sun	По солнцу
+By the clock	По часам
+Earlier	Раньше
+Later	Позже
+Place for sunrise and sunset	Место для восхода и заката
+Nothing changes until you choose one	Пока место не выбрано, ничего не меняется
+Dark from	Тёмный с
+Light from	Светлый с
+Move to other display	Переместить на другой экран
+Move to display {}	Переместить на экран {}
 Muted apps	Без уведомлений
 Websites blocked during focus	Сайты, закрытые во время фокуса
 Apps blocked during focus	Приложения, закрытые во время фокуса
@@ -582,6 +599,15 @@ Run commands	Запуск команд
 Working folder	Рабочая папка
 MCP server profile	Профиль сервера MCP
 Brightness	Яркость
+Volume [audio]	Громкость
+Set {name} to {n}%	Установить {name} на {n}%
+Currently {old}%	Сейчас {old}%
+Unmute [audio]	Включить звук
+Turn on {name}	Включить {name}
+Turn off {name}	Выключить {name}
+Dark mode	Тёмный режим
+Light mode	Светлый режим
+Quiet mode	Тихий режим
 Calendar system	Система календаря
 Include Pilune settings in screenshots	Показывать настройки Pilune на снимках
 Lyrics script	Письмо текста песен
@@ -886,7 +912,7 @@ month {m}	месяц {m}
 Day {}	День {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, год {} · день {}
 Empty	Пусто
-Full	Полный
+Full	Полный заряд
 Mid	Средний
 No open projects	Открытых проектов нет
 Reading network info…	Чтение сведений о сети…
@@ -939,7 +965,7 @@ full · plugged in	заряжена · от сети
 Output	Выход
 Output [sound]	Вывод
 Power	Мощность
-Current	Сейчас
+Current	Текущий заряд
 Wear	Износ
 Cycles	Циклы
 asleep	спит
@@ -2180,7 +2206,7 @@ No app holds this file	Файл никем не занят
 {hours}h {rem_m}m	{hours} ч {rem_m} мин
 {days}d {rem_h}h	{days} д {rem_h} ч
 {} ({group_count} processes)	{} (процессов: {group_count})
-Avatars on the bar. Point at them for voice controls	Аватары на панели. Наведите на них, чтобы управлять голосом
+Avatars on the bar. Point at them for voice controls	Наведите указатель на аватары на панели, чтобы управлять звуком в голосовом канале
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Войти могут только владелец приложения и приглашённые тестировщики. Discord может отказать в доступе к RPC.
 View only	Только просмотр
 Sign-in needed	Нужен вход
@@ -2200,7 +2226,7 @@ Open OAuth2 page	Открыть страницу OAuth2
 Turn on Public Client	Включите Public Client
 On the OAuth2 page of the app	На странице OAuth2 приложения
 Add this address under Redirects, then save	Добавьте этот адрес в Redirects и сохраните
-Allow voice controls	Разрешите управлять голосом
+Allow voice controls	Разрешить управление звуком в канале
 Choose Authorize in the Discord window	Нажмите Authorize в окне Discord
 Discord must be open on this PC	Discord должен быть открыт на этом ПК
 Connect and agree in Discord	Подключить и согласиться в Discord
@@ -2548,7 +2574,7 @@ Click the icon for the list. Calls always show	Список открываетс
 Back to the icon after a few seconds, never over fullscreen apps	Через несколько секунд снова значок, поверх полноэкранных приложений не показывается
 3 to 15 seconds	От 3 до 15 секунд
 Show browser download progress and completion	Ход и завершение загрузок из браузера
-Mute app	Отключить приложение
+Mute app	Отключить уведомления
 App name, e.g. Zalo	Название приложения, например Zalo
 Default: Windows Downloads	По умолчанию: «Загрузки» Windows
 Use hyperdownload when running. Otherwise use Pilune	hyperdownload, если запущен, иначе сам Pilune
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Если выключено, открывается «П
 Hide projects and recent files on Start home	Не показывать проекты и недавние файлы на главной странице «Пуска»
 Profile picture	Фото профиля
 Use {} for the search term	{} заменяет поисковый запрос
+Pinned folders	Закреплённые папки
+Open in File Explorer	Открыть в Проводнике
 Add folder	Добавить папку
 Folder containing repos	Папка с репозиториями
 Leave blank to find projects from VS Code and T3 Code history.	Оставьте пустым, чтобы искать проекты в истории VS Code и T3 Code.
@@ -2629,7 +2657,7 @@ Local OCR. Names may contain private text.	Текст распознаётся �
 Set default	Сделать основной
 ex Example https://example.org/?q={}	ex Example https://example.org/?q={}
 Type !g and a query for Google. Add a unique prefix, name and HTTPS URL with {}.	Введите !g и запрос для Google. Добавьте свой префикс, название и адрес HTTPS с {}.
-Add engine	Добавить систему
+Add engine	Добавить поисковик
 Custom search engines	Свои поисковые системы
 Tool default	Как в инструменте
 Model name	Имя модели
@@ -3761,3 +3789,8 @@ Windows backup	Архивация Windows
 Your info	Ваши данные
 Fine-tune app position	Точное положение приложений
 Anywhere in the free space of the bar	В любом свободном месте панели
+Hold notifications in fullscreen apps	Откладывать уведомления в полноэкранных приложениях
+After you exit, the pill shows the unread count and app names	После выхода из полноэкранного режима капсула покажет число непрочитанных уведомлений и названия приложений
+Power timer missed and cancelled	Время истекло, действие с питанием отменено
+Click an app with several windows	Щелчок по приложению с несколькими окнами
+An app with one window always minimizes or restores	Приложение с одним окном всегда сворачивается или восстанавливается

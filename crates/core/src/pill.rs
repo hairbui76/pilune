@@ -33,6 +33,7 @@ pub(crate) enum News {
     AgentWaiting(Agent),
     AgentDone(Agent),
     Notice(Notice),
+    Digest(Notice),
     Ci(Pull),
     Site(Site),
     Headset(Headset),
@@ -52,7 +53,7 @@ impl News {
             News::TimeUp(_) => 2,
             News::AgentWaiting(_) => 3,
             News::AgentDone(_) => 4,
-            News::Renewal(..) | News::Notice(_)
+            News::Renewal(..) | News::Digest(_) | News::Notice(_)
             | News::Ci(_)
             | News::Site(_)
             | News::Headset(_)
@@ -69,7 +70,7 @@ impl News {
             News::TimeUp(_) => TIME_UP_MS,
             News::AgentWaiting(_) => AGENT_WAITING_MS,
             News::AgentDone(_) => notice_ms,
-            News::Renewal(..) | News::Notice(_) | News::Ci(_) | News::Site(_) | News::DownloadDone(_) | News::Meeting(_) | News::Converted(..) | News::SnapCopied(_) => notice_ms,
+            News::Renewal(..) | News::Digest(_) | News::Notice(_) | News::Ci(_) | News::Site(_) | News::DownloadDone(_) | News::Meeting(_) | News::Converted(..) | News::SnapCopied(_) => notice_ms,
             News::Headset(_) => HEADSET_MS,
         }
     }
@@ -83,7 +84,7 @@ impl News {
             News::AgentWaiting(a) => Pill::AgentWaiting(a.clone()),
             News::AgentDone(a) => Pill::AgentDone(a.clone()),
             News::Renewal(id, day) => Pill::Renewal(*id, *day),
-            News::Notice(n) => Pill::Notice(n.clone()),
+            News::Notice(n) | News::Digest(n) => Pill::Notice(n.clone()),
             News::Ci(p) => Pill::Ci(p.clone()),
             News::Site(s) => Pill::Site(s.clone()),
             News::Headset(h) => Pill::Headset(h.clone()),
@@ -225,6 +226,20 @@ impl PillBox {
         if self.active.as_ref().is_some_and(|a| drop(&a.news)) { self.active = None; }
     }
 
+    // Retire the visible alert and hold only notices that are still waiting their turn.
+    pub(crate) fn enter_fullscreen(&mut self, held: &mut std::collections::HashMap<u32, Unix>) {
+        let ordinary = |news: &News| matches!(news, News::Digest(_))
+            || matches!(news, News::Notice(n) if !n.toast.persistent());
+        if self.active.as_ref().is_some_and(|a| ordinary(&a.news)) { self.active = None; }
+        self.queue.retain(|q| {
+            if !ordinary(&q.news) { return true; }
+            if let News::Notice(n) = &q.news && n.id != crate::data::POPUP_NOTICE {
+                held.insert(n.id, n.at);
+            }
+            false
+        });
+    }
+
     pub(crate) fn clear_downloads(&mut self) {
         self.queue.retain(|q| !matches!(q.news, News::DownloadDone(_)));
         if self.active.as_ref().is_some_and(|a| matches!(a.news, News::DownloadDone(_))) {
@@ -320,6 +335,7 @@ impl PillBox {
     pub(crate) fn resolve(
         &self,
         now: Ms,
+        power: Option<Pill>,
         timer: Option<&Timer>,
         calendar: Option<CalendarPill>,
         downloads: Option<(&[ActiveDownload], Ms)>,
@@ -332,9 +348,10 @@ impl PillBox {
                 OverlayKind::Said(s) | OverlayKind::Wheel(s) => Pill::Said(s.clone()),
             };
         }
-        if let Some(a) = &self.active {
+        if let Some(a) = &self.active && !matches!(power, Some(Pill::PowerTimer { warning: true, .. })) {
             return a.news.to_pill(a.ends);
         }
+        if let Some(power) = power { return power; }
         if let Some(t) = timer {
             return Pill::Timer(t.clone());
         }

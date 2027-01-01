@@ -121,6 +121,8 @@ Add command	添加命令
 Add condition	添加条件
 Add engine	添加引擎
 Add feed	添加订阅源
+Pinned folders	已固定的文件夹
+Open in File Explorer	在文件资源管理器中打开
 Add folder	添加文件夹
 Add mailbox	添加邮箱
 Add or forget Wi-Fi networks	添加或忘记 Wi-Fi 网络
@@ -887,6 +889,23 @@ Downloading version {version}, {percent}%	正在下载版本 {version}，{percen
 Downloads	下载
 Downloads in the background, installs next time Pilune opens	后台下载，下次打开 Pilune 时安装
 Downloads on pill	胶囊显示下载进度
+Always on top	窗口置顶
+Windows did not allow this for that window	Windows 不允许对该窗口执行此操作
+Caps Lock on pill	胶囊显示 Caps Lock
+Show when Caps Lock or Num Lock turns on or off	Caps Lock 或 Num Lock 打开或关闭时显示
+Automatic dark mode	自动深色模式
+For Windows and apps	用于 Windows 和应用
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune 保持自己的外观。在上方选择“跟随 Windows”即可一起变化。
+By the sun	按日出日落
+By the clock	按时间
+Earlier	提前
+Later	推后
+Place for sunrise and sunset	日出日落的地点
+Nothing changes until you choose one	选择地点前不会有变化
+Dark from	深色开始于
+Light from	浅色开始于
+Move to other display	移到另一台显示器
+Move to display {}	移到显示器 {}
 Draft question	草拟问题
 Drag icons here to hide	将图标拖到此处以隐藏
 Drag to a page number to move a tile, or outside to remove it.	拖到页码上可移动磁贴，拖到外部可移除。
@@ -3427,6 +3446,15 @@ Bottom corner	底角
 Bottom corner shows desktop	底角显示桌面
 App names are only shown on horizontal bars.	应用名称仅在横向任务栏上显示。
 Brightness	亮度
+Volume [audio]	音量
+Set {name} to {n}%	将{name}设为 {n}%
+Currently {old}%	当前为 {old}%
+Unmute [audio]	取消静音
+Turn on {name}	开启{name}
+Turn off {name}	关闭{name}
+Dark mode	深色模式
+Light mode	浅色模式
+Quiet mode	静音模式
 Dark	深色
 Light	浅色
 Follow Windows	跟随 Windows
@@ -3761,3 +3789,8 @@ Dec	12月
 {month} {view_y}	{view_y}年{month}
 Fine-tune app position	微调应用位置
 Anywhere in the free space of the bar	可放在任务栏上任何空白处
+Hold notifications in fullscreen apps	使用全屏应用时暂缓显示通知
+After you exit, the pill shows the unread count and app names	退出全屏后，胶囊会显示未读通知数量和应用名称
+Power timer missed and cancelled	已错过预定时间，电源操作已取消
+Click an app with several windows	点击有多个窗口的应用
+An app with one window always minimizes or restores	只有一个窗口的应用始终最小化或还原

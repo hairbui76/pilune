@@ -143,6 +143,8 @@ pub enum Ask {
     /// `false` là thêm vào lần xếp trước, để hoàn tác một lần là về hết.
     Put(Vec<(WindowId, Spot)>, bool),
     Undo,
+    /// Move one window to the same place on another display.
+    Display(WindowId, MonitorId),
 }
 
 /// Cửa sổ đang hiện, dùng gần nhất đứng trước, kèm app của nó.

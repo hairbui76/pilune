@@ -140,7 +140,7 @@ static CATEGORIES: crate::lang::Table<Category> = crate::lang::table!(label, [
         units: &[
             u("mm²", label("Milimét vuông", "Square millimeter"), 1e-6, &["mm2", "mm²"]),
             u("cm²", label("Centimét vuông", "Square centimeter"), 1e-4, &["cm2", "cm²"]),
-            u("m²", label("Mét vuông", "Square meter"), 1.0, &["m2", "m²", "sqm"]),
+            u("m²", label("Mét vuông", "Square meter"), 1.0, &["m2", "m²", "sqm", "met vuong", "square meters"]),
             u("ha", label("Hecta", "Hectare"), 10_000.0, &["ha", "hectare"]),
             u("km²", label("Kilômét vuông", "Square kilometer"), 1_000_000.0, &["km2", "km²"]),
             u("ft²", label("Foot vuông", "Square foot"), 0.092_903_04, &["ft2", "ft²", "sqft"]),
@@ -155,7 +155,7 @@ static CATEGORIES: crate::lang::Table<Category> = crate::lang::table!(label, [
         units: &[
             u("mL", label("Mililít", "Milliliter"), 0.001, &["ml", "mililit"]),
             u("L", label("Lít", "Liter"), 1.0, &["l", "lit", "lít", "liter", "litre"]),
-            u("m³", label("Mét khối", "Cubic meter"), 1_000.0, &["m3", "m³"]),
+            u("m³", label("Mét khối", "Cubic meter"), 1_000.0, &["m3", "m³", "met khoi", "cubic meters"]),
             u("fl oz", "Fluid ounce", 0.029_573_529_562_5, &["fl oz", "floz"]),
             u("cup", label("Cốc Mỹ", "US cup"), 0.236_588_236_5, &["cup", "cups"]),
             u("gal", label("Gallon Mỹ", "US gallon"), 3.785_411_784, &["gal", "gallon", "gallons"]),
@@ -458,6 +458,49 @@ fn parse_vn_number(s: &str) -> Option<f64> {
         _ => return None,
     };
     text.parse().ok()
+}
+
+pub(crate) fn search(q: &str) -> Option<(f64, &'static str)> {
+    let rest = q.strip_prefix(['-', '+', '−']).unwrap_or(q);
+    let end = rest.find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ','))?;
+    if end == 0 { return None; }
+    let mut value = rest[..end].replace(',', ".").parse::<f64>().ok()?;
+    if q.starts_with(['-', '−']) { value = -value; }
+    let units = rest[end..].split_whitespace().collect::<Vec<_>>().join(" ");
+    let (source, target) = [" in ", " to ", " sang "].iter()
+        .find_map(|sep| units.split_once(sep)).map_or((units.as_str(), None), |(a, b)| (a, Some(b)));
+    let lookup = |name: &str| {
+        if let Some(deg) = name.strip_prefix("do ") {
+            return find_unit(TEMP_CAT, deg).filter(|&(cat, _)| cat == TEMP_CAT);
+        }
+        find_unit(0, name)
+    };
+    let (cat, from) = lookup(source)?;
+    if !matches!(cat, 0..=2 | 4..=7) { return None; }
+    let group = &CATEGORIES[cat];
+    let to = if let Some(target) = target {
+        let (other, to) = lookup(target)?;
+        if other != cat || from == to { return None; }
+        to
+    } else {
+        let counterpart = match group.units[from].sym {
+            "mm" | "cm" => "in",
+            "m" => "ft",
+            "in" => "cm",
+            "ft" | "yd" => "m",
+            "g" => "oz",
+            "oz" => "g",
+            "bit" | "KB" | "KiB" => "B",
+            "B" => "KB",
+            "MB" | "GB" | "TB" | "MiB" | "GiB" | "TiB" => group.units[from - 1].sym,
+            "cup" | "fl oz" => "mL",
+            _ if from == group.default_from => group.units[group.default_to].sym,
+            _ => group.units[group.default_from].sym,
+        };
+        group.units.iter().position(|u| u.sym == counterpart)?
+    };
+    let out = convert(cat, from, to, value);
+    (out.is_finite() && out.abs() < 1e15).then_some((out, group.units[to].sym))
 }
 
 fn find_unit(prefer_cat: usize, raw: &str) -> Option<(usize, usize)> {

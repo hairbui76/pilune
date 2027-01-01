@@ -1,5 +1,5 @@
-{"width":272,"height":347,"parts":[
-{"class":"mnu own app","x":0,"y":0,"w":272,"h":347,"background":"rgb(38, 38, 42)","radius":"16px"},
+{"width":272,"height":415,"parts":[
+{"class":"mnu own app","x":0,"y":0,"w":272,"h":415,"background":"rgb(38, 38, 42)","radius":"16px"},
 {"class":"mh","x":6,"y":6,"w":260,"h":34},
 {"class":"c i-app-vscode","x":16,"y":13,"w":20,"h":20},
 {"class":"el","x":46,"y":14.25,"w":119.42,"h":17.5,"text":"Visual Studio Code","size":14,"weight":600,"color":"rgb(255, 255, 255)"},
@@ -17,11 +17,15 @@
 {"class":"m f-pin-off","x":16,"y":169,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
 {"class":"button","x":6,"y":194,"w":260,"h":34,"text":"Ẩn khỏi thanh","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
 {"class":"m f-eye","x":16,"y":203,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
-{"class":"button","x":6,"y":228,"w":260,"h":34,"text":"Đổi icon","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
-{"class":"m f-image","x":16,"y":237,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
-{"class":"hr","x":14,"y":267,"w":244,"h":1},
-{"class":"button","x":6,"y":273,"w":260,"h":34,"text":"Đóng tất cả cửa sổ","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
-{"class":"m f-dismiss","x":16,"y":282,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
-{"class":"bad","x":6,"y":307,"w":260,"h":34,"text":"Buộc tắt","size":14,"weight":600,"color":"rgb(255, 98, 89)","radius":"10px"},
-{"class":"m f-error-circle","x":16,"y":316,"w":16,"h":16,"color":"rgb(255, 98, 89)"}
+{"class":"button","x":6,"y":228,"w":260,"h":34,"text":"Luôn ở trên cùng","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
+{"class":"m f-layer","x":16,"y":237,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
+{"class":"button","x":6,"y":262,"w":260,"h":34,"text":"Sang màn hình kia","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
+{"class":"m f-desktop-arrow-right","x":16,"y":271,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
+{"class":"button","x":6,"y":296,"w":260,"h":34,"text":"Đổi icon","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
+{"class":"m f-image","x":16,"y":305,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
+{"class":"hr","x":14,"y":335,"w":244,"h":1},
+{"class":"button","x":6,"y":341,"w":260,"h":34,"text":"Đóng tất cả cửa sổ","size":14,"weight":600,"color":"rgb(255, 255, 255)","radius":"10px"},
+{"class":"m f-dismiss","x":16,"y":350,"w":16,"h":16,"color":"rgba(255, 255, 255, 0.7)"},
+{"class":"bad","x":6,"y":375,"w":260,"h":34,"text":"Buộc tắt","size":14,"weight":600,"color":"rgb(255, 98, 89)","radius":"10px"},
+{"class":"m f-error-circle","x":16,"y":384,"w":16,"h":16,"color":"rgb(255, 98, 89)"}
 ]}

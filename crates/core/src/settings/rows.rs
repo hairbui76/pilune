@@ -221,6 +221,10 @@ pub static ROWS: &[Row] = &[
     Row { tab: Tab::Alerts, title: || crate::t!("Gom vào một icon trên thanh", "Collect behind a bar icon"), terms: &["Gom vào một icon trên thanh", "Collect behind a bar icon", "chuông", "bell"], advanced: false }, // 212
     Row { tab: Tab::Alerts, title: || crate::t!("Tự hiện thông báo mới", "Show new ones briefly"), terms: &["Tự hiện thông báo mới", "Show new ones briefly"], advanced: false }, // 213
     Row { tab: Tab::Pill, title: || crate::t!("Người trong phòng thoại Discord", "Discord voice channel"), terms: &["Người trong phòng thoại Discord", "Discord voice channel", "Discord voice", "phong thoai discord"], advanced: false }, // 214
+    Row { tab: Tab::Look, title: || crate::t!("Tự đổi sáng tối", "Automatic dark mode"), terms: &["Tự đổi sáng tối", "Automatic dark mode", "lịch nền tối", "dark mode schedule", "sunset"], advanced: false }, // 215
+    Row { tab: Tab::Alerts, title: || crate::t!("Báo Caps Lock trên pill", "Caps Lock on pill"), terms: &["Báo Caps Lock trên pill", "Caps Lock on pill", "Num Lock"], advanced: false }, // 216
+    Row { tab: Tab::Alerts, title: || crate::t!("Giữ thông báo khi toàn màn hình", "Hold notifications in fullscreen apps"), terms: &["Giữ thông báo khi toàn màn hình", "Hold notifications in fullscreen apps", "tóm tắt", "summary"], advanced: false }, // 217
+    Row { tab: Tab::Apps, title: || crate::t!("Bấm app có nhiều cửa sổ", "Click an app with several windows"), terms: &["Bấm app có nhiều cửa sổ", "Click an app with several windows", "thu nhỏ", "minimize", "restore"], advanced: false }, // 218
 ];
 pub fn row(id: usize) -> &'static Row { &ROWS[id-1] }
 

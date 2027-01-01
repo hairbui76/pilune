@@ -706,7 +706,7 @@ impl<A> Node<A> {
     }
     /// Kéo nút này ra ngoài cửa sổ để thả file vào ứng dụng khác (`DoDragDrop`, `CF_HDROP`).
     pub fn drag_file(self, path: impl Into<String>) -> Self {
-        self.drag_files(pilune_core::shelf::DragFiles { path: path.into(), group: None })
+        self.drag_files(pilune_core::shelf::DragFiles { paths_only: false, path: path.into(), group: None })
     }
 
     pub fn drag_files(mut self, paths: pilune_core::shelf::DragFiles) -> Self {

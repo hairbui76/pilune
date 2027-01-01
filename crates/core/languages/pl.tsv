@@ -91,7 +91,7 @@ Settings exported. Skipped: {}. Secrets stay in Credential Manager.	Wyeksportowa
 [{name}] must be a table	[{name}] musi być tabelą
 Could not read the hotspot password	Nie udało się odczytać hasła hotspotu
 Could not update the saved Discord login.	Nie udało się zaktualizować zapisanego logowania do Discorda.
-Voice subscription failed. Reconnecting.	Błąd subskrypcji głosu. Ponowne łączenie.
+Voice subscription failed. Reconnecting.	Nie udało się pobrać stanu kanału głosowego. Ponowne łączenie.
 Could not leave the channel. Resyncing.	Nie udało się opuścić kanału. Ponowna synchronizacja.
 Discord is not running. Open Discord and try again.	Discord nie działa. Otwórz go i spróbuj ponownie.
 Invalid Client ID or Discord rejected it. Check step 2.	Client ID jest nieprawidłowy lub Discord go odrzucił. Sprawdź krok 2.
@@ -453,6 +453,23 @@ My pictures folder	Mój folder z obrazami
 Notifications on the pill only	Powiadomienia tylko na kapsułce
 Pill alert duration	Czas alertu na kapsułce
 Downloads on pill	Pobieranie na kapsułce
+Always on top	Zawsze na wierzchu
+Windows did not allow this for that window	Windows nie zezwolił na to dla tego okna
+Caps Lock on pill	Caps Lock na kapsułce
+Show when Caps Lock or Num Lock turns on or off	Pokazuje, gdy Caps Lock lub Num Lock zostanie włączony albo wyłączony
+Automatic dark mode	Automatyczny tryb ciemny
+For Windows and apps	Dla Windows i aplikacji
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune zachowuje swój wygląd. Wybierz powyżej „Jak w Windows”, aby też się zmieniał.
+By the sun	Według słońca
+By the clock	Według godziny
+Earlier	Wcześniej
+Later	Później
+Place for sunrise and sunset	Miejsce do wschodu i zachodu słońca
+Nothing changes until you choose one	Nic się nie zmieni, dopóki go nie wybierzesz
+Dark from	Ciemny od
+Light from	Jasny od
+Move to other display	Przenieś na drugi ekran
+Move to display {}	Przenieś na ekran {}
 Muted apps	Wyciszone aplikacje
 Websites blocked during focus	Strony blokowane podczas skupienia
 Apps blocked during focus	Aplikacje blokowane podczas skupienia
@@ -582,6 +599,15 @@ Run commands	Uruchamiaj polecenia
 Working folder	Folder roboczy
 MCP server profile	Profil serwera MCP
 Brightness	Jasność
+Volume [audio]	Głośność
+Set {name} to {n}%	Ustaw {name} na {n}%
+Currently {old}%	Obecnie {old}%
+Unmute [audio]	Włącz dźwięk
+Turn on {name}	Włącz {name}
+Turn off {name}	Wyłącz {name}
+Dark mode	Tryb ciemny
+Light mode	Tryb jasny
+Quiet mode	Tryb cichy
 Calendar system	System kalendarza
 Include Pilune settings in screenshots	Uwzględniaj ustawienia Pilune na zrzutach
 Lyrics script	Pismo tekstów piosenek
@@ -939,7 +965,7 @@ full · plugged in	pełna · podłączona
 Output	Pobór
 Output [sound]	Wyjście
 Power	Moc
-Current	Obecnie
+Current	Bieżący poziom
 Wear	Zużycie
 Cycles	Cykle
 asleep	uśpione
@@ -1168,8 +1194,8 @@ Offline · as of {at}	Offline · stan na {at}
 As of {at}	Stan na {at}
 Clear	Bezchmurnie
 Mostly clear	Niewielkie chmury
-Cloudy	Pochmurno
-Overcast	Całkowite zachmurzenie
+Cloudy	Dużo chmur
+Overcast	Pochmurno
 Fog	Mgła
 Rime fog	Marznąca mgła
 Light drizzle	Lekka mżawka
@@ -1497,7 +1523,7 @@ Microphone unavailable	Mikrofon niedostępny
 Split into shorter scripts	Podziel na krótsze teksty
 Capture protection unavailable	Ochrona przed przechwytywaniem niedostępna
 Edit	Edytuj
-Restart	Restart
+Restart	Uruchom ponownie
 Restart [start over]	Od nowa
 Pause	Pauza
 Play	Odtwórz
@@ -2248,7 +2274,7 @@ Check and save	Sprawdź i zapisz
 Check and add	Sprawdź i dodaj
 Always	Zawsze
 Maximized	Pełne okno
-Overlap	Pod oknem
+Overlap	Nachodzenie
 Floating	Pływająca
 Theme	Motyw
 Small	Mały
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Wyłączone otwiera Start Windows
 Hide projects and recent files on Start home	Ukrywa projekty i ostatnie pliki na stronie głównej Startu
 Profile picture	Zdjęcie profilowe
 Use {} for the search term	Użyj {} w miejscu szukanego hasła
+Pinned folders	Przypięte foldery
+Open in File Explorer	Otwórz w Eksploratorze plików
 Add folder	Dodaj folder
 Folder containing repos	Folder z repozytoriami
 Leave blank to find projects from VS Code and T3 Code history.	Zostaw puste, aby znaleźć projekty z historii VS Code i T3 Code.
@@ -2749,7 +2777,7 @@ Delete all task history on this PC	Usuń całą historię zadań na tym komputer
 Clear history	Wyczyść historię
 Local data	Dane lokalne
 Store up to 200 MB locally. Remember missing artwork for 7 days	Przechowuje lokalnie do 200 MB. Brakujące okładki pamięta 7 dni
-Clear cache	Wyczyść pamięć
+Clear cache	Wyczyść pamięć podręczną
 Notifications, sign-in codes, clipboard, mail subjects and Tools input stay in RAM. Windows Credential Manager stores API keys, calendar URLs and mail app passwords.	Powiadomienia, kody logowania, schowek, tematy poczty i dane w Narzędziach pozostają w RAM. Klucze API, adresy kalendarzy i hasła poczty przechowuje Menedżer poświadczeń Windows.
 Save a .pilune file without email addresses, private paths or secrets	Zapisz plik .pilune bez adresów e-mail, prywatnych ścieżek i tajnych danych
 Validate, back up to config.before-import.toml and apply immediately	Sprawdź, zapisz kopię w config.before-import.toml i zastosuj od razu
@@ -3761,3 +3789,8 @@ Windows backup	Kopia zapasowa systemu Windows
 Your info	Twoje informacje
 Fine-tune app position	Dokładne położenie aplikacji
 Anywhere in the free space of the bar	W dowolnym wolnym miejscu paska
+Hold notifications in fullscreen apps	Wstrzymaj powiadomienia w aplikacjach pełnoekranowych
+After you exit, the pill shows the unread count and app names	Po wyjściu z trybu pełnoekranowego kapsułka pokaże liczbę nieprzeczytanych powiadomień i nazwy aplikacji
+Power timer missed and cancelled	Minął termin, anulowano akcję zasilania
+Click an app with several windows	Kliknięcie aplikacji z wieloma oknami
+An app with one window always minimizes or restores	Aplikacja z jednym oknem zawsze się minimalizuje lub przywraca

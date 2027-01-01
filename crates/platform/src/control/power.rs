@@ -238,7 +238,7 @@ const QUIET_OFF: PCWSTR = w!("Microsoft.QuietHoursProfile.Unrestricted");
 const QUIET_ON: PCWSTR = w!("Microsoft.QuietHoursProfile.PriorityOnly");
 
 /// Đang bật "Không làm phiền" ở mức nào cũng là bật.
-pub(crate) fn quiet() -> Option<bool> {
+pub fn quiet() -> Option<bool> {
     read_quiet(&record("windows.data.donotdisturb.quiethourssettings", |_| None)?)
 }
 fn read_quiet(data: &[u8]) -> Option<bool> {

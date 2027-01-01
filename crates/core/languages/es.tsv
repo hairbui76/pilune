@@ -384,7 +384,7 @@ Check for updates, copy bug report details and view open source credits	Busca ac
 Bar position	Posición de la barra
 Bar height	Altura de la barra
 Bar background opacity	Opacidad del fondo de la barra
-Auto-hide bar	Ocultar la barra
+Auto-hide bar	Ocultar barra automáticamente
 When an app is fullscreen	Con una aplicación a pantalla completa
 Scroll for volume	Ajustar el volumen con la rueda
 Double-click empty space	Doble clic en un espacio vacío
@@ -453,6 +453,23 @@ My pictures folder	Carpeta Mis imágenes
 Notifications on the pill only	Notificaciones solo en la cápsula
 Pill alert duration	Duración de los avisos en la cápsula
 Downloads on pill	Descargas en la cápsula
+Always on top	Siempre visible
+Windows did not allow this for that window	Windows no lo permitió para esa ventana
+Caps Lock on pill	Bloq Mayús en la cápsula
+Show when Caps Lock or Num Lock turns on or off	Avisa cuando Caps Lock o Num Lock se activa o desactiva
+Automatic dark mode	Modo oscuro automático
+For Windows and apps	Para Windows y las aplicaciones
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune mantiene su aspecto. Elige arriba «Usar el modo de Windows» para que también cambie.
+By the sun	Según el sol
+By the clock	Según la hora
+Earlier	Antes
+Later	Después
+Place for sunrise and sunset	Lugar para la salida y puesta de sol
+Nothing changes until you choose one	Nada cambia hasta que elijas uno
+Dark from	Oscuro desde
+Light from	Claro desde
+Move to other display	Mover a la otra pantalla
+Move to display {}	Mover a la pantalla {}
 Muted apps	Apps silenciadas
 Websites blocked during focus	Sitios bloqueados durante la concentración
 Apps blocked during focus	Aplicaciones bloqueadas durante la concentración
@@ -582,6 +599,15 @@ Run commands	Ejecutar comandos
 Working folder	Carpeta de trabajo
 MCP server profile	Perfil del servidor MCP
 Brightness	Brillo
+Volume [audio]	Volumen
+Set {name} to {n}%	Ajustar {name} al {n} %
+Currently {old}%	Ahora al {old} %
+Unmute [audio]	Activar sonido
+Turn on {name}	Activar {name}
+Turn off {name}	Desactivar {name}
+Dark mode	Modo oscuro
+Light mode	Modo claro
+Quiet mode	Modo silencioso
 Calendar system	Sistema de calendario
 Include Pilune settings in screenshots	Incluir la configuración de Pilune en las capturas
 Lyrics script	Escritura de las letras
@@ -886,7 +912,7 @@ month {m}	mes {m}
 Day {}	Día {}
 {day_prefix}, {month_name}, year {} · day {}	{day_prefix}, {month_name}, año {} · día {}
 Empty	Vacío
-Full	Lleno
+Full	Carga completa
 Mid	Medio
 No open projects	No hay proyectos abiertos
 Reading network info…	Leyendo información de red…
@@ -939,7 +965,7 @@ full · plugged in	carga completa · conectado
 Output	Salida
 Output [sound]	Salida
 Power	Potencia
-Current	Corriente
+Current	Carga actual
 Wear	Desgaste
 Cycles	Ciclos
 asleep	en reposo
@@ -2180,7 +2206,7 @@ No app holds this file	Ninguna aplicación usa este archivo
 {hours}h {rem_m}m	{hours} h {rem_m} min
 {days}d {rem_h}h	{days} d {rem_h} h
 {} ({group_count} processes)	{} (procesos: {group_count})
-Avatars on the bar. Point at them for voice controls	Avatares en la barra. Pasa el puntero para ver los controles de voz
+Avatars on the bar. Point at them for voice controls	Pasa el puntero sobre los avatares de la barra para ver los controles del canal de voz
 Only the app owner and invited testers can sign in. Discord may deny RPC access.	Solo el propietario de la aplicación y los evaluadores invitados pueden iniciar sesión. Discord puede denegar el acceso RPC.
 View only	Solo lectura
 Sign-in needed	Debes iniciar sesión
@@ -2200,7 +2226,7 @@ Open OAuth2 page	Abrir página de OAuth2
 Turn on Public Client	Activar Public Client
 On the OAuth2 page of the app	En la página OAuth2 de la aplicación
 Add this address under Redirects, then save	Añade esta dirección en Redirects y guarda los cambios
-Allow voice controls	Permitir controles de voz
+Allow voice controls	Permitir controlar el canal de voz
 Choose Authorize in the Discord window	Selecciona Autorizar en la ventana de Discord
 Discord must be open on this PC	Discord debe estar abierto en este equipo
 Connect and agree in Discord	Conectar y aceptar en Discord
@@ -2618,6 +2644,8 @@ Off opens Windows Start	Si se desactiva, se abre Inicio de Windows
 Hide projects and recent files on Start home	Ocultar proyectos y archivos recientes en la página principal de Inicio
 Profile picture	Foto de perfil
 Use {} for the search term	Usa {} para el término de búsqueda
+Pinned folders	Carpetas ancladas
+Open in File Explorer	Abrir en el Explorador de archivos
 Add folder	Añadir carpeta
 Folder containing repos	Carpeta de repositorios
 Leave blank to find projects from VS Code and T3 Code history.	Déjalo vacío para buscar proyectos en el historial de VS Code y T3 Code.
@@ -3761,3 +3789,8 @@ Windows backup	Copia de seguridad de Windows
 Your info	Tu información
 Fine-tune app position	Ajustar la posición de las apps
 Anywhere in the free space of the bar	En cualquier espacio libre de la barra
+Hold notifications in fullscreen apps	Retener notificaciones en apps a pantalla completa
+After you exit, the pill shows the unread count and app names	Al salir, la píldora muestra cuántas notificaciones quedan sin leer y los nombres de las apps
+Power timer missed and cancelled	Hora pasada. Acción de energía cancelada
+Click an app with several windows	Clic en una app con varias ventanas
+An app with one window always minimizes or restores	Una app con una sola ventana siempre se minimiza o se restaura

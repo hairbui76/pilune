@@ -146,7 +146,7 @@ impl App {
     }
 
     /// Đổi ngay trong trạng thái để nút và thanh không trễ, rồi mới nhờ Windows. Windows báo lại thì theo Windows.
-    fn control_set(&mut self, set: Set, fx: &mut Vec<Effect>) {
+    pub(crate) fn control_set(&mut self, set: Set, fx: &mut Vec<Effect>) {
         let c = &mut self.control;
         match &set {
             Set::HotspotKey(request) => {
@@ -402,6 +402,7 @@ impl App {
     pub(crate) fn control_event(&mut self, ev: Event, fx: &mut Vec<Effect>) {
         let c = &mut self.control;
         let held = &mut c.private.held;
+        let refresh = matches!(ev, Event::Radios(_) | Event::Displays(_) | Event::Power(_));
         match ev {
             Event::HotspotKey(ticket, key) => {
                 if !self.away && ticket == c.key_request && page(self.open.as_ref()) == Some(ControlPage::Hotspot) {
@@ -451,6 +452,7 @@ impl App {
             }
             _ => {}
         }
+        if refresh { self.refresh_command(fx); }
     }
 
     /// `open` vừa đổi, `before` là nơi mở trước đó.
@@ -480,7 +482,7 @@ impl App {
 
     /// Khoá máy thì thôi đọc trang đang mở, mở máy lại thì đọc tiếp.
     pub(crate) fn watch_control(&self, fx: &mut Vec<Effect>) {
-        if let Some(page) = page(self.open.as_ref()) {
+        if let Some(page) = self.control_page().or_else(|| self.start_watches_control().then_some(ControlPage::Main)) {
             fx.push(Effect::WatchControl((!self.away).then_some(page)));
         }
     }

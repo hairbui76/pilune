@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.2 (2027-01-01)
+
+- Pin folders to the bar: drop one on the free space between the app icons, or add it in Settings. A click shows its newest files, which you can open, browse or drag out.
+- Start accepts commands for volume, brightness, Wi-Fi, Bluetooth, dark mode, night light, quiet mode and airplane mode. It shows what will change first, and Enter or a click applies it.
+- Start converts units as you type, such as "5 km in miles" or "70 kg", without a network.
+- Start plans a shutdown, restart or sleep: "shut down in 30 minutes" or "sleep at 23:30". The pill counts down and can cancel it, and apps with unsaved work can still stop it.
+- "Always on top" in the app menu keeps a window above the others.
+- The pill says when Caps Lock or Num Lock turns on or off. This can be turned off in Settings.
+- Automatic dark mode, off by default: Windows turns dark at sunset or at an hour you choose, and light again in the morning.
+- The app menu can move a window to another display.
+- Hold notifications in fullscreen apps, off by default: the pill sums them up two seconds after you leave. Calls, alarms, reminders and codes are not held back on your other screens.
+- A click on an app with several windows can minimize and restore them all. Off by default, in Settings under Apps on the bar (#131).
+- Picking an item from the clipboard history works while a large picture is on the clipboard, and pictures from it paste into Chrome and Electron apps. Thanks to hairbui76 (#132).
+- Tiled windows that were open before Pilune started no longer cover each other. Thanks to hairbui76 (#132).
+- The Windows banner no longer appears together with the pill for desktop apps that Windows only knows by their path (#128).
+- Corrected wrong words in German, Spanish, French, Italian, Portuguese, Russian, Polish and Indonesian, such as the battery charge and the voice channel controls.
+
 ## 0.2.1 (2027-01-01)
 
 - New languages: Spanish, Portuguese (Brazil), French, German, Italian, Polish, Russian, Indonesian, Japanese, Korean and Traditional Chinese. These are first drafts made with AI, so corrections from native speakers are welcome (#9).

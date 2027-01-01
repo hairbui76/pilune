@@ -453,6 +453,23 @@ My pictures folder	내 사진 폴더
 Notifications on the pill only	필에만 알림 표시
 Pill alert duration	필 알림 표시 시간
 Downloads on pill	필에 다운로드 표시
+Always on top	항상 위에 표시
+Windows did not allow this for that window	Windows에서 이 창에는 허용하지 않았습니다
+Caps Lock on pill	필에 Caps Lock 표시
+Show when Caps Lock or Num Lock turns on or off	Caps Lock 또는 Num Lock이 켜지거나 꺼질 때 표시합니다
+Automatic dark mode	자동 다크 모드
+For Windows and apps	Windows 및 앱용
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune은 자체 모양을 유지합니다. 함께 바꾸려면 위에서 ‘Windows 설정 따르기’를 선택하세요.
+By the sun	해에 맞춤
+By the clock	시간에 맞춤
+Earlier	더 일찍
+Later	더 늦게
+Place for sunrise and sunset	일출과 일몰 기준 위치
+Nothing changes until you choose one	위치를 고르기 전에는 바뀌지 않습니다
+Dark from	다크 시작
+Light from	라이트 시작
+Move to other display	다른 디스플레이로 이동
+Move to display {}	디스플레이 {}(으)로 이동
 Muted apps	알림을 끈 앱
 Websites blocked during focus	집중 중 차단할 웹사이트
 Apps blocked during focus	집중 중 차단할 앱
@@ -582,6 +599,15 @@ Run commands	명령 실행
 Working folder	작업 폴더
 MCP server profile	MCP 서버 프로필
 Brightness	밝기
+Volume [audio]	볼륨
+Set {name} to {n}%	{name} {n}%(으)로 설정
+Currently {old}%	현재 {old}%
+Unmute [audio]	음소거 해제
+Turn on {name}	{name} 켜기
+Turn off {name}	{name} 끄기
+Dark mode	다크 모드
+Light mode	라이트 모드
+Quiet mode	무음 모드
 Calendar system	달력 종류
 Include Pilune settings in screenshots	스크린샷에 Pilune 설정 포함
 Lyrics script	가사 표기 방식
@@ -2618,6 +2644,8 @@ Off opens Windows Start	끄면 Windows 시작 메뉴가 열려요
 Hide projects and recent files on Start home	시작 홈에서 프로젝트와 최근 파일 숨기기
 Profile picture	프로필 사진
 Use {} for the search term	검색어 자리에 {} 사용
+Pinned folders	고정된 폴더
+Open in File Explorer	파일 탐색기에서 열기
 Add folder	폴더 추가
 Folder containing repos	저장소가 있는 폴더
 Leave blank to find projects from VS Code and T3 Code history.	비워 두면 VS Code와 T3 Code 기록에서 프로젝트를 찾아요.
@@ -3761,3 +3789,8 @@ Windows backup	Windows 백업
 Your info	사용자 정보
 Fine-tune app position	앱 위치 미세 조정
 Anywhere in the free space of the bar	바의 빈 공간 어디에나
+Hold notifications in fullscreen apps	전체 화면 앱 사용 중 알림 보류
+After you exit, the pill shows the unread count and app names	전체 화면을 종료하면 필에 읽지 않은 알림 수와 앱 이름이 표시됩니다
+Power timer missed and cancelled	예약 시간이 지나 전원 작업을 취소했습니다
+Click an app with several windows	창이 여러 개인 앱 클릭
+An app with one window always minimizes or restores	창이 하나인 앱은 항상 최소화되거나 복원됩니다

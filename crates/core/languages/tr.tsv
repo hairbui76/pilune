@@ -121,6 +121,8 @@ Add command	Komut ekle
 Add condition	Koşul ekle
 Add engine	Motor ekle
 Add feed	Akış ekle
+Pinned folders	Sabitlenmiş klasörler
+Open in File Explorer	Dosya Gezgini’nde aç
 Add folder	Klasör ekle
 Add mailbox	Posta kutusu ekle
 Add or forget Wi-Fi networks	Wi-Fi ağları ekle veya unut
@@ -887,6 +889,23 @@ Downloading version {version}, {percent}%	Sürüm {version} indiriliyor, %{perce
 Downloads	İndirilenler
 Downloads in the background, installs next time Pilune opens	Arka planda indirilir, Pilune bir sonraki açılışta kurulur
 Downloads on pill	Pill'de indirmeler
+Always on top	Her zaman üstte
+Windows did not allow this for that window	Windows bu pencere için buna izin vermedi
+Caps Lock on pill	Pill'de Caps Lock
+Show when Caps Lock or Num Lock turns on or off	Caps Lock veya Num Lock açıldığında ya da kapandığında gösterir
+Automatic dark mode	Otomatik koyu mod
+For Windows and apps	Windows ve uygulamalar için
+Pilune keeps its own look. Choose Follow Windows above to change it too.	Pilune kendi görünümünü korur. Birlikte değişmesi için yukarıdan Windows’u izle seçeneğini seçin.
+By the sun	Güneşe göre
+By the clock	Saate göre
+Earlier	Daha erken
+Later	Daha geç
+Place for sunrise and sunset	Gün doğumu ve batımı için yer
+Nothing changes until you choose one	Bir yer seçene kadar hiçbir şey değişmez
+Dark from	Koyu başlangıcı
+Light from	Açık başlangıcı
+Move to other display	Diğer ekrana taşı
+Move to display {}	{}. ekrana taşı
 Draft question	Taslak soru
 Drag icons here to hide	Gizlemek için simgeleri buraya sürükle
 Drag to a page number to move a tile, or outside to remove it.	Taşımak için bir sayfa numarasına, kaldırmak için dışarı sürükle.
@@ -3427,6 +3446,15 @@ Bottom corner	Alt köşe
 Bottom corner shows desktop	Alt köşe masaüstünü gösterir
 App names are only shown on horizontal bars.	Uygulama adları yalnızca yatay çubuklarda gösterilir.
 Brightness	Parlaklık
+Volume [audio]	Ses düzeyi
+Set {name} to {n}%	{name} değerini %{n} yap
+Currently {old}%	Şu anda %{old}
+Unmute [audio]	Sesi aç
+Turn on {name}	{name} aç
+Turn off {name}	{name} kapat
+Dark mode	Koyu mod
+Light mode	Açık mod
+Quiet mode	Sessiz mod
 Dark	Koyu
 Light	Açık
 Follow Windows	Windows’u izle
@@ -3761,3 +3789,8 @@ Copy selected	Seçileni kopyala
 Open link	Bağlantıyı aç
 Exit (Esc)	Çık (Esc)
 Ctrl+P move  ·  Del take out  ·  Shift+Enter rename	Ctrl+P taşı  ·  Del çıkar  ·  Shift+Enter yeniden adlandır
+Hold notifications in fullscreen apps	Tam ekran uygulamalarda bildirimleri beklet
+After you exit, the pill shows the unread count and app names	Tam ekrandan çıktığınızda kapsülde okunmamış bildirim sayısı ve uygulama adları görünür
+Power timer missed and cancelled	Süre geçti, güç işlemi iptal edildi
+Click an app with several windows	Birden çok penceresi olan uygulamaya tıklama
+An app with one window always minimizes or restores	Tek pencereli uygulama her zaman küçülür veya geri gelir

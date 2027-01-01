@@ -177,6 +177,20 @@ fn pill_content(cx: &Cx) -> Node<Action> {
         Pill::Ci(pull) => ("ci", pill_ci(pull, h), None, None),
         Pill::Site(site) => ("site", pill_site(site, h), None, None),
         Pill::Code { code, ends, .. } => ("code", pill_code(cx, code, *ends, h), Some(226.0), None),
+        Pill::PowerTimer { plan, total, warning } => {
+            let left = (plan.at - cx.app.unix()).max(0) as u32;
+            let cancel = t!("Huỷ", "Cancel");
+            let (minutes, seconds) = (left / 60, left % 60);
+            let clock = if left < 3600 { format!("{minutes}:{seconds:02}") } else { format!("{}:{:02}:{seconds:02}", minutes / 60, minutes % 60) };
+            let content = row([
+                icon("f-power", 16.).color(if *warning { BAD } else { WARN }),
+                ellipsis(plan.label(), 14.5, 600).color(WHITE).grow(),
+                digits("power-d", &clock, 14.5, 600, WARN),
+                action_chip(cx, cancel).button(cancel, Action::CancelPowerTimer),
+            ]).size(288., h).pad(14., 0., 12., 0.).gap(9.);
+            let name = if *warning { "power-warning" } else { "power-timer" };
+            (name, content, Some(288.), Some(left as f32 / (*total).max(1) as f32))
+        }
         Pill::Timer(timer) => {
             let (node, left) = pill_timer(cx, timer, h);
             ("timer", node, Some(288.0), Some(left))

@@ -397,6 +397,7 @@ fn app_menu_shows_header_windows_hung_actions_and_force_kill_confirm() {
         })
         .collect();
     app.menu_hung = vec![20];
+    app.menu_top = vec![10];
     app.menu_tasks = vec!["New file".into()];
 
     let node = view::menu(&Cx::new(&app, 0, &ink), &Menu::App("vscode".into()));
@@ -421,6 +422,8 @@ fn app_menu_shows_header_windows_hung_actions_and_force_kill_confirm() {
     assert!(has_color_text(&node, "Không trả lời", WARN), "chữ treo phải màu WARN");
     assert!(has_color_text(&node, "Buộc tắt", BAD), "Buộc tắt phải chữ đỏ BAD");
     assert!(has_action(&node, &|a| *a == Action::AppTask("vscode".into(), "New file".into())));
+    assert!(has_action(&node, &|a| *a == Action::WindowTo(10, 1)), "the window used last goes to the other display");
+    assert!(!has_action(&node, &|a| matches!(a, Action::WindowTo(_, 0))), "it is there already");
     assert!(has_action(&node, &|a| *a == Action::WindowClick(20)));
     assert!(has_action(&node, &|a| *a == Action::AppHide("vscode".into(), true)));
     assert!(has_action(&node, &|a| *a == Action::AppPickIcon("vscode".into())));

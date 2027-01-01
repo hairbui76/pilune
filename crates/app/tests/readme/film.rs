@@ -19,7 +19,7 @@ use pilune_core::taskmgr::{
     history::{HistoryStore, RawHistorySample, TopApp},
 };
 
-fn open(app: &mut App, place: Place) {
+pub(super) fn open(app: &mut App, place: Place) {
     app.open = Some(Open {
         monitor: 0,
         place,
@@ -28,7 +28,7 @@ fn open(app: &mut App, place: Place) {
 }
 
 /// Một máy cho mọi đoạn phim, để thanh không đổi chỗ giữa hai đoạn.
-fn stage(pic: &dyn Fn(&str) -> Pic, song: &Media) -> App {
+pub(super) fn stage(pic: &dyn Fn(&str) -> Pic, song: &Media) -> App {
     let mut a = rich(pic);
     // Qua khỏi những tin ngắn mà dữ liệu mẫu vừa gửi vào.
     let later = a.now + 10_000;
@@ -60,11 +60,11 @@ fn stage(pic: &dyn Fn(&str) -> Pic, song: &Media) -> App {
 }
 
 /// Gõ dần từng chữ.
-fn typed(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn typed(text: &str) -> impl Iterator<Item = &str> {
     text.char_indices().map(|(i, c)| &text[..i + c.len_utf8()])
 }
 
-fn wallpaper(name: &str, max: (u32, u32)) -> Pic {
+pub(super) fn wallpaper(name: &str, max: (u32, u32)) -> Pic {
     pilune_ui::load(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../docs/mockup/assets/{name}.webp")),
@@ -913,7 +913,7 @@ fn term(s: &Scene, pic: &dyn Fn(&str) -> Pic) {
 }
 
 /// Ghi một ảnh có sẵn thành một khung.
-fn picture(s: &Scene, name: &str, id: &str, bmp: &Bitmap, r: RectF, radius: f32) {
+pub(super) fn picture(s: &Scene, name: &str, id: &str, bmp: &Bitmap, r: RectF, radius: f32) {
     let Some(dir) = &s.dir else { return };
     save_png(bmp, &dir.join(format!("{name}-0.png"))).unwrap();
     let json = format!(

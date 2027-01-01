@@ -48,7 +48,7 @@ const C1={
     e.innerHTML=`<div class="mh">${logo('app-vscode')}<span class="el">Visual Studio Code</span></div><hr>`
       +`<button class="mw on">${f('window')}<span class="el">login.tsx, du-an-web</span></button>`
       +`<button class="mw">${f('window')}<span class="el">session.ts, api-server</span></button><hr>`
-      +[['Cửa sổ mới','add'],['Bỏ ghim khỏi thanh','pin-off'],['Ẩn khỏi thanh','eye'],['Đổi icon','image'],0,['Đóng tất cả cửa sổ','dismiss'],['Buộc tắt','error-circle','bad']]
+      +[['Cửa sổ mới','add'],['Bỏ ghim khỏi thanh','pin-off'],['Ẩn khỏi thanh','eye'],['Luôn ở trên cùng','layer'],['Sang màn hình kia','desktop-arrow-right'],['Đổi icon','image'],0,['Đóng tất cả cửa sổ','dismiss'],['Buộc tắt','error-circle','bad']]
         .map(a=>a?`<button${a[2]?` class="${a[2]}"`:''}>${f(a[1])}${a[0]}</button>`:'<hr>').join('');
     lay.append(e)},
   menupill:()=>mn([['Tạm ẩn thanh và pill','eye-off'],['Chỉnh Pill và Notch','options'],['Cài đặt Pilune','settings'],['Hiện taskbar Windows','desktop'],['Chạy cùng Windows','checkmark'],0,['Thoát Pilune','power']],860),

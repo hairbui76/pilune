@@ -110,6 +110,7 @@ fn translations() {
             assert!(entries.get(key).is_some_and(|v| !v.is_empty()), "{code}: missing {key:?}");
         }
         assert_eq!(pilune_core::shelf::drop_feedback(1), entries["Stored {count} files"].replace("{count}", "1"));
+        check_start_commands(&config, |key| entries[key].clone());
         if matches!(code, "fr" | "ru" | "pl") {
             use pilune_core::{app::App, msg::{Action, Msg}, widget::{Bit, Do, tools}};
             let mut app = App::new(config, Default::default());
@@ -155,6 +156,32 @@ fn translations() {
         fs::write(path, output).unwrap();
     }
     println!("{} unique keys", keys.len());
+}
+
+fn check_start_commands(config: &pilune_core::config::Config, label: impl Fn(&str) -> String) {
+    use pilune_core::{app::App, data::{Displays, Volume}, msg::{Action, Event, Msg, Set}, search::Found};
+    let mut app = App::new(config.clone(), Default::default());
+    app.on(0, Msg::Do(0, Action::StartButton));
+    app.on(1, Msg::Event(Event::Volume(Volume::default())));
+    app.control.radios.wifi = Some(true);
+    app.control.power.night = Some(true);
+    app.control.power.quiet = Some(false);
+    app.control.displays = Some(Displays::default());
+    for (q, expected) in [
+        (format!("{} 40", label("Volume [audio]")), Set::Volume(40)),
+        (label("Unmute [audio]"), Set::Mute(false)),
+        (format!("{} {}", label("Wi-Fi"), label("Off")), Set::Wifi(false)),
+        (format!("{} {}", label("On"), label("Quiet mode")), Set::Quiet(true)),
+        (label("Night light"), Set::Night(false)),
+        (label("Airplane mode"), Set::Airplane(true)),
+        (label("Dark mode"), Set::Dark(true)),
+        (label("Light mode"), Set::Dark(true)),
+        ("tắt wifi".into(), Set::Wifi(false)),
+        ("wifi off".into(), Set::Wifi(false)),
+    ] {
+        app.on(2, Msg::Do(0, Action::StartType(q.clone())));
+        assert!(app.start.found.iter().any(|f| matches!(f, Found::Control { set, .. } if *set == expected)), "{q}");
+    }
 }
 
 #[test]
