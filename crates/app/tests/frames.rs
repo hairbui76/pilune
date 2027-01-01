@@ -572,6 +572,41 @@ fn clusters_follow_the_order_in_the_config() {
     }
 }
 
+/// While searching, the panel takes half of a small screen. Where the user is stays in sight, apps wait in the "…" button.
+#[test]
+fn an_open_search_leaves_the_workspaces_on_the_bar() {
+    use pilune_core::data::Workspace;
+    let ink = Ink::new().unwrap();
+    for left in [true, false] {
+        let mut app = app(&ink);
+        app.config.dock.workspaces = true;
+        app.config.bar.left_edge = vec!["workspaces".into()];
+        (app.config.bar.left, app.config.bar.right, app.config.bar.right_edge) = (vec![], vec![], vec![]);
+        if left { app.config.bar.left = vec!["apps".into()] } else { app.config.bar.right = vec!["apps".into()] }
+        app.config.apps.pinned = Some(app.apps.iter().map(|a| a.id.clone()).collect());
+        app.workspaces = Some((0..3).map(|n| Workspace {
+            monitor: Some(0), axis: Some(pilune_core::tiling::Axis::Row), name: (n + 1).to_string(), label: (n + 1).to_string(),
+            focused: n == 0, shown: n == 0, windows: vec![],
+        }).collect());
+        let ids = |app: &App| frames::bar(&Cx::new(app, 0, &ink), 1536.0).1;
+        let has = |places: &[(Cluster, RectF)], id: &'static str| places.iter().any(|p| p.0 == Cluster::of(id));
+        let calm = ids(&app);
+        assert!(has(&calm, "workspaces") && has(&calm, "apps"));
+
+        app.open = Some(Open { monitor: 0, place: Place::Start, held: true });
+        app.start.found = vec![pilune_core::search::Found::Web("ch".into())];
+        let open = ids(&app);
+        assert!(has(&open, "workspaces") && has(&open, "apps"), "{open:?}");
+        let panel = pilune::view::start_width(&Cx::new(&app, 0, &ink));
+        let (from, to) = ((1536.0 - panel) * 0.5, (1536.0 + panel) * 0.5);
+        assert!(open.iter().all(|(_, r)| r.x + r.w <= from || r.x >= to), "nothing goes under the panel: {open:?}");
+        assert!(open.windows(2).all(|p| p[0].1.x + p[0].1.w <= p[1].1.x), "{open:?}");
+
+        app.open = None;
+        assert_eq!(ids(&app), calm, "everything is back after it closes");
+    }
+}
+
 /// Pill rộng ra cho lời bài hát thì không được làm mất cụm nào, kể cả khi hàng app đang phóng to.
 #[test]
 fn lyrics_take_only_the_free_space_beside_the_pill() {

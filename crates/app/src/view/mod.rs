@@ -60,6 +60,8 @@ pub struct Cx<'a> {
     pub lyric_room: f32,
     /// Số ô app tối đa trên thanh cho bề rộng hiện tại; `None` thì tự tính từ bề rộng màn hình.
     pub apps_cap: Option<usize>,
+    /// Main cluster slots that other clusters give way to. `None` for all pinned apps, see [`bar::make_room`].
+    pub apps_least: Option<usize>,
     pub preview_width: Option<f32>,
     /// Too little room for every cluster: the corner shows only the time.
     /// See [`bar::make_room`].
@@ -84,7 +86,7 @@ static FALLBACK_THEME: Theme = Theme {
 
 impl<'a> Cx<'a> {
     pub fn new(app: &'a App, monitor: MonitorId, ink: &'a Ink) -> Self {
-        Self { app, monitor, ink, wave: [1.0; 4], pointer: None, zoom: f32::INFINITY, lyric_room: LYRIC_W, apps_cap: None, preview_width: None, tight: false, edge: app.bar_edge(monitor), video: None, art: None }
+        Self { app, monitor, ink, wave: [1.0; 4], pointer: None, zoom: f32::INFINITY, lyric_room: LYRIC_W, apps_cap: None, apps_least: None, preview_width: None, tight: false, edge: app.bar_edge(monitor), video: None, art: None }
     }
 
     pub fn thickness(&self) -> f32 {
