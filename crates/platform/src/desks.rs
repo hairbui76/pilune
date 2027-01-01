@@ -21,7 +21,7 @@ use pilune_core::config::CursorJump;
 use pilune_core::data::{Rect, WindowId, Workspace, WorkspaceRest};
 use pilune_core::desks::{AppRules, Area, Desks, Fate, Place, Rules, Seen, Then, Tile};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcessId, GetCurrentThreadId, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, EnumWindows, GA_ROOTOWNER, GUI_INMOVESIZE, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
     HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostMessageW,
     PostThreadMessageW, SW_MAXIMIZE, SetCursorPos, WindowFromPoint, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
     SetWindowPos, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_TIMER, WS_EX_APPWINDOW, WS_THICKFRAME,
@@ -55,6 +55,8 @@ const TICK_MS: u32 = 500;
 const HOVER_MS: u32 = 80;
 /// Events come in bursts.
 const SETTLE_MS: u32 = 40;
+/// A switch waits this long for the new windows before it hides the old ones, so that the screen is not empty in between.
+const TOGETHER: Duration = Duration::from_millis(60);
 /// GlazeWM may only be restarting.
 const GLAZE_GONE: Duration = Duration::from_secs(10);
 /// After a window closes, Windows picks the next one itself, even from another workspace.
@@ -462,13 +464,9 @@ fn families() -> HashMap<WindowId, Vec<WindowId>> {
     unsafe extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
         // SAFETY: Points to the map below for the length of the call.
         let all = unsafe { &mut *(all.0 as *mut HashMap<WindowId, Vec<WindowId>>) };
-        let mut rect = RECT::default();
-        // A window without any size shows nothing, and Windows never says that such a helper of Windows Terminal is back.
-        // SAFETY: Only reads, and writes the rectangle.
-        let empty = unsafe { GetWindowRect(h, &mut rect) }.is_ok() && (rect.right <= rect.left || rect.bottom <= rect.top);
+        let id = h.0 as WindowId;
         // SAFETY: Only reads.
-        if !empty && unsafe { IsWindowVisible(h) }.as_bool() {
-            let id = h.0 as WindowId;
+        if unsafe { IsWindowVisible(h) }.as_bool() && !crate::recovery::empty(id) {
             all.entry(root(id)).or_default().push(id);
         }
         BOOL(1)
@@ -551,6 +549,8 @@ struct State {
     entered: Option<WindowId>,
     /// Came to the front with the time of that, but had no keyboard yet.
     late: Option<(WindowId, u32)>,
+    /// Should get the keyboard, but was not on screen yet when it was asked for.
+    unseen: Option<WindowId>,
     /// The display each window was on when it told its smallest size, and that size.
     leasts: HashMap<WindowId, (usize, (i32, i32))>,
     paused: Option<Active>,
@@ -612,6 +612,7 @@ impl State {
             landing: None,
             entered: None,
             late: None,
+            unseen: None,
             leasts: HashMap::new(),
             paused: None,
             resizing: None,
@@ -1358,6 +1359,9 @@ impl State {
         }
         self.settle_shown();
         self.bring_home();
+        if !show.is_empty() {
+            self.unseen = then.front.filter(|&id| crate::recovery::is_appearing(id));
+        }
         if let Some(id) = then.front {
             raise::ask(id, true);
         } else if then.desktop {
@@ -1405,7 +1409,7 @@ impl State {
 
     /// Look whether the windows of the last switch have appeared.
     fn settle_shown(&mut self) {
-        let settled = crate::recovery::settle();
+        let settled = crate::recovery::settle_within(TOGETHER);
         if settled.waiting {
             self.later();
         }
@@ -1414,6 +1418,12 @@ impl State {
                 (self.log)(&format!("show {id:#x}: late"));
             }
             crate::recovery::scan();
+        }
+        // Windows may have refused the keyboard to a window that was not there yet.
+        if let Some(id) = self.unseen.take_if(|id| !crate::recovery::is_appearing(*id))
+            && self.desks.front() == Some(id) && root(foreground()) != root(id)
+        {
+            raise::ask(id, true);
         }
     }
 

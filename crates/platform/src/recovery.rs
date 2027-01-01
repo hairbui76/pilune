@@ -7,10 +7,10 @@ use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetPropW, RemovePropW, SetPropW};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetPropW, GetWindowRect, RemovePropW, SetPropW};
 use windows::core::{BOOL, PCWSTR, w};
 
 const TAG: PCWSTR = w!("Pilune.Workspaces.Hidden.9F8E5DF0");
@@ -211,6 +211,18 @@ pub(crate) struct Settled {
     pub late: Vec<WindowId>,
 }
 
+/// [`settle`] until all are there, but for no longer than `most`.
+pub(crate) fn settle_within(most: Duration) -> Settled {
+    let began = Instant::now();
+    loop {
+        let settled = settle();
+        if !settled.waiting || !settled.late.is_empty() || began.elapsed() >= most {
+            return settled;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub(crate) fn settle() -> Settled {
     if pending().is_empty() {
         return Settled::default();
@@ -279,6 +291,14 @@ pub(crate) fn show(id: WindowId) -> bool {
     restore_one(&mut Window(id), false).is_ok()
 }
 
+/// A window without any size, such as a helper of Windows Terminal. It shows nothing, and Windows can keep calling it hidden
+/// after it was asked to show it.
+pub(crate) fn empty(id: WindowId) -> bool {
+    let mut rect = RECT::default();
+    // SAFETY: Only reads, and writes the rectangle.
+    unsafe { GetWindowRect(HWND(id as _), &mut rect) }.is_ok() && (rect.right <= rect.left || rect.bottom <= rect.top)
+}
+
 fn windows() -> Result<Vec<WindowId>, ()> {
     unsafe extern "system" fn add(hwnd: HWND, arg: LPARAM) -> BOOL {
         let id = hwnd.0 as WindowId;
@@ -329,6 +349,13 @@ fn scan_report() -> (bool, bool) {
                 continue;
             }
             let mut window = Window(id);
+            // Older versions hid these too. Windows never says that they are back, and there is nothing to see of them.
+            if empty(id) {
+                if window.hidden() == Ok(false) {
+                    let _ = window.release_marker(handoff);
+                }
+                continue;
+            }
             cloaked |= window.hidden() == Ok(true);
             if restore_checked(&mut window, wanted(id), handoff).is_err() {
                 ok = false;
