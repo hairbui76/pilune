@@ -3408,8 +3408,11 @@ impl App {
                 });
             }
             Action::Hot(Hot::Own { line, .. }) => {
-                self.set_open(None, fx);
                 let all = self.config.tiling.binds();
+                // The search closes by itself when it is open already.
+                if all.get(line).is_none_or(|b| b.acts.first() != Some(&Act::Hot(Hot::Search))) {
+                    self.set_open(None, fx);
+                }
                 for act in all.get(line).into_iter().flat_map(|b| b.acts.iter()) {
                     match act {
                         Act::Hot(hot) => self.on_action(now, mon, Action::Hot(*hot), fx),
@@ -9105,6 +9108,17 @@ mod tests {
         app.on(30, Msg::Do(0, Action::Hot(Hot::Win)));
         assert_eq!(app.open, None);
         assert!(app.settings.is_some(), "đóng Start thì Cài đặt vẫn còn");
+    }
+
+    #[test]
+    fn a_key_of_ones_own_opens_and_closes_the_search() {
+        let mut app = mk_app();
+        app.config.tiling.keys = vec!["alt+space: open-search".into()];
+        let key = || Msg::Do(0, Action::Hot(Hot::Own { line: 0, held: false }));
+        app.on(1, key());
+        assert!(app.open.as_ref().is_some_and(|o| o.place == Place::Start && o.held));
+        app.on(1_000, key());
+        assert!(app.open.is_none(), "the same key closes it");
     }
 
     #[test]

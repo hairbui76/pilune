@@ -3,7 +3,7 @@
 //! Keys of the user's own for windows and workspaces, with commands written as in GlazeWM.
 //!
 //! One line is one key: `alt+g: toggle-floating`. Several commands have a semicolon between them, and `shell-exec` takes
-//! the rest of the line. `none` leaves a key to the app in front.
+//! the rest of the line. `none` leaves a key to the app in front. `open-search` is Pilune's own: the search of Start.
 
 use crate::desks::{COUNT, Shape, Tile};
 use crate::msg::Hot;
@@ -78,7 +78,7 @@ impl Bind {
             key: self.key,
             pass: self.acts.is_empty(),
             held: !self.acts.is_empty() && self.acts.iter().all(resizes),
-            always: self.acts.contains(&Act::Hot(Hot::Tile(Tile::Pause))),
+            always: self.acts.iter().any(|a| matches!(a, Act::Hot(Hot::Tile(Tile::Pause) | Hot::Search))),
         }
     }
 }
@@ -149,6 +149,7 @@ fn command(text: &str) -> Option<Hot> {
         ("toggle-fullscreen", _) if plain => tile(Tile::Full),
         ("set-floating", _) if plain => tile(Tile::Set(Shape::Float)),
         ("set-fullscreen", _) if plain => tile(Tile::Set(Shape::Full)),
+        ("open-search", []) => Some(Hot::Search),
         ("wm-enable-binding-mode", ["--name", "resize"]) => tile(Tile::Resizing(true)),
         ("wm-disable-binding-mode", ["--name", "resize"]) => tile(Tile::Resizing(false)),
         (_, []) => tile(match name {
@@ -210,6 +211,7 @@ mod tests {
         assert_eq!(hot("alt+y: toggle-floating --centered=true"), Some(Hot::Tile(Tile::Float)));
         assert_eq!(hot("alt+y: move --workspace 3"), Some(Hot::Tile(Tile::Leave(2))));
         assert_eq!(hot("alt+y: move --workspace 3; focus --workspace 3"), Some(Hot::ToWorkspace(2)), "as Alt+Shift+3");
+        assert_eq!(hot("alt+space: open-search"), Some(Hot::Search));
         let two = acts("alt+y: set-tiling; wm-redraw").unwrap();
         assert_eq!(two, [Act::Hot(Hot::Tile(Tile::Set(Shape::Tile))), Act::Hot(Hot::Tile(Tile::Redraw))]);
         for bad in [
@@ -248,6 +250,7 @@ mod tests {
         assert_eq!(own("alt+u: resize --width -2%"), Some((false, true, false)));
         assert_eq!(own("alt+u: resize --width -2%; close"), Some((false, false, false)));
         assert_eq!(own("alt+z: wm-toggle-pause"), Some((false, false, true)));
+        assert_eq!(own("alt+space: open-search"), Some((false, false, true)), "it has nothing to do with tiles");
         let lines: Vec<String> = (0..70).map(|_| "alt+f: none".into()).collect();
         assert_eq!(parse(&lines).len(), MAX);
     }
