@@ -27,8 +27,6 @@ const PAD_X: f32 = 11.0;
 const TRAY_ICON_MAX: f32 = 17.0;
 /// Cụm app giữ được chừng này ô trước khi nhường chỗ cho các cụm khác cùng bên.
 const MIN_APP_SLOTS: usize = 12;
-/// The same next to an open panel, when the workspaces would have to go otherwise.
-const OPEN_APP_SLOTS: usize = 3;
 /// Nhóm `Sort` riêng của từng icon app (khác nhóm 0 của các cụm trên thanh).
 pub(crate) use pilune_core::msg::APP_SORT_GROUP;
 
@@ -221,13 +219,18 @@ pub(crate) fn make_room<'a>(cx: &Cx<'a>, screen_w: f32, pill_w: f32) -> Cx<'a> {
     let open = cx.app.open.as_ref().is_some_and(|o| o.monitor == cx.monitor);
     let desks = Cluster::Widget("workspaces");
     let wanted = open && !cx.edge.vertical() && !cx.apart() && zone_of(&cx, desks).is_some() && desks.shows(&cx);
-    let fits = |cx: &Cx| bar(&Cx { pointer: None, apps_cap: None, ..*cx }, screen_w, pill_w).iter().any(|p| p.0 == desks);
-    if !wanted || fits(&cx) {
+    // Whether the workspaces and the apps are on the bar.
+    let on = |cx: &Cx| {
+        let all = bar(&Cx { pointer: None, apps_cap: None, ..*cx }, screen_w, pill_w);
+        [desks, Cluster::Apps].map(|c| all.iter().any(|p| p.0 == c))
+    };
+    if !wanted || on(&cx)[0] {
         return cx;
     }
     let kept = apps_kept(&cx, &cx.app.slots_on(cx.monitor));
-    // As many apps as possible stay.
-    (OPEN_APP_SLOTS..kept).rev().map(|n| Cx { apps_least: Some(n), ..cx }).find(fits).unwrap_or(cx)
+    // As many apps as possible stay, and none of them only when there is no room for a single one.
+    let fewer = || (1..kept).rev().map(|n| Cx { apps_least: Some(n), ..cx });
+    fewer().find(|cx| on(cx) == [true, true]).or_else(|| fewer().find(|cx| on(cx)[0])).unwrap_or(cx)
 }
 
 /// Tính số ô app được hiện trên thanh từ chỗ còn lại. Cụm app giữ được 12 ô (và mọi app ghim)

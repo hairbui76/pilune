@@ -596,7 +596,9 @@ fn an_open_search_leaves_the_workspaces_on_the_bar() {
         app.open = Some(Open { monitor: 0, place: Place::Start, held: true });
         app.start.found = vec![pilune_core::search::Found::Web("ch".into())];
         let open = ids(&app);
-        assert!(has(&open, "workspaces") && has(&open, "apps"), "{open:?}");
+        assert!(has(&open, "workspaces"), "{open:?}");
+        // On the right the status cluster has the room already.
+        assert!(!left || has(&open, "apps"), "{open:?}");
         let panel = pilune::view::start_width(&Cx::new(&app, 0, &ink));
         let (from, to) = ((1536.0 - panel) * 0.5, (1536.0 + panel) * 0.5);
         assert!(open.iter().all(|(_, r)| r.x + r.w <= from || r.x >= to), "nothing goes under the panel: {open:?}");
