@@ -40,7 +40,7 @@ use windows::{
             DataExchange::*,
             LibraryLoader::GetModuleHandleW,
             Memory::*,
-            Ole::{CF_BITMAP, CF_LOCALE, CF_DIB, CF_DIBV5, CF_HDROP, CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT},
+            Ole::{CF_LOCALE, CF_DIB, CF_DIBV5, CF_HDROP, CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT},
             Threading::{
                 GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
             },
@@ -1554,44 +1554,38 @@ fn prepare_clipboard_payload(fmts: &Formats, payload: &Payload) -> Option<(u32, 
     }
 }
 
-/// Chỉ sao lưu các định dạng HGLOBAL chuẩn/an toàn (tránh handle GDI hay render trễ) để khôi phục khi ghi thất bại.
-fn snapshot_safe_clipboard_formats() -> Option<Vec<(u32, OwnedGlobal)>> {
+/// Keep what is on the clipboard now, in case the new content cannot be put there. Only formats that are surely plain memory
+/// and not too large. The rest is left out: a full-screen picture on the clipboard must not stop another item from being used.
+fn snapshot_safe_clipboard_formats() -> Vec<(u32, OwnedGlobal)> {
     const MAX_BACKUP_BYTES: usize = 16 * 1024 * 1024;
     let allowed = [CF_UNICODETEXT, CF_TEXT, CF_OEMTEXT, CF_LOCALE, CF_HDROP, CF_DIBV5, CF_DIB];
+    let pictures = [CF_DIBV5, CF_DIB].map(|f| u32::from(f.0));
     // SAFETY: Luồng gọi giữ clipboard mở trong suốt lúc chụp và phục hồi.
-    let count = usize::try_from(unsafe { CountClipboardFormats() }).ok()?;
-    let mut saved = Vec::new();
+    let count = usize::try_from(unsafe { CountClipboardFormats() }).unwrap_or(0);
+    let mut saved: Vec<(u32, OwnedGlobal)> = Vec::new();
     let mut used = 0usize;
     let mut fmt = 0u32;
-    let mut bitmap = false;
     for _ in 0..count {
         // SAFETY: Liệt kê khi clipboard đang mở.
         fmt = unsafe { EnumClipboardFormats(fmt) };
-        if fmt == u32::from(CF_BITMAP.0) {
-            bitmap = true;
-            continue;
+        if fmt == 0 {
+            break;
         }
         // Định dạng đăng ký (kể cả RTF) dùng HGLOBAL. Không suy đoán các loại handle khác.
-        if fmt < 0xc000 && !allowed.iter().any(|f| u32::from(f.0) == fmt) {
-            return None;
+        let plain = fmt >= 0xc000 || allowed.iter().any(|f| u32::from(f.0) == fmt);
+        // Windows makes one kind of picture from the other.
+        let again = pictures.contains(&fmt) && saved.iter().any(|(f, _)| pictures.contains(f));
+        if !plain || again {
+            continue;
         }
-        // SAFETY: Chỉ đọc HGLOBAL của Windows trong lúc khoá, luôn mở khoá trước khi trả lỗi.
-        unsafe {
-            let global = HGLOBAL(GetClipboardData(fmt).ok()?.0);
-            let len = GlobalSize(global);
-            used = used.checked_add(len)?;
-            if len == 0 || used > MAX_BACKUP_BYTES { return None; }
-            let ptr = GlobalLock(global).cast::<u8>();
-            if ptr.is_null() { return None; }
-            let copy = alloc_global(std::slice::from_raw_parts(ptr, len));
-            let _ = GlobalUnlock(global);
-            saved.push((fmt, copy?));
+        if let Some(bytes) = read_global(fmt, MAX_BACKUP_BYTES - used)
+            && let Some(copy) = alloc_global(&bytes)
+        {
+            used += bytes.len();
+            saved.push((fmt, copy));
         }
     }
-    if bitmap && !saved.iter().any(|(f, _)| *f == u32::from(CF_DIB.0) || *f == u32::from(CF_DIBV5.0)) {
-        return None;
-    }
-    Some(saved)
+    saved
 }
 
 fn restore_clipboard_formats(saved: Vec<(u32, OwnedGlobal)>) {
@@ -1612,7 +1606,7 @@ where
     // Chuẩn bị xong toàn bộ dữ liệu và khối nhớ trước khi đụng vào clipboard hiện tại.
     let (format, mut block) = prepare_clipboard_payload(fmts, payload)?;
     let guard = open_clipboard(hwnd)?;
-    let backup = snapshot_safe_clipboard_formats()?;
+    let backup = snapshot_safe_clipboard_formats();
     // SAFETY: Clipboard đang mở trên luồng này.
     unsafe { EmptyClipboard() }.ok()?;
     let raw = block.0?;
@@ -2138,6 +2132,18 @@ mod tests {
         let _guard = open_clipboard(hwnd).unwrap();
         // SAFETY: Clipboard riêng đang mở, chỉ kiểm tra định dạng.
         assert!(unsafe { GetClipboardData(rtf) }.is_ok());
+        drop(_guard);
+
+        // Windows also offers this picture as `CF_DIBV5`. The two together are larger than what is kept for a failure.
+        let (w, h) = (1907u32, 1143u32);
+        let mut raw = vec![0u8; 40 + (w * h * 4) as usize];
+        for (at, v) in [(0, 40), (4, w), (8, h), (12, 1 | 32 << 16)] {
+            raw[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let picture = Payload::Image { fmt: ImageFmt::Dib, w, h, raw };
+        assert!(write_clipboard(hwnd, &fmts, &picture).is_some());
+        assert!(write_clipboard(hwnd, &fmts, &Payload::Text("item 2".into())).is_some(), "a large picture does not block the next item");
+        assert_eq!(read_clipboard(hwnd, &fmts).map(|(p, _)| p), Some(Payload::Text("item 2".into())));
     }
 
     #[test]
