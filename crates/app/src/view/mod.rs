@@ -62,6 +62,8 @@ pub struct Cx<'a> {
     pub apps_cap: Option<usize>,
     /// Main cluster slots that other clusters give way to. `None` for all pinned apps, see [`bar::make_room`].
     pub apps_least: Option<usize>,
+    /// How many of the richer ways to show apps in the workspaces cluster are out of the question, see [`bar::make_room`].
+    pub desk_icons: usize,
     pub preview_width: Option<f32>,
     /// Too little room for every cluster: the corner shows only the time.
     /// See [`bar::make_room`].
@@ -86,7 +88,7 @@ static FALLBACK_THEME: Theme = Theme {
 
 impl<'a> Cx<'a> {
     pub fn new(app: &'a App, monitor: MonitorId, ink: &'a Ink) -> Self {
-        Self { app, monitor, ink, wave: [1.0; 4], pointer: None, zoom: f32::INFINITY, lyric_room: LYRIC_W, apps_cap: None, apps_least: None, preview_width: None, tight: false, edge: app.bar_edge(monitor), video: None, art: None }
+        Self { app, monitor, ink, wave: [1.0; 4], pointer: None, zoom: f32::INFINITY, lyric_room: LYRIC_W, apps_cap: None, apps_least: None, desk_icons: 0, preview_width: None, tight: false, edge: app.bar_edge(monitor), video: None, art: None }
     }
 
     pub fn thickness(&self) -> f32 {

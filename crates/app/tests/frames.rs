@@ -609,6 +609,37 @@ fn an_open_search_leaves_the_workspaces_on_the_bar() {
     }
 }
 
+/// Without the apps on the bar the workspaces show the icons instead. Next to the search these go first.
+#[test]
+fn an_open_search_takes_the_icons_before_the_workspaces() {
+    use pilune_core::data::Workspace;
+    let ink = Ink::new().unwrap();
+    let mut app = app(&ink);
+    app.config.dock.workspaces = true;
+    app.config.bar.left_edge = vec!["workspaces".into()];
+    app.config.bar.right_edge = vec!["machine".into()];
+    (app.config.bar.left, app.config.bar.right) = (vec![], vec![]);
+    let windows: Vec<_> = app.apps.iter().filter_map(|a| a.windows.first()).map(|w| w.id).collect();
+    assert!(windows.len() >= 3, "the sample has open apps");
+    app.workspaces = Some((0..9).map(|n| Workspace {
+        monitor: Some(0), axis: Some(pilune_core::tiling::Axis::Row), name: (n + 1).to_string(), label: (n + 1).to_string(),
+        focused: n == 0, shown: n == 0, windows: windows.iter().copied().skip(n).step_by(3).filter(|_| n < 3).collect(),
+    }).collect());
+    let desks = |app: &App| {
+        frames::bar(&Cx::new(app, 0, &ink), 1536.0).1.into_iter().find(|p| p.0 == Cluster::of("workspaces")).map(|p| p.1)
+    };
+    let calm = desks(&app).unwrap();
+    app.open = Some(Open { monitor: 0, place: Place::Start, held: true });
+    app.start.found = vec![pilune_core::search::Found::Web("ch".into())];
+    let panel = pilune::view::start_width(&Cx::new(&app, 0, &ink));
+    let room = (1536.0 - panel) * 0.5;
+    assert!(calm.x + calm.w > room, "all icons would go under the panel: {calm:?}, {room}");
+    let open = desks(&app).expect("the workspaces stay");
+    assert!(open.x + open.w <= room, "{open:?}, {room}");
+    app.open = None;
+    assert_eq!(desks(&app), Some(calm), "the icons are back after it closes");
+}
+
 /// Pill rộng ra cho lời bài hát thì không được làm mất cụm nào, kể cả khi hàng app đang phóng to.
 #[test]
 fn lyrics_take_only_the_free_space_beside_the_pill() {

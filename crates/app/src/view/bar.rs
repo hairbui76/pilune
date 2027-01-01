@@ -27,6 +27,8 @@ const PAD_X: f32 = 11.0;
 const TRAY_ICON_MAX: f32 = 17.0;
 /// Cụm app giữ được chừng này ô trước khi nhường chỗ cho các cụm khác cùng bên.
 const MIN_APP_SLOTS: usize = 12;
+/// App icons for each workspace on screen, and for each of the others. Icons go a few at a time.
+const DESK_ICONS: [(usize, usize); 6] = [(3, 3), (2, 2), (1, 1), (3, 0), (1, 0), (0, 0)];
 /// Nhóm `Sort` riêng của từng icon app (khác nhóm 0 của các cụm trên thanh).
 pub(crate) use pilune_core::msg::APP_SORT_GROUP;
 
@@ -209,7 +211,8 @@ fn fit_apps(cx: &Cx, pad: f32, total: usize, room: f32) -> usize {
 }
 
 /// `cx` with less in it when that saves a cluster its place: next to an open panel the corner goes without
-/// the date, and next to any open panel apps go into the "…" button before the workspaces disappear.
+/// the date, and next to any open panel the workspaces lose their icons and then apps go into the "…" button before the
+/// workspaces disappear.
 pub(crate) fn make_room<'a>(cx: &Cx<'a>, screen_w: f32, pill_w: f32) -> Cx<'a> {
     let panel = cx.app.open.as_ref().is_some_and(|o| o.monitor == cx.monitor && matches!(o.place, Place::Panel(_)));
     let can = !cx.edge.vertical() && panel && !cx.apart();
@@ -224,12 +227,17 @@ pub(crate) fn make_room<'a>(cx: &Cx<'a>, screen_w: f32, pill_w: f32) -> Cx<'a> {
         let all = bar(&Cx { pointer: None, apps_cap: None, ..*cx }, screen_w, pill_w);
         [desks, Cluster::Apps].map(|c| all.iter().any(|p| p.0 == c))
     };
-    if !wanted || on(&cx)[0] {
+    let now = on(&cx);
+    if !wanted || now[0] {
+        return cx;
+    }
+    let last = DESK_ICONS.len() - 1;
+    if let Some(cx) = (1..=last).map(|n| Cx { desk_icons: n, ..cx }).find(|cx| on(cx) == [true, now[1]]) {
         return cx;
     }
     let kept = apps_kept(&cx, &cx.app.slots_on(cx.monitor));
     // As many apps as possible stay, and none of them only when there is no room for a single one.
-    let fewer = || (1..kept).rev().map(|n| Cx { apps_least: Some(n), ..cx });
+    let fewer = || (1..kept).rev().map(|n| Cx { apps_least: Some(n), desk_icons: last, ..cx });
     fewer().find(|cx| on(cx) == [true, true]).or_else(|| fewer().find(|cx| on(cx)[0])).unwrap_or(cx)
 }
 
@@ -977,7 +985,6 @@ fn workspaces(cx: &Cx) -> Node<Action> {
     let native = cx.app.config.dock.workspaces && cx.app.workspace_rest.is_none() && cx.app.config.dock.workspace_source != pilune_core::config::WorkspaceSource::Glazewm;
     let list = cx.app.workspaces.iter().flatten().filter(|w| native || w.shown || !w.windows.is_empty());
     let turn = || cx.app.workspaces.iter().flatten().find(|w| native && w.focused).and_then(|w| w.axis).map(|axis| axis_chip(cx, axis));
-    // App icons for each workspace on screen, and for each of the others.
     let chips = |(shown, other)| {
         list.clone().map(|w| workspace_chip(cx, w, if w.shown { shown } else { other })).chain(turn()).collect::<Vec<_>>()
     };
@@ -988,8 +995,8 @@ fn workspaces(cx: &Cx) -> Node<Action> {
     let most = cx.screen_w() * if cx.app.config.bar.has(Cluster::Apps.id()) { 0.25 } else { 1.0 / 3.0 };
     let fits = |n: &Node<Action>| layout(cx.ink, n, f32::INFINITY, bar_h(cx)).rect.w <= most;
     let content = |icons| row(chips(icons)).gap(CHIP_INSET);
-    // Icons go a few at a time. "+N" counts the apps left out.
-    let content = [(3, 3), (2, 2), (1, 1), (3, 0), (1, 0)].into_iter().map(content).find(fits).unwrap_or_else(|| content((0, 0)));
+    // "+N" counts the apps left out.
+    let content = DESK_ICONS.into_iter().skip(cx.desk_icons).map(content).find(fits).unwrap_or_else(|| content((0, 0)));
     island(cx, content.align(Align::Center), CHIP_INSET, CHIP_INSET)
 }
 
