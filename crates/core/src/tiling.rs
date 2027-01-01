@@ -349,16 +349,42 @@ impl Split {
         let room = self.room(area, gap) as f32;
         // One more pixel, because places are rounded.
         let needs: Vec<f32> = self.tiles.iter().map(|t| (turned(t.least(gap, least)).0 + 1) as f32 / room).collect();
-        let sum = |part: &dyn Fn(f32, f32) -> f32| self.tiles.iter().zip(&needs).map(|(t, &need)| part(t.size, need).max(0.0)).sum::<f32>();
-        let (short, spare) = (sum(&|size, need| need - size), sum(&|size, need| size - need));
-        if short > 0.0 && spare >= short {
-            for (t, need) in self.tiles.iter_mut().zip(needs) {
-                t.size = if t.size < need { need } else { t.size - (t.size - need) * short / spare };
-            }
-        }
+        self.grant(&needs);
         for (t, r) in self.places(area, gap).into_iter().enumerate() {
             if let What::Split(s) = &mut self.tiles[t].what {
                 s.make_room(r, gap, least, next);
+            }
+        }
+    }
+
+    /// Give each tile the share it needs, from the tiles with more than that.
+    fn grant(&mut self, needs: &[f32]) {
+        let sum = |part: &dyn Fn(f32, f32) -> f32| self.tiles.iter().zip(needs).map(|(t, &need)| part(t.size, need).max(0.0)).sum::<f32>();
+        let (short, spare) = (sum(&|size, need| need - size), sum(&|size, need| size - need));
+        if short > 0.0 && spare >= short {
+            for (t, &need) in self.tiles.iter_mut().zip(needs) {
+                t.size = if t.size < need { need } else { t.size - (t.size - need) * short / spare };
+            }
+        }
+    }
+
+    /// Hand out the room of a layout that is known to fit.
+    fn hand_out(&mut self, area: Rect, gap: i32, least: Least) {
+        let room = self.room(area, gap) as f32;
+        let needs: Vec<f32> = self.tiles.iter().map(|t| {
+            let (w, h) = t.least(gap, least);
+            (if self.axis == Axis::Row { w } else { h }) as f32 / room
+        }).collect();
+        let all: f32 = needs.iter().sum();
+        if all < 1.0 {
+            self.grant(&needs);
+        } else {
+            // Short of a pixel, because this split was rounded itself.
+            self.tiles.iter_mut().zip(&needs).for_each(|(t, need)| t.size = need / all);
+        }
+        for (t, r) in self.places(area, gap).into_iter().enumerate() {
+            if let What::Split(s) = &mut self.tiles[t].what {
+                s.hand_out(r, gap, least);
             }
         }
     }
@@ -404,6 +430,92 @@ impl Split {
             },
             None => (self, area),
         }
+    }
+}
+
+/// Above this many windows all ways to split them take too long to try.
+const PACKED: usize = 8;
+
+/// A row or column of a new layout.
+#[derive(Clone)]
+struct Group {
+    axis: Axis,
+    parts: Vec<Part>,
+}
+
+#[derive(Clone)]
+enum Part {
+    Window(WindowId),
+    Group(Group),
+}
+
+/// Some of the windows put together, and the smallest width and height they need that way.
+#[derive(Clone)]
+struct Pack {
+    w: i32,
+    h: i32,
+    part: Part,
+}
+
+impl Pack {
+    fn join(&self, other: &Self, axis: Axis, gap: i32) -> Self {
+        let parts = [self, other].into_iter().flat_map(|p| match &p.part {
+            Part::Group(g) if g.axis == axis => g.parts.clone(),
+            part => vec![part.clone()],
+        });
+        let (w, h) = self.joined(other, axis, gap);
+        Self { w, h, part: Part::Group(Group { axis, parts: parts.collect() }) }
+    }
+
+    fn joined(&self, other: &Self, axis: Axis, gap: i32) -> (i32, i32) {
+        match axis {
+            Axis::Row => (self.w + gap + other.w, self.h.max(other.h)),
+            Axis::Column => (self.w.max(other.w), self.h + gap + other.h),
+        }
+    }
+}
+
+/// The layout of rows and columns in `area` that leaves the most room to spare, or `None` when the windows do not fit.
+///
+/// Puts ever larger sets of windows together from two smaller ones. For each set only the ways that no other beats in both
+/// width and height are kept.
+fn packed(windows: &[WindowId], any_order: bool, area: Rect, gap: i32, least: Least) -> Option<Group> {
+    let all = (1usize << windows.len()) - 1;
+    // Next to each other in the order the windows have.
+    let run = |set: usize| {
+        let set = set >> set.trailing_zeros();
+        set & (set + 1) == 0
+    };
+    let mut ways: Vec<Vec<Pack>> = vec![vec![]; all + 1];
+    for (i, &id) in windows.iter().enumerate() {
+        let (w, h) = least(id);
+        ways[1 << i].push(Pack { w, h, part: Part::Window(id) });
+    }
+    for set in (1..=all).filter(|s| !s.is_power_of_two() && (any_order || run(*s))) {
+        let mut best: Vec<Pack> = vec![];
+        let first = set.isolate_lowest_one();
+        let mut part = (set - 1) & set;
+        while part > 0 {
+            // The part with the first window goes first, so each way is tried once.
+            if part & first > 0 {
+                for (a, b) in ways[part].iter().flat_map(|a| ways[set ^ part].iter().map(move |b| (a, b))) {
+                    for axis in [Axis::Row, Axis::Column] {
+                        let (w, h) = a.joined(b, axis, gap);
+                        if w <= area.w && h <= area.h && !best.iter().any(|p| p.w <= w && p.h <= h) {
+                            best.retain(|p| p.w < w || p.h < h);
+                            best.push(a.join(b, axis, gap));
+                        }
+                    }
+                }
+            }
+            part = (part - 1) & set;
+        }
+        ways[set] = best;
+    }
+    let spare = |p: &Pack| (i64::from(area.w - p.w) * i64::from(area.h)).min(i64::from(area.h - p.h) * i64::from(area.w));
+    match std::mem::take(&mut ways[all]).into_iter().max_by_key(spare)?.part {
+        Part::Group(g) => Some(g),
+        Part::Window(_) => None,
     }
 }
 
@@ -518,8 +630,67 @@ impl Tiling {
 
     /// Change the layout where windows do not get as small as their tiles, so they do not cover each other. What fits stays.
     pub fn make_room(&mut self, area: Rect, gap: i32, least: Least) {
+        let (root, next) = (self.root.clone(), self.next);
         self.root.make_room(area, gap, least, &mut self.next);
         self.root.tidy();
+        if self.fits(area, gap, least) {
+            return;
+        }
+        // Stacking pairs is quick and keeps most of the layout, but it does not find every way to fit.
+        let stacked = std::mem::replace(self, Self { root, next });
+        if !self.pack(area, gap, least) {
+            *self = stacked;
+        }
+    }
+
+    /// Whether every window gets a tile of at least its smallest size.
+    fn fits(&self, area: Rect, gap: i32, least: Least) -> bool {
+        self.rects(area, gap).iter().all(|(id, r)| {
+            let (w, h) = least(*id);
+            r.w >= w && r.h >= h
+        })
+    }
+
+    /// Build the layout anew from rows and columns where every window fits. First with the windows in the order they have, then
+    /// in any order. `false` when there is none.
+    fn pack(&mut self, area: Rect, gap: i32, least: Least) -> bool {
+        // Places are rounded.
+        let exact = least;
+        let least = &|id| {
+            let (w, h) = exact(id);
+            (w + 2, h + 2)
+        };
+        let windows = self.windows();
+        if !(2..=PACKED).contains(&windows.len()) {
+            return false;
+        }
+        for any_order in [false, true] {
+            let Some(root) = packed(&windows, any_order, area, gap, least) else { continue };
+            let mut new = Self { root: Split { key: 0, axis: root.axis, tiles: vec![] }, next: self.next };
+            new.root.tiles = new.build(root.parts);
+            new.root.hand_out(area, gap, least);
+            new.root.tidy();
+            if new.fits(area, gap, exact) {
+                *self = new;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn build(&mut self, parts: Vec<Part>) -> Vec<Tile> {
+        let size = 1.0 / parts.len() as f32;
+        let tile = |part| {
+            let what = match part {
+                Part::Window(id) => What::Window(id),
+                Part::Group(g) => {
+                    let key = self.key();
+                    What::Split(Split { key, axis: g.axis, tiles: self.build(g.parts) })
+                }
+            };
+            Tile { size, what }
+        };
+        parts.into_iter().map(tile).collect()
     }
 
     /// The window to go to from this one.
@@ -997,6 +1168,46 @@ mod tests {
         assert_eq!(tree("H[1 1]").checked(), Tiling::default());
         let text = serde_json::to_string(&tree("H[1 V[2 3]]")).unwrap();
         assert_eq!(serde_json::from_str::<Tiling>(&text).unwrap(), tree("H[1 V[2 3]]"));
+    }
+
+    #[test]
+    fn windows_that_can_fit_do_not_cover_each_other_in_any_order() {
+        const ROOM: Rect = Rect { x: 5, y: 50, w: 1910, h: 1145 };
+        // Two browsers, two chats and a small settings window, as their apps report them.
+        let least = |id: WindowId| [(817, 101), (817, 101), (690, 851), (584, 742), (434, 402)][id as usize - 1];
+        fn orders(rest: Vec<WindowId>, done: Vec<WindowId>, all: &mut Vec<Vec<WindowId>>) {
+            if rest.is_empty() {
+                all.push(done.clone());
+            }
+            for &id in &rest {
+                orders(rest.iter().copied().filter(|&w| w != id).collect(), [done.clone(), vec![id]].concat(), all);
+            }
+        }
+        let mut all = vec![];
+        orders((1..=5).collect(), vec![], &mut all);
+        assert_eq!(all.len(), 120);
+        for (order, axis) in all.iter().flat_map(|o| [(o, Axis::Row), (o, Axis::Column)]) {
+            let mut t = Tiling::default();
+            for &id in order {
+                t.insert(id, None, axis, &|w| order.iter().position(|&o| o == w).unwrap() as u64);
+                t.make_room(ROOM, 5, &least);
+                assert!(t.fits(ROOM, 5, &least), "{order:?} {axis:?} {}", show(&t));
+                sound(&t);
+            }
+            let before = show(&t);
+            t.make_room(ROOM, 5, &least);
+            assert_eq!(show(&t), before, "what fits stays");
+        }
+    }
+
+    #[test]
+    fn windows_that_cannot_fit_keep_the_stacked_layout() {
+        assert_eq!(after("H[1 2 3]", |t| t.make_room(AREA, 4, &|_| (900, 700))), "H[1 2 3]");
+        let mut t = Tiling::default();
+        (1..=8).for_each(|id| t.insert(id, None, Axis::Row, &newest));
+        t.make_room(AREA, 4, &|id| (200 + id as i32 * 7, 390 - id as i32 * 11));
+        assert_eq!(t.windows().len(), 8);
+        sound(&t);
     }
 
     #[test]
