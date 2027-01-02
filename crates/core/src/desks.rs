@@ -342,6 +342,12 @@ pub struct Desks {
     /// See [`SETTLING`].
     #[serde(skip)]
     settled: Ms,
+    /// See [`Desks::spread`].
+    #[serde(skip)]
+    spread: bool,
+    /// Windows that come from a display without workspaces up to then lost theirs, see [`Desks::unplugged`].
+    #[serde(skip)]
+    unplugged: Ms,
     /// The display the user wants each empty workspace to open on.
     #[serde(skip)]
     bound: [Option<usize>; COUNT],
@@ -440,6 +446,37 @@ impl Desks {
         self.bound = bound;
     }
 
+    /// Windows without a workspace go evenly over all of them instead of into the one on screen: those found at the start, and
+    /// those of a display without workspaces that is unplugged.
+    pub fn spread(&mut self, on: bool) {
+        self.spread = on;
+    }
+
+    /// Fewer displays than before, also when those left are the ones with workspaces.
+    pub fn unplugged(&mut self, now: Ms) {
+        self.unplugged = now + SETTLING;
+    }
+
+    /// A workspace for each of these new windows, from back to front: the one with the fewest windows on the same display. The
+    /// front one chooses first and takes the workspace on screen when that is empty.
+    fn even(&self, new: &[Seen]) -> HashMap<WindowId, usize> {
+        let mut count: [usize; COUNT] = std::array::from_fn(|n| self.windows.iter().filter(|w| w.desk == n).count());
+        // The display of a workspace. An empty one that is not on screen can go to any, unless the user bound it.
+        let mut of: [Option<usize>; COUNT] = std::array::from_fn(|n| {
+            if count[n] > 0 { Some(self.home(n)) } else { self.shown_on(n).or(self.bound[n].filter(|&d| d < self.displays.len())) }
+        });
+        let mut all = HashMap::new();
+        for s in new.iter().rev() {
+            let shown = self.displays[s.display].shown;
+            let free = (0..COUNT).filter(|&n| of[n].is_none_or(|d| d == s.display));
+            let Some(n) = free.min_by_key(|&n| (count[n], n != shown, n)) else { continue };
+            count[n] += 1;
+            of[n] = Some(s.display);
+            all.insert(s.id, n);
+        }
+        all
+    }
+
     /// This display shows the workspace now. One with windows still belongs to a display that is unplugged.
     fn settle(&mut self, desk: usize, display: usize) {
         let away = self.homes[desk].as_ref().is_some_and(|h| !self.displays.iter().any(|d| d.key == *h));
@@ -535,6 +572,15 @@ impl Desks {
         let first = self.outside.is_none();
         let mut outside = self.outside.take().unwrap_or_default();
         outside.retain(|&(id, pid)| alive(id, pid));
+        let homeless = |s: &&Seen| {
+            let lost = first || now < self.unplugged && outside.contains(&(s.id, s.pid));
+            lost && s.display < self.displays.len() && s.desk.is_none_or(|n| n >= COUNT) && !self.windows.iter().any(|w| w.id == s.id)
+        };
+        let even = if self.spread && stage.is_none() {
+            self.even(&seen.iter().filter(homeless).copied().collect::<Vec<_>>())
+        } else {
+            HashMap::new()
+        };
         for s in &seen {
             let Some(shown) = self.displays.get(s.display).map(|d| d.shown) else {
                 let tiles = match self.windows.iter().position(|w| w.id == s.id).map(|i| self.windows.remove(i)) {
@@ -556,7 +602,8 @@ impl Desks {
                 self.clock += 1;
                 let (used, minimized, display) = (self.clock, s.minimized, s.display);
                 let desk = s.desk.filter(|&n| n < COUNT)
-                    .or_else(|| stage.and_then(|apps| self.stage_desk(s, apps))).unwrap_or(shown);
+                    .or_else(|| stage.and_then(|apps| self.stage_desk(s, apps)))
+                    .or_else(|| even.get(&s.id).copied()).unwrap_or(shown);
                 // An empty workspace opens on its display, or on the one the window came up on.
                 if self.shown_on(desk).is_none() && !self.windows.iter().any(|w| w.desk == desk) {
                     self.homes[desk] = Some(self.displays[self.opens_on(desk, s.display)].key.clone());
@@ -1603,6 +1650,50 @@ mod tests {
         // Windows gave the number of a closed window to another process.
         d.sync(0, &[at(1, 0), Seen { pid: 7, ..at(2, 0) }], |_, _| false);
         assert_eq!((windows(&d, 1), windows(&d, 4)), (vec![1], vec![2]));
+    }
+
+    #[test]
+    fn windows_without_a_workspace_go_evenly_over_all_of_them() {
+        let counts = |d: &Desks| (1..=COUNT).map(|n| windows(d, n).len()).collect::<Vec<_>>();
+        let start = |shown: &[&str], seen: &[Seen], spread: bool| {
+            let mut d = Desks::default();
+            d.spread(spread);
+            d.displays(0, &keys(shown));
+            d.sync(0, seen, |_, _| true);
+            d
+        };
+        // From back to front, so 6 is the window in use. It stays on screen.
+        let six: Vec<Seen> = (1..=6).map(|id| at(id, 0)).collect();
+        assert_eq!(counts(&start(&["a"], &six, false))[..2], [6, 0], "only when the user wants it");
+        let d = start(&["a"], &six, true);
+        assert_eq!(counts(&d), [1, 1, 1, 1, 1, 1, 0, 0, 0]);
+        assert_eq!((windows(&d, 1), shown(&d)), (vec![6], vec!["1".to_owned()]));
+        let many: Vec<Seen> = (1..=20).map(|id| at(id, 0)).collect();
+        assert!(counts(&start(&["a"], &many, true)).iter().all(|n| (2..=3).contains(n)));
+
+        // A new window opens where the user is.
+        let mut d = d;
+        d.sync(1, &[&six[..], &[at(7, 0)]].concat(), |_, _| true);
+        assert_eq!(windows(&d, 1), [6, 7]);
+
+        // Each display keeps its windows, and a rule goes first.
+        let d = start(&["a", "b"], &[at(1, 0), at(2, 1), at(3, 1), at(4, 0), Seen { desk: Some(8), ..at(5, 0) }], true);
+        for (id, display) in [(1, 0), (4, 0), (2, 1), (3, 1)] {
+            let desk = (0..COUNT).find(|&n| windows(&d, n + 1).contains(&id)).unwrap();
+            assert_eq!((d.home(desk), windows(&d, desk + 1).len()), (display, 1), "{id}");
+        }
+        assert_eq!(windows(&d, 9), [5]);
+
+        // 8 and 9 are on a display without workspaces. Unplugged, they go where there is room, but not when they are dragged.
+        let out = usize::MAX;
+        let both = |display| [&six[..], &[at(8, display), at(9, display)]].concat();
+        let mut d = start(&["a"], &both(out), true);
+        let mut dragged = d.clone();
+        d.unplugged(5_000);
+        d.sync(5_100, &both(0), |_, _| true);
+        assert_eq!(counts(&d), [1, 1, 1, 1, 1, 1, 1, 1, 0]);
+        dragged.sync(5_100, &both(0), |_, _| true);
+        assert_eq!(windows(&dragged, 1).len(), 3);
     }
 
     #[test]

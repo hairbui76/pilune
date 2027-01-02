@@ -562,6 +562,8 @@ pub struct DockConfig {
     pub workspace_primary_only: bool,
     /// Bars on the other displays list workspaces too. Off, they keep the app icons.
     pub workspace_other_screens: bool,
+    /// Windows found at the start and those of an unplugged display go evenly over the workspaces.
+    pub workspace_spread: bool,
     /// Picking the workspace in use goes back to the one before.
     pub workspace_toggle: bool,
     pub stage: bool,
@@ -719,7 +721,7 @@ pub enum WorkspaceKeys {
 
 impl Default for DockConfig {
     fn default() -> Self {
-        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, click_minimizes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Off, workspace_primary_only: false, workspace_other_screens: true, workspace_toggle: false, stage: false, stage_right: false, stage_desktop: true, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![], browser_profiles: true }
+        Self { magnify: Magnify::Large, previews: true, middle_click_closes: false, click_minimizes: false, labels: false, split_windows: false, workspaces: false, workspace_source: WorkspaceSource::Auto, workspace_keys: WorkspaceKeys::Off, workspace_primary_only: false, workspace_other_screens: true, workspace_spread: false, workspace_toggle: false, stage: false, stage_right: false, stage_desktop: true, workspace_names: vec![], workspace_keep: vec![], workspace_displays: vec![], browser_profiles: true }
     }
 }
 
@@ -2017,6 +2019,9 @@ workspace_keys = \"off\"
 workspace_primary_only = false
 # List workspaces on the bars of the other displays too. When off, those bars show the app icons.
 workspace_other_screens = true
+# Windows that are open when Pilune starts, and those of a display that is unplugged, go evenly over the workspaces instead of
+# into the one on screen. Windows Pilune still knows go back to their own.
+workspace_spread = false
 # Picking the workspace in use goes back to the one before.
 workspace_toggle = false
 stage = false

@@ -147,7 +147,7 @@ impl Tab {
             @fields
             bar { icon_size, icon_spacing }
             dock { browser_profiles, click_minimizes, labels, magnify, middle_click_closes, previews, split_windows,
-                workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_other_screens, workspace_toggle, stage, stage_right, stage_desktop,
+                workspaces, workspace_source, workspace_keys, workspace_primary_only, workspace_other_screens, workspace_spread, workspace_toggle, stage, stage_right, stage_desktop,
                 workspace_names, workspace_keep, workspace_displays }
             tiling { enabled, gap, edge, edge_top, smart_edges, new_windows, center_floating, full_screen, border,
                 border_width, cursor_jump, focus_follows_mouse, float_apps, ignore_apps, workspace_apps, keys }

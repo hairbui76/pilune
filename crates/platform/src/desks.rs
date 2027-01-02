@@ -88,6 +88,8 @@ pub struct Options {
     pub primary_only: bool,
     /// The display each empty workspace opens on.
     pub bound: [Option<usize>; pilune_core::desks::COUNT],
+    /// See [`Desks::spread`].
+    pub spread: bool,
     /// Picking the workspace in use goes back to the one before.
     pub toggle: bool,
     /// `None` leaves windows where they are.
@@ -602,6 +604,7 @@ impl State {
         let mut desks = journal.desks(crate::drawer::window_pid_start, crate::recovery::marked);
         desks.rules(options.rules);
         desks.bind(options.bound);
+        desks.spread(options.spread);
         Self {
             path,
             log,
@@ -808,6 +811,9 @@ impl State {
         if self.screens.is_empty() || self.displays_changed() {
             match screens::screens() {
                 Ok(list) if !list.is_empty() => {
+                    if list.len() < self.screens.len() {
+                        self.desks.unplugged(self.now());
+                    }
                     self.screens = list;
                     // Every tile has a new place, also one that did not follow before.
                     self.told.clear();
@@ -970,6 +976,7 @@ impl State {
         }
         self.desks.rules(options.rules);
         self.desks.bind(options.bound);
+        self.desks.spread(options.spread);
         MANUAL.store(false, Ordering::Release);
         self.options = options;
         (self.drag, self.paused, self.resizing) = (None, None, None);

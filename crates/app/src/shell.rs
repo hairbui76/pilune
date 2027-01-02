@@ -1035,6 +1035,7 @@ fn space_options(c: &Config) -> pilune_platform::desks::Options {
         apps: c.tiling.apps(),
         bound: c.dock.bound(),
         primary_only: c.dock.workspace_primary_only,
+        spread: c.dock.workspace_spread,
         toggle: c.dock.workspace_toggle,
         rules: c.tiling.rules(),
         border: pilune_core::color::hex(&c.tiling.border).filter(|_| c.tiling.enabled),
