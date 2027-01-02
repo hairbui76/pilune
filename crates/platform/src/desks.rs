@@ -119,9 +119,23 @@ struct Journal {
     desks: Desks,
     /// Hints for restarting the layout. The lifetime HWND property drives recovery.
     hidden: Vec<(WindowId, u32, u64)>,
+    /// Every window of the workspaces, hidden or not, with the start of its process. After Pilune was closed and opened again
+    /// these go back to where they were, instead of all into the workspace on screen.
+    windows: Vec<(WindowId, u32, u64)>,
 }
 
 impl Journal {
+    /// The workspaces with only those windows that are still the same ones. `now` tells the process of a window and its start.
+    fn desks(self, now: impl Fn(WindowId) -> Option<(u32, u64)>, marked: impl Fn(WindowId) -> bool) -> Desks {
+        let Self { desks, hidden, windows } = self;
+        let mut desks = desks.checked();
+        desks.retain_windows(|id, pid| {
+            let listed = |all: &[(WindowId, u32, u64)]| all.iter().any(|&(h, p, start)| h == id && p == pid && now(id) == Some((p, start)));
+            listed(&windows) || marked(id) && listed(&hidden)
+        });
+        desks
+    }
+
     /// `None` without a file. An error means that there is one, with windows in it that must not be forgotten.
     fn read(path: &Path) -> std::io::Result<Option<Self>> {
         let mut tries = 0;
@@ -585,9 +599,7 @@ impl State {
             Ok(journal) => (journal.unwrap_or_default(), false),
             Err(_) => (Journal::default(), true),
         };
-        let mut desks = journal.desks.checked();
-        desks.retain_windows(|id, pid| journal.hidden.iter().any(|&(h, p, start)| h == id && p == pid
-            && crate::recovery::marked(id) && crate::drawer::window_pid_start(id) == Some((pid, start))));
+        let mut desks = journal.desks(crate::drawer::window_pid_start, crate::recovery::marked);
         desks.rules(options.rules);
         desks.bind(options.bound);
         Self {
@@ -1453,7 +1465,8 @@ impl State {
         };
         let Some(hidden) = hidden.map(with_owner).collect::<Option<Vec<_>>>() else { return false };
         *self.saved.borrow_mut() = hidden.clone();
-        Journal { desks: self.desks.clone(), hidden }.write(&self.path).is_ok()
+        let windows = self.desks.windows().filter_map(|id| with_owner(&id)).collect();
+        Journal { desks: self.desks.clone(), hidden, windows }.write(&self.path).is_ok()
     }
 
     /// Move windows that sit on another display than their workspace.
@@ -1627,5 +1640,43 @@ fn a_stalled_move_is_not_repeated_until_the_destination_changes() {
             pending_moves(&mut requested, &mut moves);
             assert_eq!(moves.len(), usize::from(attempt == 0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows 1 to 5 in workspaces 1 to 5, with the first on screen. The file as Pilune leaves it with these in its lists.
+    fn saved(hidden: &[WindowId], windows: &[WindowId]) -> Journal {
+        let mut desks = Desks::default();
+        desks.displays(0, &["a".into()]);
+        let seen: Vec<Seen> = (1..=5).map(|id| Seen { id, pid: 7, desk: Some(id as usize - 1), ..Seen::default() }).collect();
+        desks.sync(0, &seen, |_, _| true);
+        let list = |ids: &[WindowId]| ids.iter().map(|&id| (id, 7, 70)).collect();
+        let journal = Journal { desks, hidden: list(hidden), windows: list(windows) };
+        serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap()
+    }
+
+    fn places(desks: &Desks) -> Vec<(String, Vec<WindowId>)> {
+        desks.list().into_iter().filter(|w| !w.windows.is_empty()).map(|w| (w.name, w.windows)).collect()
+    }
+
+    #[test]
+    fn windows_go_back_to_their_workspaces_after_pilune_was_closed() {
+        let all = [1, 2, 3, 4, 5];
+        let was: Vec<_> = (1..=5).map(|n: WindowId| (n.to_string(), vec![n])).collect();
+        // All are on screen after a clean exit, so none is hidden or marked.
+        assert_eq!(places(&saved(&[], &all).desks(|_| Some((7, 70)), |_| false)), was);
+        // 1 is closed, 2 belongs to another process now and 3 to a later one with the same number.
+        let now = |id| match id {
+            1 => None,
+            2 => Some((8, 70)),
+            3 => Some((7, 71)),
+            _ => Some((7, 70)),
+        };
+        assert_eq!(places(&saved(&[], &all).desks(now, |_| false)), was[3..]);
+        // A file of an older version only tells of the hidden ones.
+        assert_eq!(places(&saved(&[4, 5], &[]).desks(|_| Some((7, 70)), |id| id == 5)), was[4..]);
     }
 }

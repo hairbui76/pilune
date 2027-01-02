@@ -1243,11 +1243,12 @@ impl Desks {
             .collect()
     }
 
-    /// Repair what a damaged file could break.
+    /// Forget the windows that are gone since the workspaces were saved.
     pub fn retain_windows(&mut self, valid: impl Fn(WindowId, u32) -> bool) {
         self.windows.retain(|w| valid(w.id, w.pid));
     }
 
+    /// Repair what a damaged file could break.
     pub fn checked(mut self) -> Self {
         self.windows.retain(|w| w.desk < COUNT);
         self.trees = self.trees.map(Tiling::checked);
